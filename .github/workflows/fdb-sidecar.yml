@@ -2,8 +2,8 @@ name: fdb-sidecar
 
 # Builds .#fdbserver, .#fdbcli and .#libfdb_c, starts a one-process database from them and checks that
 # `fdbcli status minimal` reports it available: the FDB sidecar other repositories run in CI and dev.
-# FlakeHub Cache keeps the three outputs built on main, so a pull request there downloads them instead of
-# compiling. The job writes the build time and the closure sizes to its summary.
+# The v-sekai-fire Cachix cache keeps the three outputs built on main, so a pull request there downloads
+# them instead of compiling. The job writes the build time and the closure sizes to its summary.
 
 on:
   pull_request:
@@ -51,11 +51,11 @@ jobs:
             cores = 2
             max-jobs = 1
 
-      - name: Nix store cache (GitHub Actions cache)
-        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
-          use-flakehub: false
-          diagnostic-endpoint: ""
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
       - name: Build .#fdbserver, .#fdbcli and .#libfdb_c
         run: |
