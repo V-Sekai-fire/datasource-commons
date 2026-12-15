@@ -299,8 +299,8 @@
       });
 
       # The hidama code in this tree, named once: fz, netphys, and the workloads, test files and guests of
-      # FlowQuicUdp, FlowRVStore, HidamaWt, NetphysCompute, NetphysServer and RelEngine, with the Flow adapter
-      # that NetphysCompute and NetphysServer share. The cut moves it to the hidama-* repositories. Until then
+      # FlowQuicUdp, FlowRVStore, HidamaWt, NetphysServer and RelEngine, with the Flow adapter that
+      # NetphysServer uses. The cut moves it to the hidama-* repositories. Until then
       # the outputs built from hidamaFreeSource leave it out.
       hidamaPaths = [
         ./contrib/fz
@@ -319,8 +319,6 @@
         ./fdbserver/workloads/FlowRVStoreRebac.toml
         ./fdbserver/workloads/HidamaWt.cpp
         ./fdbserver/workloads/HidamaWt.toml
-        ./fdbserver/workloads/NetphysCompute.cpp
-        ./fdbserver/workloads/NetphysCompute.toml
         ./fdbserver/workloads/NetphysFlowTxn.h
         ./fdbserver/workloads/NetphysServer.cpp
         ./fdbserver/workloads/NetphysServer.toml
@@ -516,10 +514,10 @@
       # .#avbd-guest — the resident physics guest ELF (cube.elf, V-Sekai-fire/interactor-avbd-guest) that netphysd,
       # resident_proof and flowrv_differential drive, pinned to a release asset by its sha256.
       avbdGuestElf = pkgs.fetchurl {
-        url = "https://github.com/V-Sekai-fire/interactor-avbd-guest/releases/download/avbd-guest-8418597/cube-8418597.elf";
-        hash = "sha256-nSeapdWzF+hBRB56CAOhcReztaFUQ9Ivr+E1HK7Amg4=";
+        url = "https://github.com/V-Sekai-fire/interactor-avbd-guest/releases/download/v0.0.0-20261215204909-16ebee14b824/cube.elf";
+        hash = "sha256-5KQxZC4ip6ZUhlzTBXs3v3KlK70yVmwbuWI0ygtxW/Y=";
       };
-      avbdGuestDrv = pkgs.runCommand "avbd-guest-8418597" { } ''
+      avbdGuestDrv = pkgs.runCommand "avbd-guest-16ebee1" { } ''
         install -Dm644 ${avbdGuestElf} "$out/share/cube.elf"
       '';
 
