@@ -32,6 +32,8 @@ def F_0_4 : Float := 0.4
 def F_0_5 : Float := 0.5
 def F_1_0 : Float := 1.0
 def F_1_0em300 : Float := 1.0e-300
+def F_1_0em6 : Float := 0.000001
+def F_1_0em12 : Float := 0.000000000001
 def F_2_0 : Float := 2.0
 def F_2_5em5 : Float := 2.5e-5
 def F_3_0 : Float := 3.0
@@ -51,6 +53,7 @@ namespace V3
 @[inline] def cross (a b : V3) : V3 := ⟨a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x⟩
 @[inline] def neg (a : V3) : V3 := ⟨-a.x, -a.y, -a.z⟩
 @[inline] def zero : V3 := ⟨F_0_0, F_0_0, F_0_0⟩
+@[inline] def get (a : V3) (k : Nat) : Float := match k with | 0 => a.x | 1 => a.y | _ => a.z
 end V3
 
 instance : Add V3 := ⟨V3.add⟩
@@ -58,25 +61,73 @@ instance : Sub V3 := ⟨V3.sub⟩
 instance : HMul V3 Float V3 := ⟨V3.scale⟩
 instance : Neg V3 := ⟨V3.neg⟩
 
-/-- A unit quaternion {w, x, y, z}. -/
-structure Q where
-  w : Float
-  x : Float
-  y : Float
-  z : Float
+/-- A rotation as its first two columns, the body's x and y axes in world space (the 6D basis); the third column is
+    their cross product. A rotation is an element of SO(3), so it is a matrix here, never a quaternion, which covers
+    SO(3) twice. After sinew-mocap/solve core/rotation-star (`M3.of6D`, `orthonormalize`). -/
+structure Basis where
+  c0 : V3
+  c1 : V3
+deriving Inhabited
 
-@[inline] def rotate (q : Q) (v : V3) : V3 :=
-  let u : V3 := ⟨q.x, q.y, q.z⟩
-  let t := (u.cross v) * F_2_0
-  v + t * q.w + u.cross t
+namespace Basis
+@[inline] def c2 (b : Basis) : V3 := b.c0.cross b.c1
+def identity : Basis := ⟨⟨F_1_0, F_0_0, F_0_0⟩, ⟨F_0_0, F_1_0, F_0_0⟩⟩
 
-@[inline] def rotateInverse (q : Q) (v : V3) : V3 := rotate ⟨q.w, -q.x, -q.y, -q.z⟩ v
+/-- R v: v in body space to world space. -/
+@[inline] def apply (b : Basis) (v : V3) : V3 := b.c0 * v.x + b.c1 * v.y + b.c2 * v.z
 
-@[inline] def axis (q : Q) (k : Nat) : V3 :=
-  match k with
-  | 0 => rotate q ⟨F_1_0, F_0_0, F_0_0⟩
-  | 1 => rotate q ⟨F_0_0, F_1_0, F_0_0⟩
-  | _ => rotate q ⟨F_0_0, F_0_0, F_1_0⟩
+/-- Rᵀ v: v in world space to body space. -/
+@[inline] def applyInverse (b : Basis) (v : V3) : V3 := ⟨b.c0.dot v, b.c1.dot v, b.c2.dot v⟩
+
+@[inline] def axis (b : Basis) (k : Nat) : V3 := match k with | 0 => b.c0 | 1 => b.c1 | _ => b.c2
+
+/-- Gram–Schmidt on the two columns (rotation-star's of6D), so rounding never leaves SO(3). -/
+@[inline] def orthonormal (a b : V3) : Basis :=
+  let c0 := a * (F_1_0 / (a.dot a).sqrt)
+  let c1 := b - c0 * c0.dot b
+  ⟨c0, c1 * (F_1_0 / (c1.dot c1).sqrt)⟩
+
+/-- v turned about the unit axis k by the angle with this cosine and sine (Rodrigues). -/
+@[inline] def rodrigues (k v : V3) (c sn : Float) : V3 := v * c + k.cross v * sn + k * (k.dot v * (F_1_0 - c))
+
+/-- exp([d]×) R: the basis turned by the rotation vector d in world space, along the geodesic. -/
+@[inline] def turn (b : Basis) (d : V3) : Basis :=
+  let angle := (d.dot d).sqrt
+  if angle < F_1_0em12 then b else
+  let k := d * (F_1_0 / angle)
+  let c := angle.cos
+  let sn := angle.sin
+  orthonormal (rodrigues k b.c0 c sn) (rodrigues k b.c1 c sn)
+
+/-- log(A Bᵀ): the rotation vector that turns b onto a. With A Bᵀ = Σ aₖ bₖᵀ, Σ bₖ × aₖ = 2 sin θ n and
+    Σ aₖ · bₖ = 1 + 2 cos θ; near a half turn the axis comes from the symmetric part instead. -/
+def rotationVector (a b : Basis) : V3 := Id.run do
+  let v := b.c0.cross a.c0 + b.c1.cross a.c1 + b.c2.cross a.c2
+  let cosine := F_0_5 * (a.c0.dot b.c0 + a.c1.dot b.c1 + a.c2.dot b.c2 - F_1_0)
+  let sine := F_0_5 * (v.dot v).sqrt
+  if sine < F_1_0em6 && cosine > F_0_0 then return v * F_0_5
+  let angle := Float.atan2 sine cosine
+  if sine >= F_1_0em6 then return v * (angle / (F_2_0 * sine))
+  -- A half turn: with M = A Bᵀ, (M + Mᵀ)/2 = cos θ I + (1 - cos θ) n nᵀ; n is the column of its largest diagonal
+  -- entry, signed along v.
+  let m (r c : Nat) : Float :=
+    F_0_5 * ((a.axis 0).get r * (b.axis 0).get c + (a.axis 1).get r * (b.axis 1).get c + (a.axis 2).get r * (b.axis 2).get c
+      + (a.axis 0).get c * (b.axis 0).get r + (a.axis 1).get c * (b.axis 1).get r + (a.axis 2).get c * (b.axis 2).get r)
+  let k := if m 0 0 >= m 1 1 && m 0 0 >= m 2 2 then 0 else if m 1 1 >= m 2 2 then 1 else 2
+  let column : V3 := ⟨m 0 k, m 1 k, m 2 k⟩ - (if k == 0 then ⟨cosine, F_0_0, F_0_0⟩ else if k == 1 then ⟨F_0_0, cosine, F_0_0⟩ else ⟨F_0_0, F_0_0, cosine⟩)
+  let n := column * (F_1_0 / (column.dot column).sqrt)
+  let n := if n.dot v < F_0_0 then -n else n
+  return n * angle
+
+/-- The basis of a unit quaternion {w, x, y, z}: only at the netphysd ABI, whose HOLD and PLACE ops carry one. A zero
+    or non-finite quaternion gives none. -/
+def ofQuaternion (w x y z : Float) : Option Basis :=
+  let n2 := w * w + x * x + y * y + z * z
+  if n2.isNaN || n2.isInf || n2 <= F_1_0em12 then none else
+  let k := F_2_0 / n2
+  some (orthonormal ⟨F_1_0 - k * (y * y + z * z), k * (x * y + w * z), k * (x * z - w * y)⟩
+    ⟨k * (x * y - w * z), F_1_0 - k * (x * x + z * z), k * (y * z + w * x)⟩)
+end Basis
 
 
 -- Cube constants.
@@ -108,13 +159,23 @@ def MARGIN : Float := 0.002
 def REST_DEPTH : Float := 0.0005
 def STICK_THRESHOLD : Float := 0.00001
 
--- Body record: p 0..2, q 3..6 (w x y z), v 7..9, w 10..12, initial p 13..15, initial q 16..19,
--- inertial p 20..22, inertial q 23..26, previous v 27..29, mass 30, moment 31, cell 32..34. The floor is the
+-- Body record: p 0..2, rotation 3..8 (columns c0, c1), v 9..11, w 12..14, initial p 15..17, initial rotation 18..23,
+-- inertial p 24..26, inertial rotation 27..32, previous v 33..35, mass 36, moment 37, cell 38..40. The floor is the
 -- static body (mass 0) after the cubes. Positions are local to the body's cell (integer metres): absolute is cell +
 -- local, exact over the wire's Int64-micrometre range, and pairs use (cell b - cell a) + (local b - local a).
 -- guest/cube_layout.h holds the same layout for the hosts.
-def BS : Nat := 35
-def CELL : Nat := 32
+def BS : Nat := 41
+def ROTATION : Nat := 3
+def VELOCITY : Nat := 9
+def SPIN : Nat := 12
+def START : Nat := 15
+def START_ROTATION : Nat := 18
+def INERTIAL : Nat := 24
+def INERTIAL_ROTATION : Nat := 27
+def PREVIOUS_VELOCITY : Nat := 33
+def MASS_SLOT : Nat := 36
+def MOMENT_SLOT : Nat := 37
+def CELL : Nat := 38
 -- Contact record: a 0, b 1, basis rows n 2..4 (from b to a), t1 5..7, t2 8..10, rA 11..13 and rB 14..16 in
 -- body space, C0 17..19, penalty 20..22, lambda 23..25, stick 26, friction 27.
 def CS : Nat := 46
@@ -125,25 +186,10 @@ def CS : Nat := 46
 @[inline] def cellDelta (s : FloatArray) (a b : Nat) (axis : Nat) : Float :=
   (s.get! (b * BS + CELL + axis) - s.get! (a * BS + CELL + axis)) + (s.get! (b * BS + axis) - s.get! (a * BS + axis))
 
-@[inline] def rdQ (s : FloatArray) (o : Nat) : Q := ⟨s.get! o, s.get! (o + 1), s.get! (o + 2), s.get! (o + 3)⟩
-@[inline] def wrQ (s : FloatArray) (o : Nat) (q : Q) : FloatArray :=
-  (((s.set! o q.w).set! (o + 1) q.x).set! (o + 2) q.y).set! (o + 3) q.z
+@[inline] def rdB (s : FloatArray) (o : Nat) : Basis := ⟨rd3 s o, rd3 s (o + 3)⟩
+@[inline] def wrB (s : FloatArray) (o : Nat) (b : Basis) : FloatArray := wr3 (wr3 s o b.c0) (o + 3) b.c1
 @[inline] def push3 (s : FloatArray) (v : V3) : FloatArray := ((s.push v.x).push v.y).push v.z
 
-/-- The rotation from b to a as a vector: 2 vec(a conj(b)). -/
-@[inline] def quatDiff (a b : Q) : V3 :=
-  ⟨F_2_0 * (-a.w * b.x + a.x * b.w - a.y * b.z + a.z * b.y),
-   F_2_0 * (-a.w * b.y + a.x * b.z + a.y * b.w - a.z * b.x),
-   F_2_0 * (-a.w * b.z - a.x * b.y + a.y * b.x + a.z * b.w)⟩
-
-/-- q turned by the small rotation vector v: normalize(q + (v, 0) q / 2). -/
-@[inline] def quatAdd (q : Q) (v : V3) : Q :=
-  let w := q.w - F_0_5 * (v.x * q.x + v.y * q.y + v.z * q.z)
-  let x := q.x + F_0_5 * (v.x * q.w + v.y * q.z - v.z * q.y)
-  let y := q.y + F_0_5 * (v.y * q.w + v.z * q.x - v.x * q.z)
-  let z := q.z + F_0_5 * (v.z * q.w + v.x * q.y - v.y * q.x)
-  let inv := F_1_0 / (w * w + x * x + y * y + z * z).sqrt
-  ⟨w * inv, x * inv, y * inv, z * inv⟩
 
 @[specialize] partial def forRange (f : FloatArray → Nat → FloatArray) (i n : Nat) (s : FloatArray) : FloatArray :=
   if i < n then forRange f (i + 1) n (f s i) else s
@@ -179,6 +225,11 @@ def startPosition (i count layout : Nat) : V3 :=
       (((i % c).toFloat - F_2_0) * F_0_35 + F_0_175, ((i / c).toFloat - F_2_0) * F_0_35 + F_0_175, F_0_25)
   ⟨x, z, -y⟩
 
+/-- Per cube in World.hand: position, then the rotation's columns c0 and c1. -/
+def HAND : Nat := 9
+/-- Per cube in World.targets: driven flag, absolute position, rotation columns c0 and c1. -/
+def TARGET : Nat := 10
+
 structure World where
   s : FloatArray
   count : Nat
@@ -190,7 +241,7 @@ structure World where
   contactsLastStep : Nat
   forced : Array Bool
   held : Array Bool
-  hand : FloatArray -- per cube: position 3, rotation 4
+  hand : FloatArray -- per cube: position 3, rotation columns c0 and c1 (HAND)
   /-- Solver parameters; a frontier-harness reset can plant a defect in them. -/
   iterations : Nat := ITERATIONS
   margin : Float := MARGIN
@@ -206,24 +257,27 @@ structure World where
   floorRanges : ByteArray := ByteArray.empty
   /-- Ticks each cube has stayed under the sleep speeds; an island whose cubes all reach SLEEP_TICKS sleeps. -/
   quiet : Array Nat := #[]
-  /-- Driven cubes' predicted poses, 8 per cube: driven flag, absolute position, rotation (w x y z); the solve
+  /-- Driven cubes' predicted poses, TARGET per cube: driven flag, absolute position, rotation columns c0 and c1; the solve
       projects them out of contact instead of integrating velocity. Empty when no cube is driven. -/
   targets : FloatArray := FloatArray.empty
   /-- Island sleep on (the bench's AVBD_SLEEP=1, and the live world). -/
   sleep : Bool := false
   /-- Per cube, the speed of its hand (m/s) from the hand's pushed velocity; empty when no hold sample carried it. -/
   handSpeed : FloatArray := FloatArray.empty
+  /-- Last tick's hands (HAND per cube) and which cubes they held, so a held cube turns with its hand's own turn. -/
+  handBefore : FloatArray := FloatArray.empty
+  heldBefore : Array Bool := #[]
 
-@[inline] def pushQ (s : FloatArray) (q : Q) : FloatArray := (((s.push q.w).push q.x).push q.y).push q.z
+@[inline] def pushB (s : FloatArray) (b : Basis) : FloatArray := push3 (push3 s b.c0) b.c1
 
-def pushBody (s : FloatArray) (cell p : V3) (q : Q) (mass moment : Float) : FloatArray := Id.run do
+def pushBody (s : FloatArray) (cell p : V3) (q : Basis) (mass moment : Float) : FloatArray := Id.run do
   let mut s := push3 s p
-  s := pushQ s q
+  s := pushB s q
   s := push3 (push3 s V3.zero) V3.zero
   s := push3 s p
-  s := pushQ s q
+  s := pushB s q
   s := push3 s p
-  s := pushQ s q
+  s := pushB s q
   s := push3 s V3.zero
   return push3 ((s.push mass).push moment) cell
 
@@ -241,14 +295,14 @@ def F_MICROMETRE : Float := 0.000001
   z ^^^ (z >>> 31)
 
 /-- Seed jitter of cube i: x and z within 2 mm, yaw within 5 degrees. Seed 0 is no jitter. -/
-def jitter (seed i : Nat) : V3 × Q :=
-  if seed == 0 then (V3.zero, ⟨F_1_0, F_0_0, F_0_0, F_0_0⟩)
+def jitter (seed i : Nat) : V3 × Basis :=
+  if seed == 0 then (V3.zero, Basis.identity)
   else
     let r := splitmix (seed.toUInt64 * 1000003 + i.toUInt64)
     let dx := ((r % 4001).toNat.toFloat - F_2000_0) * F_MICROMETRE
     let dz := (((r >>> 16) % 4001).toNat.toFloat - F_2000_0) * F_MICROMETRE
     let yaw := (((r >>> 32) % 10001).toNat.toFloat - F_5000_0) * F_YAW_UNIT
-    (⟨dx, F_0_0, dz⟩, ⟨(yaw * F_0_5).cos, F_0_0, (yaw * F_0_5).sin, F_0_0⟩)
+    (⟨dx, F_0_0, dz⟩, ⟨⟨yaw.cos, F_0_0, -yaw.sin⟩, ⟨F_0_0, F_1_0, F_0_0⟩⟩)
 
 /-- Layout 7, a person seated on a chair, both of cubes (the rider-on-a-vehicle case, like a moped or a train seat):
     (x, level, z) per cube, x and z in half-cube steps from the seat's centre, z positive towards the back. The chair
@@ -324,13 +378,13 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
     let base := if layout >= 5 && layout <= 8 then harnessPosition i count layout else startPosition i count layout
     let (d, q) := jitter seed i
     s := pushBody s cell (origin + (base + d)) q MASS MOMENT
-  s := pushBody s cell (origin + ⟨F_0_0, -FLOOR_HALF, F_0_0⟩) ⟨F_1_0, F_0_0, F_0_0, F_0_0⟩ F_0_0 F_0_0
+  s := pushBody s cell (origin + ⟨F_0_0, -FLOOR_HALF, F_0_0⟩) Basis.identity F_0_0 F_0_0
   let iterations := if defect == 1 then 0 else ITERATIONS
   let margin := if defect == 2 then F_0_03 else MARGIN
   let gravity := if defect == 3 then -GRAVITY else GRAVITY
   let world : World := World.mk s count 0 ByteArray.empty (Array.range count) 0
-    (Array.replicate count false) (Array.replicate count false) (FloatArray.mk (Array.replicate (count * 7) F_0_0))
-    iterations margin gravity BETA PENALTY_MIN kernel ByteArray.empty ByteArray.empty (Array.replicate count 0) FloatArray.empty false FloatArray.empty
+    (Array.replicate count false) (Array.replicate count false) (FloatArray.mk (Array.replicate (count * HAND) F_0_0))
+    iterations margin gravity BETA PENALTY_MIN kernel ByteArray.empty ByteArray.empty (Array.replicate count 0) FloatArray.empty false FloatArray.empty FloatArray.empty #[]
   return world
 
 /-! ## Contacts -/
@@ -465,10 +519,10 @@ structure System where
   let n := rd3 s (o + 2)
   let t1 := rd3 s (o + 5)
   let t2 := rd3 s (o + 8)
-  let dla := rd3 s oa - rd3 s (oa + 13)
-  let dlb := rd3 s ob - rd3 s (ob + 13)
-  let daa := quatDiff (rdQ s (oa + 3)) (rdQ s (oa + 16))
-  let dab := quatDiff (rdQ s (ob + 3)) (rdQ s (ob + 16))
+  let dla := rd3 s oa - rd3 s (oa + START)
+  let dlb := rd3 s ob - rd3 s (ob + START)
+  let daa := Basis.rotationVector (rdB s (oa + ROTATION)) (rdB s (oa + START_ROTATION))
+  let dab := Basis.rotationVector (rdB s (ob + ROTATION)) (rdB s (ob + START_ROTATION))
   let c0 := rd3 s (o + 17)
   let row (j : V3) (jA jB : Nat) (c0 : Float) : Float :=
     c0 * (F_1_0 - ALPHA) + j.dot dla + (rd3 s (o + jA)).dot daa - j.dot dlb - (rd3 s (o + jB)).dot dab
@@ -505,17 +559,17 @@ partial def gather (s : FloatArray) (base i : Nat) (list : Array Nat) (k last : 
 /-- The primal update of body i (Eqs. 4-6). -/
 def primal (base : Nat) (offsets list : Array Nat) (s : FloatArray) (i : Nat) : FloatArray :=
   let o := i * BS
-  let mass := s.get! (o + 30)
-  let moment := s.get! (o + 31)
+  let mass := s.get! (o + MASS_SLOT)
+  let moment := s.get! (o + MOMENT_SLOT)
   let inverseH2 := F_1_0 / (DT * DT)
   let ml := mass * inverseH2
   let ma := moment * inverseH2
-  let q := rdQ s (o + 3)
+  let q := rdB s (o + ROTATION)
   let m : System := ⟨ml, F_0_0, ml, F_0_0, F_0_0, ml, ma, F_0_0, ma, F_0_0, F_0_0, ma, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0,
-    (rd3 s o - rd3 s (o + 20)) * ml, quatDiff q (rdQ s (o + 23)) * ma⟩
+    (rd3 s o - rd3 s (o + INERTIAL)) * ml, Basis.rotationVector q (rdB s (o + INERTIAL_ROTATION)) * ma⟩
   let m := gather s base i list offsets[i]! offsets[i + 1]! m
   let (dl, da) := m.solve (-m.bl) (-m.ba)
-  wrQ (wr3 s o (rd3 s o + dl)) (o + 3) (quatAdd q da)
+  wrB (wr3 s o (rd3 s o + dl)) (o + ROTATION) (q.turn da)
 
 def F_WIRE_QUANTUM : Float := 0.000001
 
@@ -524,7 +578,7 @@ def movedAQuantum (a b : FloatArray) (count : Nat) : Bool := Id.run do
   for i in [0:count] do
     let o := i * BS
     let d := rd3 b o - rd3 a o
-    let r := quatDiff (rdQ b (o + 3)) (rdQ a (o + 3)) * BOUND
+    let r := Basis.rotationVector (rdB b (o + ROTATION)) (rdB a (o + ROTATION)) * BOUND
     if d.dot d >= F_WIRE_QUANTUM * F_WIRE_QUANTUM || r.dot r >= F_WIRE_QUANTUM * F_WIRE_QUANTUM then return true
   return false
 
@@ -546,24 +600,25 @@ def dual (beta : Float) (base : Nat) (s : FloatArray) (c : Nat) : FloatArray :=
 def beginStep (gravity : Float) (s : FloatArray) (i : Nat) : FloatArray :=
   let o := i * BS
   let p := rd3 s o
-  let q := rdQ s (o + 3)
-  let v := rd3 s (o + 7)
-  let w := rd3 s (o + 10)
-  let accel := (v.y - s.get! (o + 28)) / DT
+  let q := rdB s (o + ROTATION)
+  let v := rd3 s (o + VELOCITY)
+  let w := rd3 s (o + SPIN)
+  let accel := (v.y - s.get! (o + PREVIOUS_VELOCITY + 1)) / DT
   let weight := max F_0_0 (min F_1_0 (-accel / gravity.abs))
   let weight := if weight == weight then weight else F_0_0
   let g : V3 := ⟨F_0_0, gravity, F_0_0⟩
-  let s := wr3 s (o + 20) (p + v * DT + g * (DT * DT))
-  let s := wrQ s (o + 23) (quatAdd q (w * DT))
-  let s := wrQ (wr3 s (o + 13) p) (o + 16) q
-  wrQ (wr3 s o (p + v * DT + g * (weight * DT * DT))) (o + 3) (quatAdd q (w * DT))
+  let turned := q.turn (w * DT)
+  let s := wr3 s (o + INERTIAL) (p + v * DT + g * (DT * DT))
+  let s := wrB s (o + INERTIAL_ROTATION) turned
+  let s := wrB (wr3 s (o + START) p) (o + START_ROTATION) q
+  wrB (wr3 s o (p + v * DT + g * (weight * DT * DT))) (o + ROTATION) turned
 
 /-- Velocities from the positions (BDF1). -/
 def endStep (s : FloatArray) (i : Nat) : FloatArray :=
   let o := i * BS
-  let s := wr3 s (o + 27) (rd3 s (o + 7))
-  let s := wr3 s (o + 7) ((rd3 s o - rd3 s (o + 13)) * (F_1_0 / DT))
-  wr3 s (o + 10) (quatDiff (rdQ s (o + 3)) (rdQ s (o + 16)) * (F_1_0 / DT))
+  let s := wr3 s (o + PREVIOUS_VELOCITY) (rd3 s (o + VELOCITY))
+  let s := wr3 s (o + VELOCITY) ((rd3 s o - rd3 s (o + START)) * (F_1_0 / DT))
+  wr3 s (o + SPIN) (Basis.rotationVector (rdB s (o + ROTATION)) (rdB s (o + START_ROTATION)) * (F_1_0 / DT))
 
 def ISLAND_REACH : Float := 2.0 * (0.1 + 0.06)
 
@@ -615,8 +670,8 @@ def updateQuiet (w : World) (awake : Array Bool) : Array Nat := Id.run do
   for i in [0:w.count] do
     if awake[i]! then
       let o := i * BS
-      let v := rd3 w.s (o + 7)
-      let a := rd3 w.s (o + 10)
+      let v := rd3 w.s (o + VELOCITY)
+      let a := rd3 w.s (o + SPIN)
       let slow := v.dot v < SLEEP_SPEED * SLEEP_SPEED && a.dot a * (BOUND * BOUND) < SLEEP_SPEED * SLEEP_SPEED
       quiet := quiet.set! i (if slow && !w.forced[i]! then quiet[i]! + 1 else 0)
   return quiet
@@ -647,10 +702,10 @@ def stepAwake (w : World) (ns : FloatArray) (pairs island : Array Nat) (awake : 
     next.toUSize (oldRecords.size / (CS * 4)).toUSize (contactParams w.margin w.penaltyMin w.gravity)
   let contacts := records.size / (CS * 4)
   let mut targets := FloatArray.empty
-  if w.targets.size == count * 8 then
+  if w.targets.size == count * TARGET then
     for i in [0:count] do
       if awake[i]! then
-        for j in [0:8] do targets := targets.push (w.targets.get! (i * 8 + j))
+        for j in [0:TARGET] do targets := targets.push (w.targets.get! (i * TARGET + j))
   let (cs, records) := avbdSolve cs records next.toUSize contacts.toUSize w.iterations.toUSize
     (kernelParams w.beta w.gravity) targets
   let (s, records, floorRanges, manifolds) := sleepScatter ns cs records floorRanges manifolds mask count.toUSize
@@ -678,14 +733,14 @@ def step (w : World) : World := Id.run do
   let mut s := appendRecords ns records
   s := forRange (beginStep w.gravity) 0 count s
   -- Driven cubes (the kernel's slot 31): the predicted pose is the inertial target and the first guess.
-  if w.targets.size == count * 8 then
+  if w.targets.size == count * TARGET then
     for i in [0:count] do
-      if w.targets.get! (i * 8) != F_0_0 then
+      if w.targets.get! (i * TARGET) != F_0_0 then
         let o := i * BS
-        let t : V3 := ⟨w.targets.get! (i * 8 + 1), w.targets.get! (i * 8 + 2), w.targets.get! (i * 8 + 3)⟩
+        let t := rd3 w.targets (i * TARGET + 1)
         let inCell := t - rd3 s (o + CELL)
-        let q : Q := ⟨w.targets.get! (i * 8 + 4), w.targets.get! (i * 8 + 5), w.targets.get! (i * 8 + 6), w.targets.get! (i * 8 + 7)⟩
-        s := wrQ (wr3 (wrQ (wr3 s (o + 20) inCell) (o + 23) q) o inCell) (o + 3) q
+        let q := rdB w.targets (i * TARGET + 4)
+        s := wrB (wr3 (wrB (wr3 s (o + INERTIAL) inCell) (o + INERTIAL_ROTATION) q) o inCell) (o + ROTATION) q
   -- Body-to-contact lists (Cloth.Avbd.AdjacencyKwise's CSR with K = 2); the kernel builds its own.
   let mut counts := Array.replicate (count + 2) 0
   for c in [0:contacts] do
@@ -736,11 +791,17 @@ def LIGHT_SPEED : Float := 100.0
 def HOLD_LEAD : Float := 1.25
 def HOLD_MIN_SPEED : Float := 3.0
 
+/-- The share of the angle between a held cube and its hand taken back in one tick, once the cube has turned with the
+    hand's own turn since the last tick. A turning hand is followed without lag, and a knock that turns the cube
+    decays over ticks instead of snapping back (resident_proof holdinsolver bounds the share at a half). -/
+def HOLD_TURN_SHARE : Float := 0.4
+
 /-- The pose a held cube is driven to this tick: the hand, reached no faster than the hand moves (HOLD_LEAD,
-    HOLD_MIN_SPEED) or, with no hand speed, than light. The solve projects it out of contact (the driven body's
-    inertial target, no gravity). 8 per cube, empty when none is held. -/
+    HOLD_MIN_SPEED) or, with no hand speed, than light. Its rotation turns with the hand's turn since the last tick,
+    then toward the hand along the geodesic by HOLD_TURN_SHARE of the angle left between them. The solve projects it out of contact (the driven body's inertial target, no gravity).
+    TARGET per cube, empty when none is held. -/
 def holdPoses (w : World) : FloatArray := Id.run do
-  let mut out := FloatArray.mk (Array.replicate (w.count * 8) F_0_0)
+  let mut out := FloatArray.mk (Array.replicate (w.count * TARGET) F_0_0)
   for i in [0:w.count] do
     if w.held[i]! then
       let speed := if w.handSpeed.size == w.count then
@@ -749,48 +810,32 @@ def holdPoses (w : World) : FloatArray := Id.run do
       let o := i * BS
       let s := w.s
       let here := rd3 s (o + CELL) + rd3 s o
-      let d := rd3 w.hand (i * 7) - here
+      let d := rd3 w.hand (i * HAND) - here
       let len := (d.dot d).sqrt
       let p := if len > reach then here + d * (reach / len) else here + d
-      let q := rdQ s (o + 3)
-      let t : Q := rdQ w.hand (i * 7 + 3)
-      -- e = t * conj(q), the turn from the body to the hand in world axes.
-      let ew := t.w * q.w + t.x * q.x + t.y * q.y + t.z * q.z
-      let ex := -t.w * q.x + t.x * q.w - t.y * q.z + t.z * q.y
-      let ey := -t.w * q.y + t.x * q.z + t.y * q.w - t.z * q.x
-      let ez := -t.w * q.z - t.x * q.y + t.y * q.x + t.z * q.w
-      let (ew, ex, ey, ez) := if ew < F_0_0 then (-ew, -ex, -ey, -ez) else (ew, ex, ey, ez)
-      let sine := (ex * ex + ey * ey + ez * ez).sqrt
-      let angle := F_2_0 * Float.atan2 sine ew
-      let r : Q := if angle * BOUND <= reach || sine <= F_1_0em300 then t else
-        let half := F_0_5 * reach / BOUND
-        let k := Float.sin half / sine
-        let (cw, cx, cy, cz) := (Float.cos half, ex * k, ey * k, ez * k)
-        ⟨cw * q.w - cx * q.x - cy * q.y - cz * q.z, cw * q.x + cx * q.w + cy * q.z - cz * q.y,
-         cw * q.y - cx * q.z + cy * q.w + cz * q.x, cw * q.z + cx * q.y - cy * q.x + cz * q.w⟩
-      let pose := #[F_1_0, p.x, p.y, p.z, r.w, r.x, r.y, r.z]
-      for k in [0:8] do out := out.set! (i * 8 + k) pose[k]!
+      let t := rdB w.hand (i * HAND + 3)
+      let carried := if w.heldBefore.size == w.count && w.handBefore.size == w.count * HAND && w.heldBefore[i]! then
+        Basis.rotationVector t (rdB w.handBefore (i * HAND + 3)) else V3.zero
+      let q := (rdB s (o + ROTATION)).turn carried
+      let e := Basis.rotationVector t q
+      let angle := (e.dot e).sqrt
+      let r := if angle * BOUND <= F_WIRE_QUANTUM then t else
+        q.turn (e * (min (HOLD_TURN_SHARE * angle) (reach / BOUND) / angle))
+      out := wrB (wr3 (out.set! (i * TARGET) F_1_0) (i * TARGET + 1) p) (i * TARGET + 4) r
   return out
 
 /-- Driven cubes' velocities set to reach their targets this tick, so the broadphase's predictive reach covers the
     move (the solve itself ignores them for a driven body). -/
 def seedDriven (w : World) : World := Id.run do
-  if w.targets.size != w.count * 8 then return w
+  if w.targets.size != w.count * TARGET then return w
   let mut s := w.s
   for i in [0:w.count] do
-    if w.targets.get! (i * 8) != F_0_0 then
+    if w.targets.get! (i * TARGET) != F_0_0 then
       let o := i * BS
-      let tp : V3 := ⟨w.targets.get! (i * 8 + 1), w.targets.get! (i * 8 + 2), w.targets.get! (i * 8 + 3)⟩
-      let t : Q := ⟨w.targets.get! (i * 8 + 4), w.targets.get! (i * 8 + 5), w.targets.get! (i * 8 + 6), w.targets.get! (i * 8 + 7)⟩
-      let q := rdQ s (o + 3)
-      let ew := t.w * q.w + t.x * q.x + t.y * q.y + t.z * q.z
-      let ex := -t.w * q.x + t.x * q.w - t.y * q.z + t.z * q.y
-      let ey := -t.w * q.y + t.x * q.z + t.y * q.w - t.z * q.x
-      let ez := -t.w * q.z - t.x * q.y + t.y * q.x + t.z * q.w
-      let (ew, ex, ey, ez) := if ew < F_0_0 then (-ew, -ex, -ey, -ez) else (ew, ex, ey, ez)
-      let sine := (ex * ex + ey * ey + ez * ez).sqrt
-      let rate := if sine > F_1_0em300 then F_2_0 * Float.atan2 sine ew / (sine * DT) else F_0_0
-      s := wr3 (wr3 s (o + 7) ((tp - rd3 s (o + CELL) - rd3 s o) * (F_1_0 / DT))) (o + 10) ⟨ex * rate, ey * rate, ez * rate⟩
+      let tp := rd3 w.targets (i * TARGET + 1)
+      let t := rdB w.targets (i * TARGET + 4)
+      s := wr3 (wr3 s (o + VELOCITY) ((tp - rd3 s (o + CELL) - rd3 s o) * (F_1_0 / DT))) (o + SPIN)
+        (Basis.rotationVector t (rdB s (o + ROTATION)) * (F_1_0 / DT))
   return { w with s }
 
 /-- v capped at light speed, w so that the corners move no faster than light. -/
@@ -810,36 +855,49 @@ def lightCap (v : V3) (limit : Float) : V3 :=
   return Float.ofBits bits
 
 
-/-- PLACE (op 5): body i takes the op's pose, position (world metres) then quaternion, at rest. The scene's data
+/-- PLACE (op 5): body i takes the op's pose, position (world metres) then quaternion (the ABI's), at rest. The scene's data
     (a smart object's users) chooses every pose, so the engine holds no layout. -/
 def place (w : World) (i : Nat) (input : ByteArray) (o : Nat) : World := Id.run do
   let b := i * BS
   let p : V3 := ⟨readF64 input (o + 8), readF64 input (o + 16), readF64 input (o + 24)⟩ - rd3 w.s (b + CELL)
-  let q : Q := ⟨readF64 input (o + 32), readF64 input (o + 40), readF64 input (o + 48), readF64 input (o + 56)⟩
+  let q := (Basis.ofQuaternion (readF64 input (o + 32)) (readF64 input (o + 40)) (readF64 input (o + 48))
+    (readF64 input (o + 56))).getD (rdB w.s (b + ROTATION))
   let mut s := w.s
-  for copy in [0, 13, 20] do
-    s := wrQ (wr3 s (b + copy) p) (b + copy + 3) q
-  for rate in [7, 10, 27] do
+  for copy in [0, START, INERTIAL] do
+    s := wrB (wr3 s (b + copy) p) (b + copy + ROTATION) q
+  for rate in [VELOCITY, SPIN, PREVIOUS_VELOCITY] do
     s := wr3 s (b + rate) V3.zero
   return { w with s }
 
-/-- Applies the ops of one input buffer, steps once. A RESET returns the new world unstepped, after the PLACE ops
-    that follow it in the same buffer. -/
+/-- World.hand with body i's hand from a HOLD op: position (world metres) then quaternion, the ABI's. The hand is
+    network input: a position that is not finite keeps the body's, a quaternion that is zero or not finite keeps the
+    body's rotation, so one bad sample cannot make a pose non-finite. -/
+def holdFromOp (w : World) (i : Nat) (input : ByteArray) (o : Nat) : FloatArray :=
+  let b := i * BS
+  let finite (x : Float) : Bool := !x.isNaN && !x.isInf
+  let p : V3 := ⟨readF64 input (o + 8), readF64 input (o + 16), readF64 input (o + 24)⟩
+  let p := if finite p.x && finite p.y && finite p.z then p else rd3 w.s (b + CELL) + rd3 w.s b
+  let q := (Basis.ofQuaternion (readF64 input (o + 32)) (readF64 input (o + 40)) (readF64 input (o + 48))
+    (readF64 input (o + 56))).getD (rdB w.s (b + ROTATION))
+  wrB (wr3 w.hand (i * HAND) p) (i * HAND + 3) q
+
 @[extern "cube_hold_targets"] opaque holdTargets (input : @& ByteArray) (count : USize) : FloatArray
 
+/-- Applies the ops of one input buffer, steps once. A RESET returns the new world unstepped, after the PLACE ops
+    that follow it in the same buffer. -/
 def tick (w : World) (input : ByteArray) : World := Id.run do
   let mut w := { w with forced := Array.replicate w.count false, held := Array.replicate w.count false }
   -- netphysd's hold samples: the hand each tracked cube follows this tick, dead-reckoned between pushes.
   let targets := holdTargets input w.count.toUSize
   -- After the 8 per cube: each hand's speed (m/s), from its pushed velocity.
-  if targets.size == w.count * 9 then
-    w := { w with handSpeed := FloatArray.mk ((Array.range w.count).map (fun i => targets[w.count * 8 + i]!)) }
+  if targets.size == w.count * (TARGET + 1) then
+    w := { w with handSpeed := FloatArray.mk ((Array.range w.count).map (fun i => targets[w.count * TARGET + i]!)) }
   let mut tracked := false
   for i in [0:w.count] do
-    if targets[i * 8]! == F_1_0 then
+    if targets[i * TARGET]! == F_1_0 then
       let mut hand := w.hand
-      for c in [0:7] do
-        hand := hand.set! (i * 7 + c) targets[i * 8 + 1 + c]!
+      for c in [0:HAND] do
+        hand := hand.set! (i * HAND + c) targets[i * TARGET + 1 + c]!
       w := { w with hand, held := w.held.set! i true, forced := w.forced.set! i true }
       tracked := true
   let ops := if input.size >= 8 && readU32 input 0 == 0x3149504E then min (readU32 input 4) ((input.size - 8) / 64) else 0
@@ -861,20 +919,18 @@ def tick (w : World) (input : ByteArray) : World := Id.run do
       let i := gid - 1
       w := { w with forced := w.forced.set! i true }
       if opcode == 0 then
-        let mut hand := w.hand
-        for c in [0:7] do
-          hand := hand.set! (i * 7 + c) (readF64 input (o + 8 + 8 * c))
-        w := { w with hand, held := w.held.set! i true }
+        w := { w with hand := holdFromOp w i input o, held := w.held.set! i true }
       else if opcode == 1 then
         let o2 := i * BS
         let mut s := w.s
         let v : V3 := ⟨readF64 input (o + 8), readF64 input (o + 16), readF64 input (o + 24)⟩
         let a : V3 := ⟨readF64 input (o + 32), readF64 input (o + 40), readF64 input (o + 48)⟩
-        s := wr3 (wr3 s (o2 + 7) (lightCap v LIGHT_SPEED)) (o2 + 10) (lightCap a (LIGHT_SPEED / BOUND))
+        s := wr3 (wr3 s (o2 + VELOCITY) (lightCap v LIGHT_SPEED)) (o2 + SPIN) (lightCap a (LIGHT_SPEED / BOUND))
         w := { w with s }
   if let some r := fresh then return r
   -- Only an op holds a cube (held starts false each tick), so a tick without ops skips the scan.
   w := { w with targets := if (ops > 0 || tracked) && w.held.any id then holdPoses w else FloatArray.empty }
+  w := { w with handBefore := w.hand, heldBefore := w.held }
   return step (seedDriven w)
 
 @[inline] def pushU32 (b : ByteArray) (v : Nat) : ByteArray :=

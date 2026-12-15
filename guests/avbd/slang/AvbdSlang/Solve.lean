@@ -12,9 +12,11 @@ the Gauss-Seidel sweeps in order, so the result is deterministic.
 Slang has no double here, so the kernel works on deltas from the step start: `body` holds each body's
 position change, rotation, step-start rotation, inertial target change and rotation, its mass and
 moment over dt², and its rotation change since the step start (kept so each contact need not recompute it). The host keeps the absolute double positions and adds the deltas back.
+A rotation is the 6D basis, its first two columns (the third is their cross product): an element of SO(3), never a
+quaternion. A turn is the exponential map (Rodrigues on each column, then Gram–Schmidt) and a rotation change is the
+logarithm map (`rotationVector`), so a free body keeps its spin exactly.
 
-Buffers: `body` 32 floats per body (the static floor last; 24-29 its velocities, 30 last step's vertical
-velocity), `contact` the host's 46-float contact records,
+Buffers: `body` KB floats per body (the static floor last; layout at KB), `contact` the host's 46-float contact records,
 `offsets`, `list` and `cursor` scratch for the body-to-contact CSR the kernel builds, `sizes` (bodies, contacts, iterations), `params` (alpha, beta,
 penalty max, stick threshold, squared wire quantum, cube bound, dt, gravity). The kernel also runs the step's
 start (inertial targets, warm start) and end (velocities).
@@ -78,24 +80,69 @@ def qx (q : E) : E := mem q "y"
 def qy (q : E) : E := mem q "z"
 def qz (q : E) : E := mem q "w"
 
-def quatDiffFn : SlangFunctionDecl :=
-  let a := v "a"; let b := v "b"
-  { retType := F3, name := "quatDiff", params := [{ name := "a", type := F4 }, { name := "b", type := F4 }]
-    body := [.retExpr (call "float3"
-      [ f 2.0 * (-(qw a) * qx b + qx a * qw b - qy a * qz b + qz a * qy b)
-      , f 2.0 * (-(qw a) * qy b + qx a * qz b + qy a * qw b - qz a * qx b)
-      , f 2.0 * (-(qw a) * qz b - qx a * qy b + qy a * qx b + qz a * qw b)])] }
+/-- The kernel's body record (floats): position change 0..2, rotation 3..8 (columns c0, c1), step-start rotation 9..14,
+    inertial position change 15..17, inertial rotation 18..23, mass and moment over dt² 24 and 25, rotation change
+    since the step start 26..28, velocity 29..31, spin 32..34, last step's vertical velocity 35, driven 36. -/
+def KB : Nat := 37
+def K_ROTATION : Nat := 3
+def K_START_ROTATION : Nat := 9
+def K_INERTIAL : Nat := 15
+def K_INERTIAL_ROTATION : Nat := 18
+def K_MASS : Nat := 24
+def K_MOMENT : Nat := 25
+def K_ROTATION_CHANGE : Nat := 26
+def K_VELOCITY : Nat := 29
+def K_SPIN : Nat := 32
+def K_PREVIOUS_VERTICAL : Nat := 35
+def K_DRIVEN : Nat := 36
 
-def quatAddFn : SlangFunctionDecl :=
-  let q := v "q"; let d := v "d"
-  { retType := F4, name := "quatAdd", params := [{ name := "q", type := F4 }, { name := "d", type := F3 }]
+/-- c turned about the unit axis k by the angle with this cosine and sine (Rodrigues). A zero axis leaves c. -/
+def turnColumnFn : SlangFunctionDecl :=
+  let c := v "c"; let k := v "k"
+  { retType := F3, name := "turnColumn"
+    params := [{ name := "c", type := F3 }, { name := "k", type := F3 }, { name := "cosine", type := F }, { name := "sine", type := F }]
+    body := [.retExpr (c * v "cosine" + call "cross" [k, c] * v "sine" + k * (dot k c * (f 1.0 - v "cosine")))] }
+
+/-- The rotation vector that turns basis b onto basis a, log(A Bᵀ): with A Bᵀ = Σ aₖ bₖᵀ, Σ bₖ × aₖ = 2 sin θ n and
+    Σ aₖ · bₖ = 1 + 2 cos θ. Near a half turn the axis comes from the symmetric part, cos θ I + (1 - cos θ) n nᵀ. -/
+def rotationVectorFn : SlangFunctionDecl :=
+  let a0 := v "a0"; let a1 := v "a1"; let b0 := v "b0"; let b1 := v "b1"; let a2 := v "a2"; let b2 := v "b2"
+  let column (m : String) (unit : E) : E :=
+    (a0 * mem b0 m + a1 * mem b1 m + a2 * mem b2 m + b0 * mem a0 m + b1 * mem a1 m + b2 * mem a2 m) * f 0.5
+      - unit * v "cosine"
+  { retType := F3, name := "rotationVector"
+    params := [{ name := "a0", type := F3 }, { name := "a1", type := F3 }, { name := "b0", type := F3 }, { name := "b1", type := F3 }]
     body :=
-      [ let1 F "w" (qw q - f 0.5 * (mem d "x" * qx q + mem d "y" * qy q + mem d "z" * qz q))
-      , let1 F "x" (qx q + f 0.5 * (mem d "x" * qw q + mem d "y" * qz q - mem d "z" * qy q))
-      , let1 F "y" (qy q + f 0.5 * (mem d "y" * qw q + mem d "z" * qx q - mem d "x" * qz q))
-      , let1 F "z" (qz q + f 0.5 * (mem d "z" * qw q + mem d "x" * qy q - mem d "y" * qx q))
-      , let1 F "inv" (f 1.0 / call "sqrt" [v "w" * v "w" + v "x" * v "x" + v "y" * v "y" + v "z" * v "z"])
-      , .retExpr (call "float4" [v "w" * v "inv", v "x" * v "inv", v "y" * v "inv", v "z" * v "inv"]) ] }
+      [ let1 F3 "a2" (call "cross" [a0, a1]), let1 F3 "b2" (call "cross" [b0, b1])
+      , let1 F3 "vee" (call "cross" [b0, a0] + call "cross" [b1, a1] + call "cross" [b2, a2])
+      , let1 F "cosine" (f 0.5 * (dot a0 b0 + dot a1 b1 + dot a2 b2 - f 1.0))
+      , let1 F "sine" (f 0.5 * call "sqrt" [dot (v "vee") (v "vee")])
+      , .ifThen (andE (lt (v "sine") (f 0.000001)) (gt (v "cosine") (f 0.0))) [.retExpr (v "vee" * f 0.5)] []
+      , let1 F "angle" (call "atan2" [v "sine", v "cosine"])
+      , .ifThen (ge (v "sine") (f 0.000001)) [.retExpr (v "vee" * (v "angle" / (f 2.0 * v "sine")))] []
+      , let1 F3 "diagonal" (a0 * b0 + a1 * b1 + a2 * b2)
+      , let1 F3 "column" (sel (andE (ge (mem (v "diagonal") "x") (mem (v "diagonal") "y")) (ge (mem (v "diagonal") "x") (mem (v "diagonal") "z")))
+          (column "x" (call "float3" [f 1.0, f 0.0, f 0.0]))
+          (sel (ge (mem (v "diagonal") "y") (mem (v "diagonal") "z")) (column "y" (call "float3" [f 0.0, f 1.0, f 0.0]))
+            (column "z" (call "float3" [f 0.0, f 0.0, f 1.0]))))
+      , let1 F3 "axis" (v "column" * (f 1.0 / call "sqrt" [dot (v "column") (v "column")]))
+      , .retExpr (v "axis" * sel (lt (dot (v "axis") (v "vee")) (f 0.0)) (-(v "angle")) (v "angle")) ] }
+
+/-- `name`0 and `name`1, the basis (c0, c1) turned by the rotation vector d: Rodrigues on each column, then
+    Gram–Schmidt (rotation-star's of6D) so rounding never leaves SO(3). -/
+def turnBasis (name : String) (c0 c1 d : E) : List SlangStmt :=
+  let angle := v s!"{name}_angle"
+  let axis := v s!"{name}_axis"
+  let t0 := v s!"{name}_t0"; let t1 := v s!"{name}_t1"; let r0 := v s!"{name}0"; let u1 := v s!"{name}_u1"
+  [ let1 F s!"{name}_angle" (call "sqrt" [dot d d])
+  -- LeanSlang prints six decimals, so a tiny guard literal would read 0: a zero turn takes a zero axis instead.
+  , let1 F3 s!"{name}_axis" (d * sel (gt angle (f 0.0)) (f 1.0 / angle) (f 0.0))
+  , let1 F s!"{name}_cosine" (call "cos" [angle]), let1 F s!"{name}_sine" (call "sin" [angle])
+  , let1 F3 s!"{name}_t0" (call "turnColumn" [c0, axis, v s!"{name}_cosine", v s!"{name}_sine"])
+  , let1 F3 s!"{name}_t1" (call "turnColumn" [c1, axis, v s!"{name}_cosine", v s!"{name}_sine"])
+  , let1 F3 s!"{name}0" (t0 * (f 1.0 / call "sqrt" [dot t0 t0]))
+  , let1 F3 s!"{name}_u1" (t1 - r0 * dot r0 t1)
+  , let1 F3 s!"{name}1" (u1 * (f 1.0 / call "sqrt" [dot u1 u1])) ]
 
 /-- A counted loop whose index is an int: LeanSlang's loop variable is a uint, and a uint index costs a
     zero-extension (slli, srli) per address on RV64. -/
@@ -138,7 +185,7 @@ def evaluateCv (floor : Bool) : List SlangStmt :=
     c0 * (f 1.0 - pv 0) - floorDot r (v "dlb") - dotSkip (floorAxis r) (v jb) (v "dab")
   [ let1 F3 "jb0" (ld3 contact (co + u 37)), let1 F3 "jb1" (ld3 contact (co + u 40)), let1 F3 "jb2" (ld3 contact (co + u 43))
   , let1 F3 "dlb" (ld3 body (v "offset_b"))
-  , let1 F3 "dab" (ld3 body (v "offset_b" + u 20))
+  , let1 F3 "dab" (ld3 body (v "offset_b" + u K_ROTATION_CHANGE))
   , let1 F3 "c0" (ld3 contact (co + u 17)) ] ++
   -- A on the floor (static, its deltas zero) adds nothing: skip its terms and loads.
   (if floor then
@@ -148,7 +195,7 @@ def evaluateCv (floor : Bool) : List SlangStmt :=
   else
     [ let1 F3 "ja0" (ld3 contact (co + u 28)), let1 F3 "ja1" (ld3 contact (co + u 31)), let1 F3 "ja2" (ld3 contact (co + u 34))
     , let1 F3 "dla" (ld3 body (v "offset_a"))
-    , let1 F3 "daa" (ld3 body (v "offset_a" + u 20))
+    , let1 F3 "daa" (ld3 body (v "offset_a" + u K_ROTATION_CHANGE))
     , set (v "constraint_value") (call "float3"
         [ row (v "cn") "ja0" "jb0" (mem (v "c0") "x")
         , row (v "ct1") "ja1" "jb1" (mem (v "c0") "y")
@@ -166,8 +213,8 @@ def basis (floor : Bool) (co : E) : List SlangStmt :=
 /-- The record's ends and Jacobian rows, which the force and the primal stamp share. -/
 def evaluateHead (floor : Bool) : List SlangStmt :=
   let co := v "contact_offset"
-  [ let1 U "offset_a" (if floor then v "body_count" * u 32 else call "int" [contact co] * u 32)
-  , let1 U "offset_b" (call "int" [contact (co + u 1)] * u 32) ]
+  [ let1 U "offset_a" (if floor then v "body_count" * u KB else call "int" [contact co] * u KB)
+  , let1 U "offset_b" (call "int" [contact (co + u 1)] * u KB) ]
   ++ basis floor co ++ [ let1 F3 "constraint_value" (f 0.0) ]
 
 /-- The clamped force fr of the record at `co` from cv, with its friction scale and bound. -/
@@ -347,16 +394,17 @@ where Bool' : SlangType := .scalar .bool
 def primal : List SlangStmt :=
   let o := v "o"
   let diag (n : String) : Bool := n == "l00" || n == "l11" || n == "l22" || n == "a00" || n == "a11" || n == "a22"
-  [ let1 U "o" (v "i" * u 32)
+  [ let1 U "o" (v "i" * u KB)
   , let1 F3 "position_delta" (ld3 body o)
-  , let1 F4 "q" (ld4 body (o + u 3))
-  , let1 F "mass_over_dt2" (body (o + u 18))
-  , let1 F "moment_over_dt2" (body (o + u 19)) ]
+  , let1 F3 "q0" (ld3 body (o + u K_ROTATION)), let1 F3 "q1" (ld3 body (o + u (K_ROTATION + 3)))
+  , let1 F "mass_over_dt2" (body (o + u K_MASS))
+  , let1 F "moment_over_dt2" (body (o + u K_MOMENT)) ]
   ++ entries.map (fun n => let1 F n (if diag n then v (if n.startsWith "l" then "mass_over_dt2" else "moment_over_dt2") else f 0.0))
-  ++ [ let1 F3 "rhs_linear" ((v "position_delta" - ld3 body (o + u 11)) * v "mass_over_dt2")
+  ++ [ let1 F3 "rhs_linear" ((v "position_delta" - ld3 body (o + u K_INERTIAL)) * v "mass_over_dt2")
      , let1 U "list_start" (call "int" [.index (v "offsets") (v "i")])
      , let1 U "list_end" (call "int" [.index (v "offsets") (v "i" + u 1)])
-     , let1 F3 "rhs_angular" (call "quatDiff" [v "q", ld4 body (o + u 14)] * v "moment_over_dt2")
+     , let1 F3 "rhs_angular" (call "rotationVector" [v "q0", v "q1", ld3 body (o + u K_INERTIAL_ROTATION),
+         ld3 body (o + u (K_INERTIAL_ROTATION + 3))] * v "moment_over_dt2")
      -- The body's floor contacts end its list (the floor pass's records come last): from kf on.
      , let1 U "floor_boundary" (v "list_end")
      , .whileLoop (andE (gt (v "floor_boundary") (v "list_start")) (ge (call "int" [.index (v "list") (v "floor_boundary" - u 1)]) (v "first_floor_contact")))
@@ -373,7 +421,7 @@ def primal : List SlangStmt :=
      -- residual, [+4..6] AL multiplier, [+7] penalty. Guarded, so a body with no weld is byte-identical.
      , let1 U "weld_parent" (call "int" [.index (v "weld") (v "i" * u 8)])
      , .ifThen (ge (v "weld_parent") (u 0))
-         ([ let1 F3 "weld_constraint" (ld3 (fun k => .index (v "weld") k) (v "i" * u 8 + u 1) + v "position_delta" - ld3 body (v "weld_parent" * u 32))
+         ([ let1 F3 "weld_constraint" (ld3 (fun k => .index (v "weld") k) (v "i" * u 8 + u 1) + v "position_delta" - ld3 body (v "weld_parent" * u KB))
           , let1 F "weld_stiffness" (.index (v "weld") (v "i" * u 8 + u 7))
           , let1 F3 "weld_force" (v "weld_stiffness" * v "weld_constraint" + ld3 (fun k => .index (v "weld") k) (v "i" * u 8 + u 4))
           , set (v "l00") (v "l00" + v "weld_stiffness"), set (v "l11") (v "l11" + v "weld_stiffness"), set (v "l22") (v "l22" + v "weld_stiffness")
@@ -386,9 +434,11 @@ def primal : List SlangStmt :=
      [ let1 F3 "solved_position" (call "float3" [v "xl0", v "xl1", v "xl2"])
      , let1 F3 "solved_rotation" (call "float3" [v "xa0", v "xa1", v "xa2"]) ]
      ++ st3 body o (v "position_delta" + v "solved_position")
-     ++ [let1 F4 "rotation_new" (call "quatAdd" [v "q", v "solved_rotation"])]
-     ++ st4 body (o + u 3) (v "rotation_new")
-     ++ [let1 F3 "rotation_delta" (call "quatDiff" [v "rotation_new", ld4 body (o + u 7)])] ++ st3 body (o + u 20) (v "rotation_delta")
+     ++ turnBasis "rotation_new" (v "q0") (v "q1") (v "solved_rotation")
+     ++ st3 body (o + u K_ROTATION) (v "rotation_new0") ++ st3 body (o + u (K_ROTATION + 3)) (v "rotation_new1")
+     ++ [let1 F3 "rotation_delta" (call "rotationVector" [v "rotation_new0", v "rotation_new1",
+           ld3 body (o + u K_START_ROTATION), ld3 body (o + u (K_START_ROTATION + 3))])]
+     ++ st3 body (o + u K_ROTATION_CHANGE) (v "rotation_delta")
      ++ [ .ifThen (orE (ge (dot (v "solved_position") (v "solved_position")) (pv 4))
                        (ge (dot (v "solved_rotation") (v "solved_rotation") * pv 5 * pv 5) (pv 4)))
             [set (v "moved") (u 1)] [] ]
@@ -430,30 +480,34 @@ def csr : List SlangStmt :=
 def beginStep : List SlangStmt :=
   let o := v "o"
   let dt := pv 6
-  [ let1 U "o" (v "i" * u 32)
-  , let1 F4 "q" (ld4 body (o + u 3))
-  , let1 F3 "linear_velocity" (ld3 body (o + u 24))
-  , let1 F3 "angular_velocity" (ld3 body (o + u 27))
-  , let1 F "accel" ((mem (v "linear_velocity") "y" - body (o + u 30)) / dt)
+  [ let1 U "o" (v "i" * u KB)
+  , let1 F3 "q0" (ld3 body (o + u K_ROTATION)), let1 F3 "q1" (ld3 body (o + u (K_ROTATION + 3)))
+  , let1 F3 "linear_velocity" (ld3 body (o + u K_VELOCITY))
+  , let1 F3 "angular_velocity" (ld3 body (o + u K_SPIN))
+  , let1 F "accel" ((mem (v "linear_velocity") "y" - body (o + u K_PREVIOUS_VERTICAL)) / dt)
   , let1 F "weight" (call "max" [f 0.0, call "min" [f 1.0, -(v "accel") / call "abs" [pv 7]]])
   , set (v "weight") (sel (eq (v "weight") (v "weight")) (v "weight") (f 0.0))
   , let1 F3 "gravity_vector" (call "float3" [f 0.0, pv 7, f 0.0]) ]
-  ++ st4 body (o + u 7) (v "q")
-  ++ [ .ifThen (eq (body (o + u 31)) (f 0.0))
-        (st3 body (o + u 11) (v "linear_velocity" * dt + v "gravity_vector" * (dt * dt))
-          ++ [let1 F4 "rotation_predicted" (call "quatAdd" [v "q", v "angular_velocity" * dt])]
-          ++ st4 body (o + u 14) (v "rotation_predicted")
+  ++ st3 body (o + u K_START_ROTATION) (v "q0") ++ st3 body (o + u (K_START_ROTATION + 3)) (v "q1")
+  ++ [ .ifThen (eq (body (o + u K_DRIVEN)) (f 0.0))
+        (st3 body (o + u K_INERTIAL) (v "linear_velocity" * dt + v "gravity_vector" * (dt * dt))
+          ++ turnBasis "rotation_predicted" (v "q0") (v "q1") (v "angular_velocity" * dt)
+          ++ st3 body (o + u K_INERTIAL_ROTATION) (v "rotation_predicted0")
+          ++ st3 body (o + u (K_INERTIAL_ROTATION + 3)) (v "rotation_predicted1")
           ++ st3 body o (v "linear_velocity" * dt + v "gravity_vector" * (v "weight" * dt * dt))
-          ++ st4 body (o + u 3) (v "rotation_predicted"))
-        (st3 body o (ld3 body (o + u 11)) ++ st4 body (o + u 3) (ld4 body (o + u 14))) ]
+          ++ st3 body (o + u K_ROTATION) (v "rotation_predicted0") ++ st3 body (o + u (K_ROTATION + 3)) (v "rotation_predicted1"))
+        (st3 body o (ld3 body (o + u K_INERTIAL))
+          ++ st3 body (o + u K_ROTATION) (ld3 body (o + u K_INERTIAL_ROTATION))
+          ++ st3 body (o + u (K_ROTATION + 3)) (ld3 body (o + u (K_INERTIAL_ROTATION + 3)))) ]
 
-/-- Velocities of body i from its pose change (BDF1). -/
+/-- Velocities of body i from its pose change (BDF1); the spin from the logarithm of its turn. -/
 def endStep : List SlangStmt :=
   let o := v "o"
-  [ let1 U "o" (v "i" * u 32) ]
-  ++ st3 body (o + u 24) (ld3 body o * (f 1.0 / pv 6))
-  ++ [let1 F3 "w" (call "quatDiff" [ld4 body (o + u 3), ld4 body (o + u 7)] * (f 1.0 / pv 6))]
-  ++ st3 body (o + u 27) (v "w")
+  [ let1 U "o" (v "i" * u KB) ]
+  ++ st3 body (o + u K_VELOCITY) (ld3 body o * (f 1.0 / pv 6))
+  ++ [let1 F3 "w" (call "rotationVector" [ld3 body (o + u K_ROTATION), ld3 body (o + u (K_ROTATION + 3)),
+        ld3 body (o + u K_START_ROTATION), ld3 body (o + u (K_START_ROTATION + 3))] * (f 1.0 / pv 6))]
+  ++ st3 body (o + u K_SPIN) (v "w")
 
 /-- Phases for a host that runs the sweep on several cores (sizes[4]): 0 the step start, 1 the primal update of
     bodies sizes[5]..sizes[6] at sweep sizes[7] (sets sizes[8] when one moved), 2 the dual of contacts
@@ -477,14 +531,18 @@ def mainFn : SlangFunctionDecl :=
       , .ifThen (eq (v "phase") (u 4))
           [ forI "i" (u 0) (v "body_count") beginStep
           , forI "i" (u 0) (v "body_count" + u 1)
-              (let1 F3 "rotation_delta_start" (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)])
-                :: st3 body (v "i" * u 32 + u 20) (v "rotation_delta_start")) ] []
+              (let1 F3 "rotation_delta_start" (call "rotationVector" [ld3 body (v "i" * u KB + u K_ROTATION),
+                  ld3 body (v "i" * u KB + u (K_ROTATION + 3)), ld3 body (v "i" * u KB + u K_START_ROTATION),
+                  ld3 body (v "i" * u KB + u (K_START_ROTATION + 3))])
+                :: st3 body (v "i" * u KB + u K_ROTATION_CHANGE) (v "rotation_delta_start")) ] []
       -- Phase 5: the step start of bodies lo..hi (the range ending at nb also takes the floor's d0).
       , .ifThen (eq (v "phase") (u 5))
           [ forI "i" (v "lo") (v "hi") beginStep
           , forI "i" (v "lo") (v "hi" + sel (eq (v "hi") (v "body_count")) (u 1) (u 0))
-              (let1 F3 "rotation_delta_start" (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)])
-                :: st3 body (v "i" * u 32 + u 20) (v "rotation_delta_start")) ] []
+              (let1 F3 "rotation_delta_start" (call "rotationVector" [ld3 body (v "i" * u KB + u K_ROTATION),
+                  ld3 body (v "i" * u KB + u (K_ROTATION + 3)), ld3 body (v "i" * u KB + u K_START_ROTATION),
+                  ld3 body (v "i" * u KB + u (K_START_ROTATION + 3))])
+                :: st3 body (v "i" * u KB + u K_ROTATION_CHANGE) (v "rotation_delta_start")) ] []
       , .ifThen (eq (v "phase") (u 1))
           [ let1 U "it" (call "int" [.index (v "sizes") (u 7)])
           , let1 U "backward" (u 0)
@@ -503,8 +561,8 @@ def mainFn : SlangFunctionDecl :=
           , let1 F "rho" (param 8)
           , let1 U "backward" (u 0)
           , let1 F "omega" (f 1.0)
-          , forI "i" (u 0) (v "body_count") (st3 cheb (v "i" * u 6) (ld3 body (v "i" * u 32))
-              ++ st3 cheb (v "i" * u 6 + u 3) (ld3 body (v "i" * u 32)))
+          , forI "i" (u 0) (v "body_count") (st3 cheb (v "i" * u 6) (ld3 body (v "i" * u KB))
+              ++ st3 cheb (v "i" * u 6 + u 3) (ld3 body (v "i" * u KB)))
           , .whileLoop (andE (lt (v "it") (v "iteration_count")) (eq (v "moved") (u 1)))
               [ set (v "moved") (u 0)
               , forI "i" (u 0) (v "body_count") primal
@@ -518,10 +576,10 @@ def mainFn : SlangFunctionDecl :=
                       (sel (eq (v "it") (u 1)) (f 2.0 / (f 2.0 - v "rho" * v "rho"))
                         (f 4.0 / (f 4.0 - v "rho" * v "rho" * v "omega"))))
                   , forI "i" (u 0) (v "body_count")
-                      ([ let1 F3 "xh" (ld3 body (v "i" * u 32))
+                      ([ let1 F3 "xh" (ld3 body (v "i" * u KB))
                        , let1 F3 "xp" (ld3 cheb (v "i" * u 6))
                        , let1 F3 "xn" (v "omega" * (v "xh" - v "xp") + v "xp") ]
-                       ++ st3 body (v "i" * u 32) (v "xn")
+                       ++ st3 body (v "i" * u KB) (v "xn")
                        ++ st3 cheb (v "i" * u 6) (ld3 cheb (v "i" * u 6 + u 3))
                        ++ st3 cheb (v "i" * u 6 + u 3) (v "xn")) ] []
               , forI "c" (u 0) (v "first_floor_contact") (dual false), forI "c" (v "first_floor_contact") (v "contact_count") (dual true)
@@ -536,6 +594,6 @@ def solveModule : SlangShaderModule :=
   { globals := [ bnd 0 "body" (.rwBuf F), bnd 1 "contact" (.rwBuf F), bnd 2 "offsets" (.rwBuf U),
                  bnd 3 "list" (.rwBuf U), bnd 4 "sizes" (.rwBuf U), bnd 5 "params" (.roBuf F), bnd 6 "cursor" (.rwBuf U),
                  bnd 7 "cvc" (.rwBuf F), bnd 8 "kf" (.rwBuf F), bnd 9 "colour" (.rwBuf U), bnd 10 "cheb" (.rwBuf F), bnd 11 "weld" (.rwBuf F) ]
-    functions := [quatDiffFn, quatAddFn, mainFn] }
+    functions := [turnColumnFn, rotationVectorFn, mainFn] }
 
 end AvbdSlang

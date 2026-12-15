@@ -18,14 +18,14 @@ def setBody (s : FloatArray) (i : Nat) (x y z : Float) : FloatArray := Id.run do
   let mut s := s
   s := wr3 s (o + CELL) ⟨0,0,0⟩
   s := wr3 s o ⟨x,y,z⟩
-  s := wrQ s (o+3) ⟨1,0,0,0⟩
-  s := wr3 s (o+7) ⟨0,0,0⟩
-  s := wr3 s (o+10) ⟨0,0,0⟩
-  s := wr3 s (o+13) ⟨x,y,z⟩
-  s := wrQ s (o+16) ⟨1,0,0,0⟩
-  s := wr3 s (o+20) ⟨x,y,z⟩
-  s := wrQ s (o+23) ⟨1,0,0,0⟩
-  s := wr3 s (o+27) ⟨0,0,0⟩
+  s := wrB s (o + ROTATION) Basis.identity
+  s := wr3 s (o + VELOCITY) ⟨0,0,0⟩
+  s := wr3 s (o + SPIN) ⟨0,0,0⟩
+  s := wr3 s (o + START) ⟨x,y,z⟩
+  s := wrB s (o + START_ROTATION) Basis.identity
+  s := wr3 s (o + INERTIAL) ⟨x,y,z⟩
+  s := wrB s (o + INERTIAL_ROTATION) Basis.identity
+  s := wr3 s (o + PREVIOUS_VELOCITY) ⟨0,0,0⟩
   return s
 
 /-- Hold cube 0 at `(-pitch,0.1,0)`, resting cube 1 at `(0,0.1,0)`; sweep the hand into cube 1 at closing speed
@@ -46,7 +46,7 @@ def runSweep (v : Float) (ticks : Nat) (pitch : Float := 0.205) : IO (Float × F
     w := Cube.step w
     let p1 := Cube.position w.s 1
     let p0b := Cube.position w.s 0
-    let v1 := rd3 w.s (1 * BS + 7)
+    let v1 := rd3 w.s (1 * BS + VELOCITY)
     peak1 := max peak1 (v1.dot v1).sqrt
     overlap := max overlap (0.2 - (p1.x - p0b.x))
   let p1 := Cube.position w.s 1
@@ -71,16 +71,15 @@ def runGridDragUp (side : Nat) (pitch v : Float) (ticks : Nat) : IO (Float × Fl
   let mut disp := 0.0
   for _ in [0:ticks] do
     let p0 := Cube.position w.s c
-    -- The hand of every cube, 7 each; only the held centre's is read.
-    let mut hand := FloatArray.mk (Array.replicate (n * 7) 0.0)
-    let pose := #[p0.x, p0.y + v * Cube.DT, p0.z, 1.0, 0.0, 0.0, 0.0]
-    for k in [0:7] do hand := hand.set! (c * 7 + k) pose[k]!
+    -- The hand of every cube, HAND each; only the held centre's is read.
+    let hand := Cube.wrB (Cube.wr3 (FloatArray.mk (Array.replicate (n * Cube.HAND) 0.0)) (c * Cube.HAND)
+      ⟨p0.x, p0.y + v * Cube.DT, p0.z⟩) (c * Cube.HAND + 3) Cube.Basis.identity
     w := { w with hand }
     w := Cube.seedDriven { w with targets := Cube.holdPoses w }
     w := Cube.step w
     for i in [0:n] do
       if i != c then
-        let vi := rd3 w.s (i * BS + 7)
+        let vi := rd3 w.s (i * BS + VELOCITY)
         peak := max peak (vi.dot vi).sqrt
         let pi := Cube.position w.s i
         let p0i := Cube.position start0 i

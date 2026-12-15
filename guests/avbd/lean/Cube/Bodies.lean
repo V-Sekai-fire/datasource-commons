@@ -31,16 +31,16 @@ def writeFrames (s frame : FloatArray) (n base : Nat) : FloatArray := Id.run do
   let mut s := s
   for j in [0:n] do
     let o := (base + j) * BS
-    s := wr3 s (o + CELL) ⟨frame.get! (j*10), frame.get! (j*10+1), frame.get! (j*10+2)⟩
-    s := wr3 s o ⟨frame.get! (j*10+3), frame.get! (j*10+4), frame.get! (j*10+5)⟩
-    s := wrQ s (o + 3) ⟨frame.get! (j*10+6), frame.get! (j*10+7), frame.get! (j*10+8), frame.get! (j*10+9)⟩
+    s := wr3 s (o + CELL) ⟨frame.get! (j*12), frame.get! (j*12+1), frame.get! (j*12+2)⟩
+    s := wr3 s o ⟨frame.get! (j*12+3), frame.get! (j*12+4), frame.get! (j*12+5)⟩
+    s := wrB s (o + ROTATION) (rdB frame (j*12+6))
   return s
 def wSetC (s : FloatArray) (i : Nat) (cx cy cz x y z : Float) : FloatArray := Id.run do
   let o := i * BS; let mut s := s
-  s := wr3 s (o+CELL) ⟨cx,cy,cz⟩; s := wr3 s o ⟨x,y,z⟩; s := wrQ s (o+3) ⟨1,0,0,0⟩
-  s := wr3 s (o+7) ⟨0,0,0⟩; s := wr3 s (o+10) ⟨0,0,0⟩
-  s := wr3 s (o+13) ⟨x,y,z⟩; s := wrQ s (o+16) ⟨1,0,0,0⟩
-  s := wr3 s (o+20) ⟨x,y,z⟩; s := wrQ s (o+23) ⟨1,0,0,0⟩; s := wr3 s (o+27) ⟨0,0,0⟩
+  s := wr3 s (o+CELL) ⟨cx,cy,cz⟩; s := wr3 s o ⟨x,y,z⟩; s := wrB s (o + ROTATION) Basis.identity
+  s := wr3 s (o + VELOCITY) ⟨0,0,0⟩; s := wr3 s (o + SPIN) ⟨0,0,0⟩
+  s := wr3 s (o + START) ⟨x,y,z⟩; s := wrB s (o + START_ROTATION) Basis.identity
+  s := wr3 s (o + INERTIAL) ⟨x,y,z⟩; s := wrB s (o + INERTIAL_ROTATION) Basis.identity; s := wr3 s (o + PREVIOUS_VELOCITY) ⟨0,0,0⟩
   return s
 @[inline] def wSet (s : FloatArray) (i : Nat) (x y z : Float) : FloatArray := wSetC s i 0 0 0 x y z
 def WELD_K0 : Float := PENALTY_MIN
@@ -85,16 +85,16 @@ def stepAll (w : World) (nFrames : Nat) (framePoses : FloatArray) (parent : Arra
     -- primal: one 6×6 system per body from inertia + contacts + weld + springs.
     for i in [0:count] do
       let o := i * BS
-      let mass := s.get! (o + 30); let moment := s.get! (o + 31)
+      let mass := s.get! (o + MASS_SLOT); let moment := s.get! (o + MOMENT_SLOT)
       let ih2 := F_1_0 / (DT * DT); let ml := mass * ih2; let ma := moment * ih2
-      let q := rdQ s (o + 3)
+      let q := rdB s (o + ROTATION)
       let mut m : System := ⟨ml, F_0_0, ml, F_0_0, F_0_0, ml, ma, F_0_0, ma, F_0_0, F_0_0, ma, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0,
-        (rd3 s o - rd3 s (o + 20)) * ml, quatDiff q (rdQ s (o + 23)) * ma⟩
+        (rd3 s o - rd3 s (o + INERTIAL)) * ml, Basis.rotationVector q (rdB s (o + INERTIAL_ROTATION)) * ma⟩
       m := gather s recStart i list offsets[i]! offsets[i+1]! m
       if parent[i]! ≥ 0 then
         let p := parent[i]!.toNat
         let cl := weldErrB s offset p i
-        let ca := quatDiff q (rdQ s (p * BS + 3))
+        let ca := Basis.rotationVector q (rdB s (p * BS + ROTATION))
         let k := wk.get! i
         m := ((m.stamp ⟨F_1_0,F_0_0,F_0_0⟩ ⟨F_0_0,F_0_0,F_0_0⟩ k (k*cl.x+wl.get! (i*6))).stamp ⟨F_0_0,F_1_0,F_0_0⟩ ⟨F_0_0,F_0_0,F_0_0⟩ k (k*cl.y+wl.get! (i*6+1))).stamp ⟨F_0_0,F_0_0,F_1_0⟩ ⟨F_0_0,F_0_0,F_0_0⟩ k (k*cl.z+wl.get! (i*6+2))
         m := ((m.stamp ⟨F_0_0,F_0_0,F_0_0⟩ ⟨F_1_0,F_0_0,F_0_0⟩ k (k*ca.x+wl.get! (i*6+3))).stamp ⟨F_0_0,F_0_0,F_0_0⟩ ⟨F_0_0,F_1_0,F_0_0⟩ k (k*ca.y+wl.get! (i*6+4))).stamp ⟨F_0_0,F_0_0,F_0_0⟩ ⟨F_0_0,F_0_0,F_1_0⟩ k (k*ca.z+wl.get! (i*6+5))
@@ -108,14 +108,14 @@ def stepAll (w : World) (nFrames : Nat) (framePoses : FloatArray) (parent : Arra
             let n := d * (F_1_0 / len); let cc := len - restL; let k := sK.get! c
             m := m.stamp ⟨-n.x,-n.y,-n.z⟩ ⟨F_0_0,F_0_0,F_0_0⟩ k (k * cc + sLam.get! c)
       let (dl, da) := m.solve (-m.bl) (-m.ba)
-      s := wrQ (wr3 s o (rd3 s o + dl)) (o + 3) (quatAdd q da)
+      s := wrB (wr3 s o (rd3 s o + dl)) (o + ROTATION) (q.turn da)
     -- dual: AL ascent + penalty ramp for every constraint kind.
     s := forRange (dual w.beta recStart) 0 contacts s
     for i in [0:count] do
       if parent[i]! ≥ 0 then
         let p := parent[i]!.toNat
         let cl := weldErrB s offset p i
-        let ca := quatDiff (rdQ s (i*BS+3)) (rdQ s (p*BS+3))
+        let ca := Basis.rotationVector (rdB s (i*BS+ROTATION)) (rdB s (p*BS+ROTATION))
         let cc := #[cl.x,cl.y,cl.z,ca.x,ca.y,ca.z]
         let k := wk.get! i; let mut mx := F_0_0
         for r in [0:6] do wl := wl.set! (i*6+r) (k*cc[r]! + wl.get! (i*6+r)); mx := max mx cc[r]!.abs
@@ -146,7 +146,7 @@ def residual (sc : Scene) (w : World) : Float × Bool := Id.run do
   let mut r := 0.0
   let mut rest := true
   for i in [0:count] do
-    let v := rd3 w.s (i*BS+7)
+    let v := rd3 w.s (i*BS+VELOCITY)
     if (v.dot v).sqrt > 0.02 then rest := false
     if sc.parent[i]! ≥ 0 then
       let p := sc.parent[i]!.toNat
@@ -154,9 +154,9 @@ def residual (sc : Scene) (w : World) : Float × Bool := Id.run do
       let parentAbs : V3 :=
         if p ≥ count + 1 then
           let j := p - (count + 1)
-          ⟨sc.framePoses.get! (j*10) + sc.framePoses.get! (j*10+3),
-           sc.framePoses.get! (j*10+1) + sc.framePoses.get! (j*10+4),
-           sc.framePoses.get! (j*10+2) + sc.framePoses.get! (j*10+5)⟩
+          ⟨sc.framePoses.get! (j*12) + sc.framePoses.get! (j*12+3),
+           sc.framePoses.get! (j*12+1) + sc.framePoses.get! (j*12+4),
+           sc.framePoses.get! (j*12+2) + sc.framePoses.get! (j*12+5)⟩
         else apos w.s p
       let off : V3 := ⟨sc.offset.get! (i*3), sc.offset.get! (i*3+1), sc.offset.get! (i*3+2)⟩
       let e := apos w.s i - (parentAbs + off)
@@ -203,7 +203,7 @@ def sceneSkeleton (n : Nat) (boneLen : Float) (weldSign : Float) : Scene := Id.r
   let par : Array Int := (Array.range n).map (fun i => if i==0 then Int.ofNat (n+1) else Int.ofNat (i-1))
   let mut off := FloatArray.mk (Array.replicate (n*3) 0.0)
   for i in [0:n] do off := off.set! (i*3) (weldSign * boneLen)   -- planted control flips the sign
-  return { w, nFrames := 1, framePoses := FloatArray.mk #[0,0,0, 0.0,2.0,0.0, 1,0,0,0], parent := par, offset := off, springs := #[] }
+  return { w, nFrames := 1, framePoses := FloatArray.mk #[0,0,0, 0.0,2.0,0.0, 1,0,0, 0,1,0], parent := par, offset := off, springs := #[] }
 
 def sceneSoft (g : Nat) (h : Float) (withSprings : Bool) : Scene := Id.run do
   let n := g*g
@@ -214,10 +214,10 @@ def sceneSoft (g : Nat) (h : Float) (withSprings : Bool) : Scene := Id.run do
   w := { w with s := st, iterations := 20 }
   let mut par : Array Int := Array.replicate n (-1)
   for col in [0:g] do par := par.set! col (Int.ofNat (n+1+col))   -- top row pinned
-  let mut fp := FloatArray.mk (Array.replicate (g*10) 0.0)
+  let mut fp := FloatArray.mk (Array.replicate (g*12) 0.0)
   for col in [0:g] do
-    let b := col*10
-    fp := (((fp.set! b 0.0).set! (b+3) (col.toFloat*h)).set! (b+4) 3.0).set! (b+6) 1.0
+    let b := col*12
+    fp := ((((fp.set! b 0.0).set! (b+3) (col.toFloat*h)).set! (b+4) 3.0).set! (b+6) 1.0).set! (b+10) 1.0
   let mut springs : Array (Nat × Nat × Float) := #[]
   if withSprings then
     for r in [0:g] do

@@ -12,12 +12,25 @@ def emitRef (w : World) (tickNumber : Nat) : ByteArray := Id.run do
     let o := i * BS
     for k in [0:3] do
       b := pushU64 b (w.s.get! (o + k)).toBits
-    let q := rdQ w.s (o + 3)
-    let inv := F_1_0 / (q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z).sqrt
-    b := pushU64 b (q.w * inv).toBits
-    b := pushU64 b (q.x * inv).toBits
-    b := pushU64 b (q.y * inv).toBits
-    b := pushU64 b (q.z * inv).toBits
+    let r := rdB w.s (o + ROTATION)
+    let c2 := r.c2
+    let (m00, m10, m20, m01, m11, m21, m02, m12, m22) := (r.c0.x, r.c0.y, r.c0.z, r.c1.x, r.c1.y, r.c1.z, c2.x, c2.y, c2.z)
+    let trace := m00 + m11 + m22
+    let (qw, qx, qy, qz) :=
+      if trace > 0.0 then
+        let k := 2.0 * (trace + 1.0).sqrt
+        (0.25 * k, (m21 - m12) / k, (m02 - m20) / k, (m10 - m01) / k)
+      else if m00 > m11 && m00 > m22 then
+        let k := 2.0 * (1.0 + m00 - m11 - m22).sqrt
+        ((m21 - m12) / k, 0.25 * k, (m01 + m10) / k, (m02 + m20) / k)
+      else if m11 > m22 then
+        let k := 2.0 * (1.0 + m11 - m00 - m22).sqrt
+        ((m02 - m20) / k, (m01 + m10) / k, 0.25 * k, (m12 + m21) / k)
+      else
+        let k := 2.0 * (1.0 + m22 - m00 - m11).sqrt
+        ((m10 - m01) / k, (m02 + m20) / k, (m12 + m21) / k, 0.25 * k)
+    let sign := if qw < 0.0 then -1.0 else 1.0
+    for x in [qw, qx, qy, qz] do b := pushU64 b (x * sign).toBits
     b := pushU32 b (i + 1)
     b := pushU32 b ((if w.forced[i]! then 2 else 0) ||| (w.island[i]! <<< 8))
   return b

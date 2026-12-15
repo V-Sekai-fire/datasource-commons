@@ -22,33 +22,33 @@ def growBodies (s : FloatArray) (extra : Nat) : FloatArray := Id.run do
   for _ in [0:extra * BS] do s := s.push F_0_0
   return s
 
-/-- Write `n` inert frame bodies at `base` from a 10-float-per-body array (cell, local, quat). -/
+/-- Write `n` inert frame bodies at `base` from a 12-float-per-body array (cell, local, rotation columns c0 and c1). -/
 def writeFrames (s frame : FloatArray) (n base : Nat) : FloatArray := Id.run do
   let mut s := s
   for j in [0:n] do
     let o := (base + j) * BS
-    s := wr3 s (o + CELL) ⟨frame.get! (j*10), frame.get! (j*10+1), frame.get! (j*10+2)⟩
-    s := wr3 s o ⟨frame.get! (j*10+3), frame.get! (j*10+4), frame.get! (j*10+5)⟩
-    s := wrQ s (o + 3) ⟨frame.get! (j*10+6), frame.get! (j*10+7), frame.get! (j*10+8), frame.get! (j*10+9)⟩
+    s := wr3 s (o + CELL) ⟨frame.get! (j*12), frame.get! (j*12+1), frame.get! (j*12+2)⟩
+    s := wr3 s o ⟨frame.get! (j*12+3), frame.get! (j*12+4), frame.get! (j*12+5)⟩
+    s := wrB s (o + ROTATION) (rdB frame (j*12+6))
   return s
 
 /-- `primal` plus, for a coupled child (`parent[i] ≥ 0`), six weld rows toward `parent[i] + offset[i]`. -/
 def primalWeld (base : Nat) (offsets list : Array Nat) (parent : Array Int) (offset wl wk : FloatArray)
     (s : FloatArray) (i : Nat) : FloatArray :=
   let o := i * BS
-  let mass := s.get! (o + 30)
-  let moment := s.get! (o + 31)
+  let mass := s.get! (o + MASS_SLOT)
+  let moment := s.get! (o + MOMENT_SLOT)
   let inverseH2 := F_1_0 / (DT * DT)
   let ml := mass * inverseH2
   let ma := moment * inverseH2
-  let q := rdQ s (o + 3)
+  let q := rdB s (o + ROTATION)
   let m : System := ⟨ml, F_0_0, ml, F_0_0, F_0_0, ml, ma, F_0_0, ma, F_0_0, F_0_0, ma, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0,
-    (rd3 s o - rd3 s (o + 20)) * ml, quatDiff q (rdQ s (o + 23)) * ma⟩
+    (rd3 s o - rd3 s (o + INERTIAL)) * ml, Basis.rotationVector q (rdB s (o + INERTIAL_ROTATION)) * ma⟩
   let m := gather s base i list offsets[i]! offsets[i + 1]! m
   let m := if parent[i]! ≥ 0 then
       let p := parent[i]!.toNat
       let cl := weldErr s offset p i
-      let ca := quatDiff q (rdQ s (p * BS + 3))
+      let ca := Basis.rotationVector q (rdB s (p * BS + ROTATION))
       let k := wk.get! i
       let fx := k * cl.x + wl.get! (i * 6)
       let fy := k * cl.y + wl.get! (i * 6 + 1)
@@ -60,13 +60,13 @@ def primalWeld (base : Nat) (offsets list : Array Nat) (parent : Array Int) (off
       ((m.stamp ⟨F_0_0,F_0_0,F_0_0⟩ ⟨F_1_0,F_0_0,F_0_0⟩ k gx).stamp ⟨F_0_0,F_0_0,F_0_0⟩ ⟨F_0_0,F_1_0,F_0_0⟩ k gy).stamp ⟨F_0_0,F_0_0,F_0_0⟩ ⟨F_0_0,F_0_0,F_1_0⟩ k gz
     else m
   let (dl, da) := m.solve (-m.bl) (-m.ba)
-  wrQ (wr3 s o (rd3 s o + dl)) (o + 3) (quatAdd q da)
+  wrB (wr3 s o (rd3 s o + dl)) (o + ROTATION) (q.turn da)
 
 def weldDual (s offset wl : FloatArray) (parent : Array Int) (wkI beta : Float) (i : Nat) : FloatArray × Float := Id.run do
   let p := parent[i]!.toNat
-  let q := rdQ s (i * BS + 3)
+  let q := rdB s (i * BS + ROTATION)
   let cl := weldErr s offset p i
-  let ca := quatDiff q (rdQ s (p * BS + 3))
+  let ca := Basis.rotationVector q (rdB s (p * BS + ROTATION))
   let c := #[cl.x, cl.y, cl.z, ca.x, ca.y, ca.z]
   let mut wl := wl
   let mut mx := F_0_0
@@ -126,14 +126,14 @@ def stepWeld (w : World) (nFrames : Nat) (framePoses : FloatArray) (parent : Arr
 def wSetC (s : FloatArray) (i : Nat) (cx cy cz x y z : Float) : FloatArray := Id.run do
   let o := i * BS
   let mut s := s
-  s := wr3 s (o + CELL) ⟨cx,cy,cz⟩; s := wr3 s o ⟨x,y,z⟩; s := wrQ s (o+3) ⟨1,0,0,0⟩
-  s := wr3 s (o+7) ⟨0,0,0⟩; s := wr3 s (o+10) ⟨0,0,0⟩
-  s := wr3 s (o+13) ⟨x,y,z⟩; s := wrQ s (o+16) ⟨1,0,0,0⟩
-  s := wr3 s (o+20) ⟨x,y,z⟩; s := wrQ s (o+23) ⟨1,0,0,0⟩; s := wr3 s (o+27) ⟨0,0,0⟩
+  s := wr3 s (o + CELL) ⟨cx,cy,cz⟩; s := wr3 s o ⟨x,y,z⟩; s := wrB s (o + ROTATION) Basis.identity
+  s := wr3 s (o + VELOCITY) ⟨0,0,0⟩; s := wr3 s (o + SPIN) ⟨0,0,0⟩
+  s := wr3 s (o + START) ⟨x,y,z⟩; s := wrB s (o + START_ROTATION) Basis.identity
+  s := wr3 s (o + INERTIAL) ⟨x,y,z⟩; s := wrB s (o + INERTIAL_ROTATION) Basis.identity; s := wr3 s (o + PREVIOUS_VELOCITY) ⟨0,0,0⟩
   return s
 @[inline] def wSet (s : FloatArray) (i : Nat) (x y z : Float) : FloatArray := wSetC s i 0 0 0 x y z
 /-- One kinematic parent at `frameBase = count+1` holding local `(x,y,z)` in cell `(cx,cy,cz)`. -/
-def pose1 (cx cy cz x y z : Float) : FloatArray := FloatArray.mk #[cx,cy,cz, x,y,z, 1.0,0.0,0.0,0.0]
+def pose1 (cx cy cz x y z : Float) : FloatArray := FloatArray.mk #[cx,cy,cz, x,y,z, 1.0,0.0,0.0, 0.0,1.0,0.0]
 
 /-- Hold a floating cube in cell `cellM`, welded to a kinematic parent 0.05 m ahead. Local tracking error (m). -/
 def holdAtCell (cellM : Float) (ticks : Nat) : IO Float := do
@@ -149,7 +149,7 @@ def holdAtCell (cellM : Float) (ticks : Nat) : IO Float := do
 
 def holdTrail (ticks : Nat) : IO (Float × Float) := do
   let mut wd := Cube.reset 1 6 0 0 false
-  wd := { wd with s := wSet wd.s 0 0.0 1.0 0.0, held := #[true], hand := FloatArray.mk #[0.0,1.0,0.0,1.0,0.0,0.0,0.0] }
+  wd := { wd with s := wSet wd.s 0 0.0 1.0 0.0, held := #[true], hand := FloatArray.mk #[0.0,1.0,0.0, 1.0,0.0,0.0, 0.0,1.0,0.0] }
   for _ in [0:ticks] do
     wd := { wd with targets := Cube.holdPoses wd }; wd := Cube.seedDriven wd; wd := Cube.step wd
   let dErr := ((Cube.position wd.s 0).y - 1.0).abs
@@ -172,15 +172,15 @@ def holdSweep (useWeld : Bool) (v : Float) (ticks : Nat) : IO (Float × Float) :
   for _ in [0:ticks] do
     if useWeld then
       -- seed the held cube's velocity toward the frame so the broadphase's predictive reach covers the sweep.
-      w := { w with s := wr3 w.s (0*BS+7) ⟨v, 0.0, 0.0⟩ }
+      w := { w with s := wr3 w.s (0*BS+VELOCITY) ⟨v, 0.0, 0.0⟩ }
       let framePoses := pose1 (rd3 w.s (0*BS+CELL)).x 0 0 ((rd3 w.s 0).x + v*DT) 0.1 0.0
       let (w', wl', wk') := stepWeld w 1 framePoses parent offset wl wk
       w := w'; wl := wl'; wk := wk'
     else
       let p0 := Cube.position w.s 0
-      w := { w with hand := FloatArray.mk #[p0.x + v*DT, p0.y, p0.z, 1.0,0.0,0.0,0.0] }
+      w := { w with hand := FloatArray.mk #[p0.x + v*DT, p0.y, p0.z, 1.0,0.0,0.0, 0.0,1.0,0.0] }
       w := { w with targets := Cube.holdPoses w }; w := Cube.seedDriven w; w := Cube.step w
-    let p1 := Cube.position w.s 1; let p0b := Cube.position w.s 0; let v1 := rd3 w.s (1 * BS + 7)
+    let p1 := Cube.position w.s 1; let p0b := Cube.position w.s 0; let v1 := rd3 w.s (1 * BS + VELOCITY)
     peak := max peak (v1.dot v1).sqrt; overlap := max overlap (0.2 - (p1.x - p0b.x))
   return (peak, overlap)
 
