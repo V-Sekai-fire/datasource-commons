@@ -1,6 +1,7 @@
 # PLAN (2026-12-15): Godot engine as a GuestRV guest, live-migratable from the Tuple layer
 
 ## Context
+
 VR Garrison SNS runs on this repo — the V-Sekai FoundationDB 8.0 fork, whose additive "layers" are RISC-V
 guests + engines driven as FDB workloads and as the **netphysd** cube authority. netphysd already does
 **island live-migration**: a zone's durable state lives in FDB under a lease and another node (the "ghost")
@@ -15,6 +16,7 @@ Set up this session (local, unpushed — staging clone `/mnt/fire/5-repository/f
 2026-12-15 at the operator's request.** (pinmeld/the engine-assembler rename is dropped — no branch-assembly in a monorepo.)
 
 ## Goal (operator, 2026-12-15)
+
 The Godot engine runs **as a GuestRV guest**, not a host process (decisions 20/21). Its entire working
 state lives in the **FDB Tuple layer**, so a running instance is **resumable on any node from tuple-layer
 data alone**. The point is **live migration** (move a running guest between nodes), **not** persistence /
@@ -27,8 +29,10 @@ continues bit-identically — migration needs no VM-memory serialization. (A VM-
 serialize registers + arena to tuple keys — is the fallback only if a later slice needs VM-resident state.)
 
 ## First slice (Gall's Law): the main-loop tick, migratable mid-run
+
 A freestanding rv64i guest `godot_mainloop_guest.c` whose each iteration is self-contained and re-startable
 at any tick boundary:
+
 1. **read** `(tick, accumulator_usec)` from FDB (byte-get op 31, Tuple key e.g. `("godot","mainloop","tick")`);
 2. **advance** the deterministic kernel of the loop — a fixed-timestep integer-µs accumulator (add the
    frame's µs; while accumulator ≥ `physics_step_usec`, emit a physics step and subtract), porting the
@@ -49,6 +53,7 @@ single uninterrupted 0→N run. A real two-process/two-node migration is a later
 multi-node island migration).
 
 ## Critical files
+
 - Reference (read-only): `engine/main/main_timer_sync.cpp`/`.h` (`MainTimerSync::advance`/`advance_core`),
   `engine/main/main.cpp:4961` (`Main::iteration`).
 - Migration pattern to mirror: `fdbserver/netphys/NetphysLease.h`, `netphysd_main.cpp` (durable-tick CAS resume).
@@ -62,6 +67,7 @@ multi-node island migration).
   small host hook in `FlowRVStore.cpp` or is expressible in the toml; model on `FlowRVStoreByteSmoke.toml`.)
 
 ## Verification (the determinism gate is "done")
+
 - Build `bin/fdbserver` via cmake/ninja in the nix devShell (decision 11); build the guest ELF rv64i.
 - `bin/fdbserver -r simulation -f fdbserver/workloads/FlowRVStoreGodotMainLoop.toml -s <seed> -b on`, twice
   per seed and across seeds. Pass = fork-free, **bit-identical `Unseed`** on same-seed runs, the guest's
@@ -71,6 +77,7 @@ multi-node island migration).
   diverges; (b) a mis-advance (wrong accumulator math) → wrong final tick.
 
 ## Standing constraints (unchanged)
+
 - Author+committer `K. S. Ernest (iFire) Lee <fire@users.noreply.github.com>`; sentence-case imperative
   subjects; **no AI/Claude attribution**. **Push/PR/merge wait for the operator; agents merge only when he asks.**
 - Work lands in the monorepo root tree (`fdbserver/workloads/…`, `tests/…`), **not inside `engine/`** (the
@@ -78,8 +85,9 @@ multi-node island migration).
   (decisions 11/12); the drive travels.
 
 ---
-*(Below: the prior VR Garrison SNS AGENTS.md — project context, the 29 locked decisions, Step 0, and the
-backlog. The active task is the slice above; decisions 2/3/7/11/16/20/21/24 are load-bearing here.)*
+
+_(Below: the prior VR Garrison SNS AGENTS.md — project context, the 29 locked decisions, Step 0, and the
+backlog. The active task is the slice above; decisions 2/3/7/11/16/20/21/24 are load-bearing here.)_
 
 **DROPPED (operator 2026-12-15): Babylon.js and its browser-render stack** — the Babylon.js client
 renderer, WebGL/WebGPU/WebXR-via-Babylon, and `babylon-vrm-loader`/`babylon-mtoon-material` (decision 15's
@@ -93,9 +101,9 @@ under the Godot-as-GuestRV direction at the top of this file.
 
 # AGENTS.md — VR Garrison SNS
 
-*Guidance for agents working on **VR Garrison SNS** (a co-op physics-melee dungeon crawler on netphysd/GuestRV). This file **adds to** the repo's root `AGENTS.md` (which itself adds to
+_Guidance for agents working on **VR Garrison SNS** (a co-op physics-melee dungeon crawler on netphysd/GuestRV). This file **adds to** the repo's root `AGENTS.md` (which itself adds to
 `/mnt/fire/AGENTS.md`) and never overrides it. Gall's Law governs the order of work: evolve from the running
-seed and get CUA-driver playing it first. This document is the plan, written as an AGENTS.md (decision 23).*
+seed and get CUA-driver playing it first. This document is the plan, written as an AGENTS.md (decision 23)._
 
 ## Context
 
@@ -110,7 +118,7 @@ HTTP to a **Firefox** browser; the client/rendering stack is reconceived under t
 direction at the top of this file (**Babylon.js dropped; MToon kept**). Never WebGPU, never 2D.
 
 **Gall's Law + the game-jam workflow drive the order** (decision 29): a complex system that works evolves
-from a *simple* one that works; one built whole does not. So we do **not** build the 7-stage edifice and
+from a _simple_ one that works; one built whole does not. So we do **not** build the 7-stage edifice and
 reach a playable game at the end. We start from a system that **already runs**, lock scope to one **core
 mechanic + one hook**, and build the **30-second vertical slice first** (start → play → win/lose → restart)
 — that slice is Step 0, with **CUA-driver playing it in Firefox** as the win condition. Every later change
@@ -130,56 +138,57 @@ screenshot → `click`/`type`/`scroll`), tracing every call. **Not installed her
 **Limit (state, doesn't block):** CUA drives a flat window and cannot wear a headset — Step 0 and early
 play are flat 3D desktop/web with mouse input; VR/WebXR is a later backlog item.
 
-## Step 0 — get CUA-driver playing the seed in Firefox  *(do this first; steps in DAG order — each depends only on earlier ones)*
+## Step 0 — get CUA-driver playing the seed in Firefox _(do this first; steps in DAG order — each depends only on earlier ones)_
 
-1. **Install skills** *(no deps — first)*: the `preflight-postflight-checks` skill is already available;
+1. **Install skills** _(no deps — first)_: the `preflight-postflight-checks` skill is already available;
    install **frontend-design** (`npx skills add anthropics/skills --skill frontend-design`, decision 28) and
    **`gamedev-skills/awesome-gamedev-agent-skills`** (decision 29), then read its `game-jam` workflow. These
    must be installed **in preflight, before any other step**.
-2. **Preflight** *(depends on: 1)* — skill `preflight-postflight-checks` catches missing deps before
+2. **Preflight** _(depends on: 1)_ — skill `preflight-postflight-checks` catches missing deps before
    building anything: nix devShell realizes; Fedora cua-tracer build deps present (`libX11-devel
-   libXi-devel libXtst-devel libXrandr-devel libXfixes-devel libXcomposite-devel libxcb-devel wayland-devel
-   dbus-devel openssl-devel pkgconf gcc`, rustup); `firefox` on PATH (yes, `/usr/bin/firefox`); **XWayland
+libXi-devel libXtst-devel libXrandr-devel libXfixes-devel libXcomposite-devel libxcb-devel wayland-devel
+dbus-devel openssl-devel pkgconf gcc`, rustup); `firefox` on PATH (yes, `/usr/bin/firefox`); **XWayland
    reachable** (session is Wayland `:0` — cua-tracer's Linux input is X11, so an `Xwayland` display must
    exist and Firefox launches with `GDK_BACKEND=x11`); the seed's `flake.nix` builds and netphysd starts
    from the nix devShell. **If any preflight check fails under agent supervision, STOP and require operator
    assistance** — report the exact failing dep and the fix, do not self-remediate (no unattended
    `dnf`/system installs, no config workarounds). Resume only on the operator's word.
-3. **Build + install cua-tracer** *(depends on: 2 — build deps)*: copy `libs/cua/crates`,
+3. **Build + install cua-tracer** _(depends on: 2 — build deps)_: copy `libs/cua/crates`,
    `libs/cua/Cargo.toml`, `libs/images/sandbox-images.json` beside `libs/cua-driver` (its path-deps),
    `cargo build --release -p cua-driver` as a background oneshot → `~/.local/bin/cua-tracer`; `--version`
-   + `list-tools` confirm.
-4. **Start netphysd + serve a minimal Babylon.js client page** *(depends on: 2 — devShell/seed; client
-   designed with the frontend-design skill from 1)*: netphysd (our layer) from the devShell; the page
+   - `list-tools` confirm.
+4. **Start netphysd + serve a minimal Babylon.js client page** _(depends on: 2 — devShell/seed; client
+   designed with the frontend-design skill from 1)_: netphysd (our layer) from the devShell; the page
    reuses the seed's net protocol + scene data, **not** its Godot renderer (decision 20).
-5. **CUA plays it** *(depends on: 3 cua-tracer + 4 served page)*: `cua-tracer serve` (daemon,
+5. **CUA plays it** _(depends on: 3 cua-tracer + 4 served page)_: `cua-tracer serve` (daemon,
    `CUA_DRIVER_TRACE=<db>`); open **our own** Firefox window with a **fresh profile** (never the operator's)
    at the seed URL under `GDK_BACKEND=x11`; then one CUA loop with **the same `session` label every call**:
    `list_windows` → `get_window_state` → a foreground pixel `click`/drag that issues one **MOVE**.
-6. **Postflight** *(depends on: all above)* — skill `preflight-postflight-checks`; leave no daemon/process
+6. **Postflight** _(depends on: all above)_ — skill `preflight-postflight-checks`; leave no daemon/process
    holding the drive; record what ran.
 
 **Pass (the canvas has no AX tree, so clicks read `unverifiable`):** a re-captured screenshot **differs**
-*and* the world changed, with **one planted no-op click that must not move anything**. Because the engine
+_and_ the world changed, with **one planted no-op click that must not move anything**. Because the engine
 ticks on its own (physics/silent-island renew), the no-op control must be exact: let the world go quiet,
 show the **world digest + screenshot are identical** across the planted no-op click, then show the real
 grab/drag **changes the targeted cube**. That is "VR Garrison SNS is played by CUA-driver." Everything below
 is measured by re-running this loop.
 
 ### Step 0 orientation — findings from the seed, 2026-12-14 (read-only; corrects the steps above)
+
 - **The Babylon.js client already exists.** `hidama-cube-sandbox/index.html` is a working Babylon.js WebGL
   scene (`babylonjs@7.54.3`, `<canvas id="render">`, `ArcRotateCamera`, a wire↔Babylon basis transform,
   cubes picked via `scene.pick`). Step 0.4 is **reuse this page**, not author a new one. **Vendor Babylon on
   the drive** (not the jsdelivr CDN): the threaded-wasm engine needs a **cross-origin-isolated** page
   (COOP/COEP), and COEP `require-corp` blocks a plain CDN script — so vendoring is required, not just hygiene.
-- **The seed's local engine *is* the AVBD guest.** `net/local-engine.mjs` loads `net/engine/cube-engine.mjs`
+- **The seed's local engine _is_ the AVBD guest.** `net/local-engine.mjs` loads `net/engine/cube-engine.mjs`
   — `interactor-avbd-guest` built as threaded wasm (`guest/build-wasm.sh TARGET=page`, commit `8079317`);
   one call = one 64 Hz tick, the same 64-byte ops in / frame out as netphysd. So the page can run the **real
   cube physics in-browser, server-free** (decision 17's AVBD, already integrated).
 - **No MOVE op.** Actions are **GRAB / TAKE / RELEASE / RESET** (13-byte requests) plus **STATE** pose-pushes
   (100-byte EntityPacket). "Move a cube" = GRAB it, then drag (STATE pushes). Step 0 adds no new op.
 - **The real-server wire is WebTransport (QUIC) datagrams** (`net/transport.mjs`) with **`serverCertificate
-  Hashes` pinning** of a self-signed `fz_ca` leaf + a discovery endpoint for island owners — **not plain
+Hashes` pinning** of a self-signed `fz_ca` leaf + a discovery endpoint for island owners — **not plain
   HTTP**. Standing up netphysd as that authority (QUIC + cert + discovery) is real work, and **Firefox's
   support for `serverCertificateHashes` is an open risk** (Chrome has it; Firefox historically did not) —
   to verify before any Firefox-against-real-netphysd step.
@@ -190,8 +199,10 @@ is measured by re-running this loop.
   Real-netphysd-over-WebTransport (and the Firefox `serverCertificateHashes` question) moves to the backlog.
 
 ### CLIENT PIVOT (operator 2026-12-14): "use godot native", binaries posted to the website — reverses Babylon/no-Godot
+
 Operator: "I changed my mind. please use godot native. You will post a copy of the binaries to the website."
 REVERSES decision 20 (no Godot in the running system; Babylon.js client) and decision 25 (MToon-in-Babylon).
+
 - **Client = a native Godot app** — the seed's `godot/cube_sandbox/` (Godot 4.8, Double Precision, Forward+),
   **not** the Babylon.js web page. The fly **website serves the native client binaries for download**.
 - **Transport unchanged = WebTransport/QUIC + `serverCertificateHashes` pin** (the cert decision above applies):
@@ -202,7 +213,7 @@ REVERSES decision 20 (no Godot in the running system; Babylon.js client) and dec
 - **Unknowns to resolve before/while building:**
   1. **Godot build WITH HTTP/3 + WebTransport — RESOLVED, already met by the pinned release (verified
      2026-12-14).** The engine fork `entities-zone` carries a native **`modules/http3/`**: `web_transport_peer.
-     {h,cpp}`, `register_types.cpp` with `GDREGISTER_CLASS(WebTransportPeer)`, `config.py can_build→True`
+{h,cpp}`, `register_types.cpp` with `GDREGISTER_CLASS(WebTransportPeer)`, `config.py can_build→True`
      (compiled on every platform by default), and two backends — **`quic_picoquic_backend.cpp`** (native; the
      same picoquic as netphysd's `contrib/fz`) and `quic_web_backend.cpp` (web). The client calls it by name
      (`cube_sandbox_transport.gd`: `ENGINE_CLASS := "WebTransportPeer"`, `connect_to_url(url, cert_hashes)` =
@@ -214,8 +225,8 @@ REVERSES decision 20 (no Godot in the running system; Babylon.js client) and dec
      decision-27 CSG patch coexists with http3. **Runtime verification exists:** the `entities-godot` engine
      flake builds `windows-template-double` with `module_http3_enabled=yes` and carries a Proton feature-check
      asserting `WebTransportPeer=true` (`double=true ELFScript=true WebTransportPeer=true`) — so building that
-     output both caches the engine and PROVES the class is present. (Caveat honestly: the pinned *entities-zone
-     release* commit `…2bb0aa62247c` is not in the local shallow checkout, so "release has WT" rests on source
+     output both caches the engine and PROVES the class is present. (Caveat honestly: the pinned _entities-zone
+     release_ commit `…2bb0aa62247c` is not in the local shallow checkout, so "release has WT" rests on source
      presence + Nov-11-module/Nov-13-release dating + the client's own reliance on it, not a direct read of the
      release ref; the from-source flake build is the hard proof.)
   2. **Grab/drag: ADD NOW (operator).** `cube_sandbox.gd` only draws the feed today ("Grab and drag are not
@@ -231,22 +242,26 @@ REVERSES decision 20 (no Godot in the running system; Babylon.js client) and dec
   decision 20's host-allowlist and decision 25's Babylon-MToon are superseded by native Godot.
 
 ### Engine cache — from-source Nix build (operator 2026-12-14: "please cache building the engine just in case")
+
 **An engine flake ALREADY EXISTS** (operator pointed to `V-Sekai-fire/entities-godot/blob/main/flake.nix`):
 no derivation to author — build its outputs and push. Local checkout `4-entities/entities-godot` is **shallow**
 and on branch `dev/gltf-parallel-image-decode` (no flake there); `origin/main`
 (`ebdefc4982074a10d68455d9173f84a988240fa9`) has the flake and is fetched. `nix flake show` of that rev
 (needs `shallow=1`) lists `packages.x86_64-linux.{windows-editor-double, windows-template-double,
 web-template-threads-double-webgl, web-template-threads-double-webgpu, proton, default}`. The two to cache:
+
 - **`windows-editor-double`** — the double Windows editor (default modules; exports the project).
 - **`windows-template-double`** — the double Windows `template_release` built with `clientModules` incl.
   `module_http3_enabled=yes` + `module_sandbox_enabled=yes` (ELFScript) — the binary that RUNS the client.
-Build command (run AFTER the FDB build `bxf42oea4`; a Godot MinGW cross-compile is large and the desk is
-CPU-saturated now):
+  Build command (run AFTER the FDB build `bxf42oea4`; a Godot MinGW cross-compile is large and the desk is
+  CPU-saturated now):
+
 ```
 cachix watch-exec v-sekai-fire -- nix build --no-link --print-build-logs \
   'git+file:///mnt/fire/4-entities/entities-godot?shallow=1&rev=ebdefc4982074a10d68455d9173f84a988240fa9#packages.x86_64-linux.windows-editor-double' \
   'git+file:///mnt/fire/4-entities/entities-godot?shallow=1&rev=ebdefc4982074a10d68455d9173f84a988240fa9#packages.x86_64-linux.windows-template-double'
 ```
+
 Note: this flake builds Windows with **GCC-MinGW (`pkgsCross.ucrt64`), not llvm-mingw** — so its binary is
 `godot.windows.*.double.x86_64.exe`, not the release's `.llvm.exe`; functionally the double Windows
 editor/template with http3. Insurance + an engine we control; **not critical path** (the seed's
@@ -255,6 +270,7 @@ first (may need a token if the repo is private). Reproducibility caveat: the fla
 working tree is shallow — a non-shallow checkout is cleaner for a durable rebuild.
 
 ### Grab/drag port sequence (operator 2026-12-14: "please port them test it works then swap to 100byte message")
+
 **STATUS 2026-12-14: Phase 1 DONE and tested green (29/29 checks, 0 problems, local `godot.linuxbsd.editor`
 headless).** Added `entity_packet.gd` `encode_request`/`decode_reply`/`encode_state` + `Op`/`Outcome`;
 `holds.gd` (lifecycle port of `holds.mjs`); grab/drag input + datagram routing + player id in
@@ -287,6 +303,7 @@ class, like the heartbeat command). Justified by "zstd will crush empty" — the
 on-wire/stored cost. Do it only after Phase 1 is proven.
 
 ### Data/wire (operator 2026-12-14: "reuse the 100 byte entity packet. our strategy of zstd will crush empty")
+
 Operator's words, recorded as given: reuse the 100-byte `EntityPacket`, and the mostly-zero fields are not a
 real cost because "zstd will crush empty". (Mechanism unconfirmed in code: netphys datagrams route by exact
 size and show no on-wire datagram compression; zstd most plausibly applies to the FDB-committed/stored bytes,
@@ -296,6 +313,7 @@ authority **requires** it (`NetphysWire.h`: "action u8 | zone be32 | gid be32 | 
 request is Phase 2 (deferred).
 
 ### LIVE 2026-12-14: the authority is deployed to fly.io prod (operator: "fly deploy because we test in prod")
+
 **App `garrison-bench` is live.** Dedicated IPv4 `149.248.207.219` (no v6, so QUIC can't go to v6), 3 GB
 `cube_data` volume, one `performance-1x`/4 GB machine (`896423b6734558`) in sjc. Image
 `registry.fly.io/garrison-bench:one-node-cached-20261214` built on this desk from the freshly-cached fork
@@ -321,8 +339,10 @@ pinned release also lacks the class, the client cannot connect and the engine mu
 `module_http3_enabled=yes` + `module_sandbox_enabled=yes` genuinely wired into the template.
 
 ### ENGINE http3 CLIENT DIAGNOSIS (2026-12-14, operator: "godot http3 is probably buggy. will need to fix")
+
 Ground-truthed against the local `entities-zone` editor binary (has the module) + reading
 `modules/http3/{web_transport_peer,quic_client}.h` and `quic_picoquic_backend.cpp`:
+
 - **Two engine forks, and they differ.** `entities-zone` (local binary 679bf76) HAS `modules/http3` +
   `modules/sandbox`: WebTransportPeer/QUICClient/Sandbox/ELFScript all `class_exists=true`. But `entities-godot`
   (the flake I built for the "engine cache", rev `ebdefc49`) has **NO http3/sandbox modules** — `git ls-tree`
@@ -359,29 +379,33 @@ Ground-truthed against the local `entities-zone` editor binary (has the module) 
   the local binary to `garrison-bench.fly.dev:443` to see how far the handshake/datagrams actually get.
 
 ### Step 0 — DECIDED sequence (godot-native client, prod-live on fly.io) — AUTHORITATIVE
+
 A. **Authority — fly all-in app `garrison-bench`** (FDB + netphysd WebTransport authority + website):
-   - Build FDB+netphysd via nix, **push to Cachix** (running: `bxf42oea4`). Author `packaging/fly/`: image from
-     the Cachix-cached store paths (netphysd + fdbserver + fdbcli + seed + libfdb_c + AVBD `cube-8418597.elf`);
-     `fly.toml` = **dedicated IPv4 + UDP service bound to `fly-global-services`** for the `:7443` QUIC edge +
-     **TCP HTTPS for the website** + an **FDB volume**; entrypoint = single-node FDB bring-up + `seed` + netphysd
-     `MTLS=0` (pin-only). Cert: netphysd mints its own self-signed leaf and serves the hash at `/cert-hash`
-     (no code change).
-   - **`fly deploy` to `garrison-bench`** — first cost-incurring step (dedicated IPv4 + volume + machine); confirm.
-B. **Native Godot client** (binaries posted to the website):
-   - Use a Godot build **with HTTP/3+WT** (req. 1). Build the seed's `godot/cube_sandbox` as the **Windows export
-     under Proton** (seed flake `mkWindowsExport`, `SERVER_HOST` = the fly authority host).
-   - **Add grab/drag to `cube_sandbox.gd`** (GRAB + STATE pose pushes).
-   - **Post the Windows binaries to the fly website** for download.
-C. **CUA plays (this Linux desk):** run the Windows export under **Wine/Proton**; build+install cua-tracer; one
-   CUA loop (`list_windows` → `get_window_state` → foreground grab/drag on a cube), one `session` label; planted
-   no-op control. **Pass:** screenshot differs AND the authority's world digest/cube changed; the no-op click
-   changes nothing.
-D. Push to Cachix throughout. **Commits/PR/push wait for the operator's word.**
+
+- Build FDB+netphysd via nix, **push to Cachix** (running: `bxf42oea4`). Author `packaging/fly/`: image from
+  the Cachix-cached store paths (netphysd + fdbserver + fdbcli + seed + libfdb_c + AVBD `cube-8418597.elf`);
+  `fly.toml` = **dedicated IPv4 + UDP service bound to `fly-global-services`** for the `:7443` QUIC edge +
+  **TCP HTTPS for the website** + an **FDB volume**; entrypoint = single-node FDB bring-up + `seed` + netphysd
+  `MTLS=0` (pin-only). Cert: netphysd mints its own self-signed leaf and serves the hash at `/cert-hash`
+  (no code change).
+- **`fly deploy` to `garrison-bench`** — first cost-incurring step (dedicated IPv4 + volume + machine); confirm.
+  B. **Native Godot client** (binaries posted to the website):
+- Use a Godot build **with HTTP/3+WT** (req. 1). Build the seed's `godot/cube_sandbox` as the **Windows export
+  under Proton** (seed flake `mkWindowsExport`, `SERVER_HOST` = the fly authority host).
+- **Add grab/drag to `cube_sandbox.gd`** (GRAB + STATE pose pushes).
+- **Post the Windows binaries to the fly website** for download.
+  C. **CUA plays (this Linux desk):** run the Windows export under **Wine/Proton**; build+install cua-tracer; one
+  CUA loop (`list_windows` → `get_window_state` → foreground grab/drag on a cube), one `session` label; planted
+  no-op control. **Pass:** screenshot differs AND the authority's world digest/cube changed; the no-op click
+  changes nothing.
+  D. Push to Cachix throughout. **Commits/PR/push wait for the operator's word.**
 
 ### Step 0 SUPERSEDED → iterate in PROD LIVE on fly.io (2026-12-14, operator)
+
 "Gall's Law requires iteration in prod live on fly.io — **both the website and the FDB layers**." So the
 local `run_local.sh` desk build below is **shelved**; Step 0 deploys to fly.io and iterates there live, with
 CUA playing against the fly-hosted prod in Firefox. Findings:
+
 - **flyctl v0.5.34 installed, authed as the operator.** An app **`garrison-bench`** already exists (personal,
   **suspended, never deployed**) — the garrison fly placeholder; deploy Step 0 onto it (or a fresh app).
 - **CORRECTION 2026-12-14: there IS cube-sandbox fly prior art on the drive** (the earlier "no fly.toml"
@@ -421,7 +445,7 @@ CUA playing against the fly-hosted prod in Firefox. Findings:
   (`/cert-hash` on `NETPHYSD_HASH_PORT`) serves that hash; the page pins it via `serverCertificateHashes`
   (`config.mjs resolveCertHashes`) to connect over HTTP/3. **No public CA, no DNS-01, no domain** — and fly's
   managed cert is NOT reused (it can't be: fly's proxy doesn't forward QUIC and never exposes its key; the
-  "reuse" is the *authority serving its own hash*, which the discovery endpoint already does). The ≤14-day
+  "reuse" is the _authority serving its own hash_, which the discovery endpoint already does). The ≤14-day
   pin limit is not an operational burden: netphysd auto-re-mints the short-lived leaf from the stable CA on a
   reload tick with no dropped sessions, and the browser/client re-fetches the current hash each connect. **No
   cert code change** — the earlier DNS-01 public-CA idea is dropped per operator.
@@ -436,9 +460,12 @@ CUA playing against the fly-hosted prod in Firefox. Findings:
   TCP 443 → the site + `/cert-hash`).
 
 ### [SHELVED] Step 0 local desk build — kept for reference; superseded by fly.io prod above
+
 ### Step 0 — OPERATOR CHOSE REAL NETPHYSD OVER WEBTRANSPORT (2026-12-14)
+
 The first CUA-played slice stands up the real authority, not the server-free local engine. Concretely, driven
 by `fdbserver/netphys/run_local.sh`:
+
 - **Run recipe:** `run_local.sh` brings up a fresh single-node FDB 8.0 cluster, seeds it (guest ELF as the
   content-addressed asset + cube world + REBAC), and runs **netphysd on `:7443` (WebTransport) + `:7444`
   (discovery/hash)**. For the browser use **`MTLS=0`** ("browser-facing pin-only" = `serverCertificateHashes`)
@@ -470,6 +497,7 @@ by `fdbserver/netphys/run_local.sh`:
   agent supervision, STOP and report (decision 19).
 
 ### Cachix (operator: "push cachix as often as possible", 2026-12-14)
+
 Build the **nix outputs** (store paths), not a loose dev `ninja` build, so every artifact is pushable to
 `v-sekai-fire.cachix.org`. Build under **`cachix watch-exec v-sekai-fire -- nix build …`**, which pushes each
 path as it is realized (as-often-as-possible). Then the **fly builder and every future/other-desk build
@@ -479,9 +507,11 @@ so pushes use it; `CACHIX_AUTH_TOKEN` is unset but not needed locally. CI alread
 `CACHIX_AUTH_TOKEN` (`flakehub-publish.yml`). Cost note: the existing per-output derivations each recompile
 the shared base (N× compile); a combined single-derivation output would be one compile — a later optimization,
 not done yet. The fly image is built **from these cached store paths** (netphysd + fdbserver + fdbcli + seed
-+ libfdb_c), so the image build pulls from Cachix rather than recompiling.
+
+- libfdb_c), so the image build pulls from Cachix rather than recompiling.
 
 ### Operator-offered resources (for LATER, not local Step 0)
+
 - **tailscale funnel** — public HTTPS (TCP); see WebTransport/QUIC caveat above.
 - **1 × $12 server** from `arjaythedev/twelve-dollar-server-challenge` — a cheap VPS for the backlog's
   **22k scaling measurement** (decision 5), a public OpenCSTP/HTTP edge (decision 13), or a remote
@@ -498,14 +528,14 @@ not done yet. The fly image is built **from these cached store paths** (netphysd
 3. **One physics-melee hit** (Pixel Dungeon VR's hit/block/strike) via the **AVBD** per-tick guest
    (`interactor-avbd-guest` `cube.elf`, rv64gc; replaces `mjc_world_guest`; same ecall/opcodes) — consumed
    as a **pinned repo release**, not a local build (decision 24).
-4. **Rename `FlowRV`→`GuestRV`** across the fork (record each hidama toml's `Unseed` *just before*, so the
+4. **Rename `FlowRV`→`GuestRV`** across the fork (record each hidama toml's `Unseed` _just before_, so the
    rename is proven bit-identical) — internal, invisible to the CUA play-through, which must still pass.
 5. **Expose a sufficient GuestRV ECALL ABI incl. the Tuple layer** (`StoreTuple`): `getRange`/`clear` on
    tuple keys; determinism-gated.
 6. **AVBD as the resident physics guest** proper (bodies/joints/holds), driving combat; riscv toolchain in
    the flake per `interactor-avbd-guest` (llvm clang-unwrapped + lld + riscv64-sysroot + elan/slangc).
 7. **Keyframe-interpolation scaling** on netphysd (`O(delta)` commits, lightcone halo, commit/step overlap)
-   + the **measured-not-live 22k** number over the HTTP edge.
+   - the **measured-not-live 22k** number over the HTTP edge.
 8. **OpenCSTP `cstp/1` content layer** (`contrib/fz`): heroes/weapons/scenes as manifests+blobs; the B.3
    HTTP gateway is the Firefox content edge; gated by the §11 conformance cases. Content **built** from the
    allowlist (decision 27): procedural pipeline based on `interactor-garment-dress`, Godot-CSG geometry
@@ -526,15 +556,17 @@ not done yet. The fly image is built **from these cached store paths** (netphysd
   with planted controls that must fail — this regressed the cube demo and must not regress VR Garrison SNS.
 - Any change touching the simulator keeps the **BUGGIFY determinism gate** (two same-seed runs, bit-
   identical `Unseed`, no `SevError`). GitHub Actions are disabled; `nix develop`/`nix build`/`nix flake
-  check` are the proofs (AGENTS.md "three places" collapses to CMake + `netphysToolTargets`, run by hand).
+check` are the proofs (AGENTS.md "three places" collapses to CMake + `netphysToolTargets`, run by hand).
 
 ## Commits / PR (per AGENTS.md — overrides the session attribution reminder)
+
 Branch off `main`; one small PR per backlog item. Author **and** committer `K. S. Ernest (iFire) Lee
 <fire@users.noreply.github.com>`; sentence-case imperative subjects; **no** conventional/component prefixes;
 **no AI/Claude attribution lines**. Push over an OpenBao-minted GitHub App token (redact `://[^@]*@`).
 **Push and PR wait for the owner's word.**
 
 ## Honest scope
+
 Step 0 is the whole near-term goal: a running game CUA plays in Firefox. The backlog is multi-PR and grows
 the seed; "22k" is a desk loopback measurement + a modelled projection over the HTTP edge, not a live AWS
 run and not the challenge UDP protocol. Each item lands only when the CUA loop still passes (and, where it
@@ -543,11 +575,12 @@ touches the sim, BUGGIFY-green). XR/VR is last and needs a human, not CUA.
 ---
 
 ## Appendix — owner decisions (locked this session)
+
 1. Drop gdrel / the hidama-logic-language layer entirely for now.
 2. Rename `FlowRV` → `GuestRV` (collided with FDB Flow).
 3. GuestRV exposes a sufficient ECALL ABI incl. the **Tuple layer** (`StoreTuple`).
 4. Game-logic guests are **Lean4 MicroC** (TrustLean, proved, emitted to C, no Lean runtime, rv64gc).
-5. "22,000" = desk `--sim`/loopback **measured** number (22,750 is the *modelled* AWS ceiling; no live claim).
+5. "22,000" = desk `--sim`/loopback **measured** number (22,750 is the _modelled_ AWS ceiling; no live claim).
 6. "Reuse FLOW" = FDB **Flow** (C++20 coroutines), `.#fdb-runtime` / netphysd-flow (no fdbserver recompile).
 7. Base platform = this repo's **netphysd** (Morton, leases, zones; `fz` is internal transport).
 8. Port the Rust harness (`crates/bridge` reverse proxy + `tide-bot` bots) as **pure logic into MicroC
@@ -583,7 +616,7 @@ touches the sim, BUGGIFY-green). XR/VR is last and needs a human, not CUA.
     **Firefox client is Babylon.js** (reuse the Babylon.js engine: WebGL2 + WebXR, **not** WebGPU), loading
     glTF/VRM content over HTTP from our layers — not Godot.
 21. **Godot lives only as godot-sandbox guest ELFs on GuestRV** (forma dropped):
-    - **`V-Sekai-fire/entities-godot` is a *source/reference only*** (the V-Sekai Godot fork, Sandbox module):
+    - **`V-Sekai-fire/entities-godot` is a _source/reference only_** (the V-Sekai Godot fork, Sandbox module):
       the source for the **godot-sandbox guest programs** and for **offline asset authoring**. It is **never
       run on the host and never shipped to Firefox** (decision 20). Any Godot invocation (asset import) is an
       **offline build-time step**, off the runtime host.
@@ -637,6 +670,7 @@ touches the sim, BUGGIFY-green). XR/VR is last and needs a human, not CUA.
     the older `litokey` copy.)
 
 ## Appendix — inferences to verify before building
+
 - MicroC emits plain C with no Lean runtime (decision 4); AVBD guest is Lean→slangc→C++→rv64gc, not MicroC
   — reconcile which guests are MicroC vs AVBD-Lean when that code is touched.
 - **`entities-godot` (unverified here):** confirm it carries the Sandbox/libriscv module and can build the
