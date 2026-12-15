@@ -98,6 +98,7 @@ jobs:
               guests/* ) continue ;;
               hidama-design/* ) continue ;;
               tools/* ) continue ;;
+              engine/* ) continue ;;
 
               # internal implementation header
               flow/include/flow/Coroutines.h     ) continue ;;

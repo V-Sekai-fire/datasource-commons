@@ -44,7 +44,7 @@ jobs:
         # run clang-format 19.x on each file, in-place modifications
         run: |
           find . '(' -path ./contrib -o -path ./client -o -path ./guests \
-                     -o -path ./hidama-design -o -path ./tools ')' -prune \
+                     -o -path ./hidama-design -o -path ./tools -o -path ./engine ')' -prune \
                  -or -type f \
                  '(' -name \*.c -or -name \*.cpp -or -name \*.h -or -name \*.hpp ')' \
                  -exec clang-format-19 -i '{}' \;
