@@ -364,11 +364,14 @@ struct FlowRV {
 			fcsr |= 0x10;
 			return isUnsigned ? (int64_t)-1 : (is64Bit ? INT64_MAX : (int64_t)INT32_MAX);
 		}
-		// RTZ, C's float-to-integer cast, is trunc in any host mode: no fenv call. trunc and nearbyint raise no
-		// flags, so fcsr is unchanged either way.
+		// RTZ (C's cast) is trunc and RMM (lround's) is round, ties away from zero, in any host mode: no fenv call,
+		// and no host mode ties away. trunc, round and nearbyint raise no flags, so fcsr is unchanged either way.
+		uint32_t mode = rmField == 7 ? (fcsr >> 5) & 7 : rmField;
 		double rounded;
-		if (rmField == 1) {
+		if (mode == 1) {
 			rounded = std::trunc(value);
+		} else if (mode == 4) {
+			rounded = std::round(value);
 		} else {
 			beginRounded(rmField);
 			rounded = pinned(std::nearbyint(pinned(value)));
