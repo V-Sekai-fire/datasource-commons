@@ -431,16 +431,51 @@
       # + the box frees; the ninja target names match fdbserver/netphys/CMakeLists.txt.
       # ================================================================================================
 
-      # .#mujoco-guest — the deterministic rv64gc MuJoCo guest ELF, its OWN derivation (not an
-      # overrideAttrs of fdb). Cross-compiled, no host FDB/flow; data output consumed by .#libnetphys.
-      # TODO Stage 3/7: build mujoco-sandbox-demo with the rv64gc toolchain; this is the shape.
-      mujocoGuestDrv = pkgs.stdenv.mkDerivation {
-        pname = "mujoco-guest-rv64gc";
-        version = "0.1.0";
-        src = self; # TODO point at the mujoco-sandbox-demo guest sources
-        # rv64gc f64, static, deterministic FP: -ffp-contract=off, no fast-math, no RVV.
-        buildPhase = ''echo "TODO: clang --target=riscv64 -march=rv64g -mabi=lp64d -static -ffp-contract=off ..."'';
-        installPhase = ''mkdir -p "$out/share"; : > "$out/share/mujoco-guest.elf"'';
+      # .#mujoco-guest — the resident rv64gc MuJoCo guest ELF (mjc_world_guest.elf) that resident_proof and
+      # flowrv_differential drive. The riscv64 sysroot and MuJoCo 3.14.0 archives (ThinLTO bitcode from clang
+      # 23.1.1) come from interactor-mujoco-sandbox-demo-guest at a pinned revision; the clang 23 that links
+      # them is nixpkgs', in place of that repo's pixi env. Unwrapped clang: the nix wrapper would add host flags.
+      mujocoGuestDemo = pkgs.fetchFromGitHub {
+        owner = "V-Sekai-fire";
+        repo = "interactor-mujoco-sandbox-demo-guest";
+        rev = "6fec7717bc103fee373a48b0269123d1dedd1c96";
+        hash = "sha256-j3So21Y7oyEIcyoAbf/ukJ5h6SvyisEO4UlBD6ykO9I=";
+      };
+      mujocoGuestToolchain = pkgs.symlinkJoin {
+        name = "mujoco-guest-toolchain";
+        paths = [
+          pkgs.llvmPackages_23.clang-unwrapped
+          pkgs.llvmPackages_23.lld
+          pkgs.llvmPackages_23.llvm
+        ];
+      };
+      mujocoGuestDrv = pkgs.stdenvNoCC.mkDerivation {
+        pname = "mjc-world-guest";
+        version = "0-unstable";
+        src = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [
+            ./fdbserver/workloads/guests/mjc_world_guest.c
+            ./fdbserver/workloads/guests/mjc_world_guest.build.sh
+            ./fdbserver/netphys/netphys_motion_sample.h
+            ./fdbserver/netphys/netphys_hand_track.h
+            ./fdbserver/netphys/netphys_rotation_codes.h
+          ];
+        };
+        dontConfigure = true;
+        buildPhase = ''
+          runHook preBuild
+          DEMO=${mujocoGuestDemo} GUEST_TOOLCHAIN_BIN=${mujocoGuestToolchain}/bin \
+            bash fdbserver/workloads/guests/mjc_world_guest.build.sh mjc_world_guest.elf
+          runHook postBuild
+        '';
+        installPhase = ''
+          runHook preInstall
+          install -Dm644 mjc_world_guest.elf "$out/share/mjc_world_guest.elf"
+          runHook postInstall
+        '';
+        dontStrip = true;
+        dontFixup = true;
       };
 
       # .#libnetphys — the runtime-neutral layer static archive. buildInputs = contrib/fz (+ the guest
