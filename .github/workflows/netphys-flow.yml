@@ -55,11 +55,11 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Nix store cache (GitHub Actions cache)
-        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
-          use-flakehub: false
-          diagnostic-endpoint: ""
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
       - name: Build the server against .#fdb-runtime (.#netphysd-flow)
         run: nix build --print-build-logs '.#netphysd-flow' -o result-netphysd-flow
@@ -101,11 +101,11 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Nix store cache (GitHub Actions cache)
-        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
-          use-flakehub: false
-          diagnostic-endpoint: ""
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
       - name: Build the owner loop's simulation twin (.#netphysd-flow-sim)
         run: nix build --print-build-logs '.#netphysd-flow-sim' -o result-netphysd-flow-sim
@@ -133,11 +133,11 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Nix store cache (GitHub Actions cache)
-        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
-          use-flakehub: false
-          diagnostic-endpoint: ""
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
       - name: Build the bug-A twin against .#fdb-runtime-asan (.#netphysd-flow-asan)
         run: nix build --print-build-logs '.#netphysd-flow-asan' -o result-netphysd-flow-asan
