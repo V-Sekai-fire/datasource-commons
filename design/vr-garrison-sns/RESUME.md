@@ -45,9 +45,23 @@ required lives only in an agent's memory or in `/home`.
    - `...GodotMainLoop-control.toml` + `godot_mainloop_noresume_guest.elf` — the planted control that
      **must fail** (NO_RESUME guest reports 64, not 128).
 
-## PENDING — the immediate next step (the slice's "done" gate)
+## GATE — passed 2026-12-15 (the slice's "done" gate)
 
-**The BUGGIFY determinism gate has NOT been run yet** (it is the "done" criterion). To finish the slice:
+**The BUGGIFY determinism gate passed** on the branch head `7605721`, with the guest ELFs committed there and
+`/nix/store/4slsazihakfkml0z8rk52ws661bbzjas-foundationdb-vsekai-fdbserver-8.0.1` (`.#fdbserver`, built
+before the guest commit; the guest needs no host change, op 32 included). Each run was `-b on`:
+
+| Run | Seed | Exit | Unseed | Reports (node A, node B) | SevError |
+|---|---|---|---|---|---|
+| gate, twice | 101 | 0, 0 | 62614, 62614 | 64, 128 | 0 |
+| gate, twice | 202 | 0, 0 | 51052, 51052 | 64, 128 | 0 |
+| gate, twice | 303 | 0, 0 | 96734, 96734 | 64, 128 | 0 |
+| control | 101 | 1 | 44484 | 64, 64 (expect 128) | 6 |
+| control | 202 | 1 | 98527 | 64, 64 (expect 128) | 6 |
+
+Every run traced `FlowRVStoreGuestLoaded` for its ELF and no `FlowRVStoreGuestLoadFailed` (a failed load
+falls back to the embedded guest, so check this before trusting a result); the only `fork` in the traces is
+the `max_forked_process_output` knob. A run takes about 11 s. To re-run, the steps were:
 
 1. Build `fdbserver` hermetically (it is not in Cachix, so it is a ~40 min gcc-16 compile):
    ```
