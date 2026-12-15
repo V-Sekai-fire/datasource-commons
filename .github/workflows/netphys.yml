@@ -1,9 +1,10 @@
 name: netphys
 
 # Builds the netphysd sidecar and runs every netphys gate that needs no live FoundationDB, on each PR,
-# merge-queue entry, push to main and manual dispatch. magic-nix-cache-action keeps the store paths built
-# here in the GitHub Actions cache, so a run whose sources match an earlier run substitutes them instead of
-# rebuilding. FlakeHub Cache is off: it refused this repository's OIDC identity on every run but main.
+# merge-queue entry, push to main and manual dispatch. The v-sekai-fire Cachix cache (cachix-action) keeps
+# the store paths built here, so a run whose sources match an earlier run substitutes them instead of
+# rebuilding, and a build pushes its outputs back for the next run (reads work without a token; pushes need
+# CACHIX_AUTH_TOKEN, absent on fork PRs).
 
 on:
   pull_request:
@@ -43,11 +44,11 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Nix store cache (GitHub Actions cache)
-        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
-          use-flakehub: false
-          diagnostic-endpoint: ""
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
       # A PR that touches only hidama code must not rebuild libfdb_c or the Flow runtime. In a scratch
       # worktree, a byte appended to every hidama file must keep the derivation paths of .#libfdb_c,
@@ -135,11 +136,11 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Nix store cache (GitHub Actions cache)
-        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
-          use-flakehub: false
-          diagnostic-endpoint: ""
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
       - name: Build the netphys tools (.#netphys-tools)
         run: nix build --print-build-logs '.#netphys-tools' -o result-tools
