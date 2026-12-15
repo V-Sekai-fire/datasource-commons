@@ -1,0 +1,45 @@
+# garrison-bench: the all-in VR Garrison SNS authority on fly.io — FoundationDB `single` + netphysd in
+# island-lease mode, every island on the one machine. Adapted from
+# hidama-fly-one-node/cube-sandbox-one-node/fly.toml (app renamed cube-sandbox -> garrison-bench).
+#
+# Networking (the two fly-UDP facts): QUIC/WebTransport is a raw UDP service on 443 (no edge handler);
+# the entrypoint binds netphysd to the fly-global-services address because fly's UDP proxy drops replies
+# from any other source. The cert-hash discovery (GET /cert-hash) rides a second service, TCP 443 with
+# fly auto-TLS. A dedicated IPv4 is required (fly UDP is IPv4-only; an AAAA would send QUIC to v6):
+#   flyctl ips allocate-v4 -a garrison-bench
+# Cert is pin-only (NETPHYSD_MTLS=0): netphysd mints its own fz_ca leaf from a stable seed and serves the
+# hash at /cert-hash; the client pins it via serverCertificateHashes. No public CA, no ACME on the edge.
+app = "garrison-bench"
+primary_region = "sjc"
+
+[env]
+  NETPHYSD_ZONES = "7777,7778,7779,7780"
+  SEED_ORIGINS = "7777:0,0,0;7778:0,0,0;7779:0,0,0;7780:0,0,0"
+  NETPHYSD_CUBE_COUNT = "16"
+  NETPHYSD_ADVERTISE_HOST = "garrison-bench.fly.dev"
+  NETPHYSD_PORT = "443"
+  NETPHYSD_HASH_PORT = "443"
+  NETPHYSD_DEBUG = "1"
+
+[[mounts]]
+  source = "cube_data"
+  destination = "/data"
+
+[[services]]
+  protocol = "udp"
+  internal_port = 443
+  [[services.ports]]
+    port = 443
+
+[[services]]
+  protocol = "tcp"
+  internal_port = 443
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  [[services.ports]]
+    port = 443
+    handlers = ["tls", "http"]
+
+[[vm]]
+  size = "performance-1x"
+  memory = "4096mb"
