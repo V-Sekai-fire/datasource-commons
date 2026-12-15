@@ -213,66 +213,52 @@ jobs:
         timeout-minutes: 5
         run: result-loadclient/bin/netphys_loadclient self-test
 
-      - name: Restore the resident MuJoCo guest ELF
-        id: resident-guest
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: resident-guest/mjc_world_guest.elf
-          key: resident-guest-${{ hashFiles('.github/scripts/build-resident-guest.sh', 'fdbserver/workloads/guests/mjc_world_guest.c', 'fdbserver/workloads/guests/mjc_world_guest.build.sh', 'fdbserver/netphys/netphys_motion_sample.h', 'fdbserver/netphys/netphys_hand_track.h', 'fdbserver/netphys/netphys_rotation_codes.h') }}
-
-      - name: Install pixi
-        if: steps.resident-guest.outputs.cache-hit != 'true'
-        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
-        with:
-          run-install: false
-
-      - name: Build the resident MuJoCo guest ELF
-        if: steps.resident-guest.outputs.cache-hit != 'true'
-        run: bash .github/scripts/build-resident-guest.sh resident-guest/mjc_world_guest.elf
+      - name: Build the resident MuJoCo guest ELF (.#mujoco-guest)
+        run: nix build --print-build-logs '.#mujoco-guest' -o result-guest
 
       - name: resident_proof determinism (double run, bit-identical per-tick digests)
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf determinism
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf determinism
 
       - name: flowrv_differential guest (the resident guest bit-identical to the reference interpreter)
         timeout-minutes: 10
-        run: result-tools/bin/flowrv_differential guest resident-guest/mjc_world_guest.elf
+        run: result-tools/bin/flowrv_differential guest result-guest/share/mjc_world_guest.elf
 
       - name: flowrv_differential fenv (at most 1 host fenv call per 1000 guest instructions)
         timeout-minutes: 10
-        run: result-tools/bin/flowrv_differential fenv resident-guest/mjc_world_guest.elf
+        run: result-tools/bin/flowrv_differential fenv result-guest/share/mjc_world_guest.elf
 
       - name: resident_proof broadcast (a tick's frames come from memory and dead-reckon onto the island's path)
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf broadcast
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf broadcast
 
       - name: resident_proof hold lease (a released or silent hold lets its cube fall)
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf holdlease
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf holdlease
 
       - name: resident_proof release (a RELEASE hands back the controls with the hold)
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf release
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf release
 
       - name: resident_proof throw (a throw leaves the hand at the velocity its pushes carry)
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf throw
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf throw
 
       # Runs even when a step above failed, so one run reports every resident gate.
       - name: resident_proof holdsample (a thinned hand stream drives the cube along the every-tick path)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf holdsample
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf holdsample
 
       - name: flowrv_kanren_differential gate (the MuJoCo guest as microKanren rules, bit-identical to FlowRV)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
-        run: result-tools/bin/flowrv_kanren_differential resident-guest/mjc_world_guest.elf gate 300
+        run: result-tools/bin/flowrv_kanren_differential result-guest/share/mjc_world_guest.elf gate 300
 
       - name: flowrv_kanren_differential control (a swapped branch and ADD-as-SUB in the rules must diverge)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
-        run: result-tools/bin/flowrv_kanren_differential resident-guest/mjc_world_guest.elf control 300
+        run: result-tools/bin/flowrv_kanren_differential result-guest/share/mjc_world_guest.elf control 300
 
       - name: Fetch the AVBD guest ELF (interactor-avbd-guest 3e103e4, pinned by sha256)
         if: ${{ !cancelled() }}
@@ -292,22 +278,22 @@ jobs:
       - name: resident_proof holdfeed (netphysd feeds each push as a sample; a ghost replays it and takes over)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf holdfeed
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf holdfeed
 
       - name: resident_proof heldframes (a held cube's frames carry its hand's velocity, with no spike at a push)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf heldframes
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf heldframes
 
       - name: resident_proof spin (a prop's frame carries its angular velocity)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf spin
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf spin
 
       - name: resident_proof holdinsolver (a knock on a held cube decays over ticks; the cube follows the hand)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf holdinsolver
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf holdinsolver
 
       # Last, and run even when a step above failed, so one run reports the feed's gate and the resident ones.
       - name: space_feed_proof
