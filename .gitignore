@@ -38,6 +38,7 @@ bindings/python/MANIFEST
 bindings/ruby/lib/fdboptions.rb
 bindings/ruby/fdb.gemspec
 fdbclient/vexillographer/obj/
+fdbclient/vexillographer/bin/
 fdbrpc/hgVersion*.h
 fdbrpc/SourceVersion*.h
 fdbrpc/libeio/config.h
