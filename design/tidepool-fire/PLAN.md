@@ -103,3 +103,21 @@ every player the rules say, checked exhaustively, not sampled.
   `build.sh` limit on the scoring box.
 - How Flow's single thread shares a tick between compute and FDB futures without
   growing the barrier's tail; long compute must yield.
+
+## Status: parked 2026-12-15
+
+Built, never run. Resume when the desk is quiet (load average well under 16) or when asked.
+
+- `tidepool-fire/` builds with `nix build "git+file://$PWD?rev=$(git rev-parse HEAD)#tidepool-fire"` (the rev form keeps
+  another session's uncommitted edits out of `.#fdb-runtime`'s source hash; the runtime then substitutes from Cachix).
+  It gives `bin/tidepool_server` and `bin/tidepool_bot`.
+- The server is the first entry's C++ Tidepool port as one single-threaded Flow process: the thread pool is an inline
+  loop, the multi-process tick (blocking sleeps) is removed, the world is in memory (`fdb_layer_memory.cpp`; the Flow
+  FoundationDB layer is next), and it reports through trace events, a CounterCollection and latency samples.
+- `tidepool_bot` is the local referee: bots over the real UDP transport checking the pass marks of `docs/CORE.md`.
+  Its first run is the next step: the server on ports 7100-7115 (`HOTSPOT_SEED=42`), 200 bots for 70 s, then read
+  `TidepoolBotCheck` and `TidepoolBotVerdict` in the bot's trace file. Desk units for it are written
+  (`tidepool-local-server`, `tidepool-local-bot`; scripts in the checkout's `.git/fh-scratch/jobs`).
+- Still to measure, not pick: the receive poll interval (1 ms) and the catch-up limit (1 s) in `tidepool_server.cpp`.
+- Fly.io: nothing deployed. The `garrison-bench` machine was found running and stopped (its 3 GB volume remains);
+  production is to cost exactly a 12-dollar server once there is something to serve.
