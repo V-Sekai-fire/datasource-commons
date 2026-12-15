@@ -1,0 +1,57 @@
+version = 1
+
+# REUSE (https://reuse.software) copyright + license coverage for hidama-wt.
+#
+# The tree is Apache-2.0, Copyright (c) 2026 K. S. Ernest (iFire) Lee, except where an
+# annotation below says otherwise. This catch-all annotation carries that, so source files,
+# scripts, CI files and test data need no per-file headers. precedence = "closest" means any
+# file that already carries its own SPDX header keeps that header; this entry only fills in
+# files that lack the information.
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 K. S. Ernest (iFire) Lee <fire@users.noreply.github.com>"
+SPDX-License-Identifier = "Apache-2.0"
+
+# The clang-format and clang-tidy settings are the FoundationDB fork's.
+[[annotations]]
+path = [".clang-format", ".clang-tidy"]
+precedence = "closest"
+SPDX-FileCopyrightText = "Apple Inc. and the FoundationDB project authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+# fz's files carry their own SPDX headers (MIT). The buzhash table names its holders but no license;
+# it is MIT, like casync.cpp, which includes it.
+[[annotations]]
+path = "fz/src/casync/buzhash_table.inc"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 K. S. Ernest (iFire) Lee <fire@users.noreply.github.com>"
+SPDX-License-Identifier = "MIT"
+
+# Third-party code keeps its upstream holder and license.
+[[annotations]]
+path = "fz/thirdparty/picoquic/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2017 Private Octopus"
+SPDX-License-Identifier = "MIT"
+
+# picoquic's SipHash is the reference implementation, dedicated to the public domain under CC0.
+[[annotations]]
+path = ["fz/thirdparty/picoquic/**/siphash.c", "fz/thirdparty/picoquic/**/siphash.h"]
+precedence = "closest"
+SPDX-FileCopyrightText = ["2012-2022 Jean-Philippe Aumasson", "2012-2014 Daniel J. Bernstein <djb@cr.yp.to>"]
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = "fz/thirdparty/picotls/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2016 DeNA Co., Ltd., Kazuho Oku"
+SPDX-License-Identifier = "MIT"
+
+# Mbed TLS and TF-PSA-Crypto are dual-licensed Apache-2.0 OR GPL-2.0-or-later. This repository takes
+# them under Apache-2.0, and precedence = "override" records that choice over their own headers.
+[[annotations]]
+path = "fz/thirdparty/mbedtls/**"
+precedence = "override"
+SPDX-FileCopyrightText = "The Mbed TLS Contributors"
+SPDX-License-Identifier = "Apache-2.0"

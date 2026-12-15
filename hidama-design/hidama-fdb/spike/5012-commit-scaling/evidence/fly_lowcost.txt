@@ -1,0 +1,13 @@
+New app created: hidama-fdb-spike
+image=registry.fly.io/hidama-fdb-spike:deployment-01M8PEDPX2SS898KB7P5AYF8A8  (all shared-cpu-1x)
+machines: 6 nodes + 18 clients (all shared-cpu-1x)
+CF=hidama:spike@[fdaa:0:5132:a7b:cc:b09a:be97:2]:4500:tls,[fdaa:0:5132:a7b:3af:7daf:7d3e:2]:4500:tls,[fdaa:0:5132:a7b:24b:ab6a:14a0:2]:4500:tls
+wait 1: The database is unavailable; type `status' for more information.
+cfg 1: Database created
+=== LOW-COST LADDER (6x shared-cpu-1x cluster, cp=2 grv=2; each client 1x150, 7s) ===
+clients=6 -> commits/s=90 p99=9229.7(max) | workload maxproccpu=4%
+clients=12 -> commits/s=6003 p99=9303.4(max) | workload maxproccpu=34%
+clients=18 -> commits/s=9629 p99=9262.1(max) | workload maxproccpu=26%
+=== TEARDOWN ===
+Destroyed app hidama-fdb-spike
+apps left: 0

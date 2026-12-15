@@ -1,0 +1,12 @@
+; DO NOT EDIT (unless you know what you are doing)
+;
+; This subdirectory is a git "subrepo", and this file is maintained by the
+; git-subrepo command. See https://github.com/ingydotnet/git-subrepo#readme
+;
+[subrepo]
+	remote = https://github.com/V-Sekai-fire/hidama-island.git
+	branch = main
+	commit = 468564f4069413d58daf2612d03892a07c25fcd9
+	parent = c81833592977a230ee3ea917e068b56316e19f12
+	method = merge
+	cmdver = 0.4.9

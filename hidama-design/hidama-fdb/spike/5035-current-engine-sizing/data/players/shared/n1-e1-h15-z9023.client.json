@@ -1,0 +1,4 @@
+Received a connection close request
+Received a connection close request
+Received a connection close request
+{"tool":"netphys_loadclient","zone":9023,"port":7483,"sessions":1,"sessions_up":1,"entities":1,"hertz":15.000,"seconds":20.000,"handshake_ms_max":5858.8,"reset_outcome":0,"grabs_committed":1,"grabs_refused":0,"request_timeouts":0,"reconnects":2,"states_sent":298,"states_per_second":14.9,"slots_missed":2,"lateness_us_p50":100,"lateness_us_p99":8976,"lateness_us_max":27348,"feed_datagrams":128,"feed_per_session_per_second":6.4,"held_entities":1,"held_feed_hz_mean":0.40,"held_feed_hz_min":0.40,"held_committed_per_second":0.4,"held_committed_per_entity_hz":0.41}

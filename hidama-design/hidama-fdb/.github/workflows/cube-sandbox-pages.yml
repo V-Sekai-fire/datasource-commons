@@ -1,0 +1,49 @@
+name: Cube sandbox Pages
+
+# Serve the vendored cube-sandbox spike (spike/5020-cube-sandbox) as this repo's GitHub Pages site.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "spike/5020-cube-sandbox/**"
+      - ".github/workflows/cube-sandbox-pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      # The page source holds no server address. A page without one must never reach production, so an
+      # empty or malformed variable stops the publish here.
+      - name: Inject the server address into the page
+        env:
+          SERVER_HOST: ${{ vars.CUBE_SANDBOX_SERVER_HOST }}
+        run: |
+          if ! printf '%s' "$SERVER_HOST" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$'; then
+            echo "::error::Set the repository variable CUBE_SANDBOX_SERVER_HOST to the server host name (gh variable set CUBE_SANDBOX_SERVER_HOST -R $GITHUB_REPOSITORY -b <host>)."
+            exit 1
+          fi
+          page=spike/5020-cube-sandbox/index.html
+          sed -i "s|<meta name=\"hidama-server\" content=\"\" />|<meta name=\"hidama-server\" content=\"$SERVER_HOST\" />|" "$page"
+          grep -q "name=\"hidama-server\" content=\"$SERVER_HOST\"" "$page"
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: spike/5020-cube-sandbox
+      - id: deployment
+        uses: actions/deploy-pages@v4

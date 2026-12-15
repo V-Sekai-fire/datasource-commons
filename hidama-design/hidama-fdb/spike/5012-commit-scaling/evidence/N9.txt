@@ -1,0 +1,9 @@
+N=9 coordinators=3  FDB_CLUSTER=hidama:spike@[fd00:dead:beef::17]:4500:tls,[fd00:dead:beef::18]:4500:tls,[fd00:dead:beef::19]:4500:tls
+configure: Database created
+configure roles: Configuration changed
+status: The database is available.
+=== LADDER (write-only single-row commits, 6s) ===
+P=32 commits/s=2295 p50=11.9 p90=14.8 p99=22.7 errfrac=0.000 | limited_by=workload | cpu: node1=2.7 node2=1.8 node3=4.0 node4=1.7 node5=2.7 node6=2.5 node7=3.0 node8=5.7 node9=2.6 cgtester=15.9 
+P=64 commits/s=2586 p50=18.8 p90=25.0 p99=53.5 errfrac=0.000 | limited_by=workload | cpu: node1=3.7 node2=2.2 node3=4.9 node4=2.5 node5=3.5 node6=3.5 node7=4.2 node8=6.1 node9=3.3 cgtester=24.6 
+P=128 commits/s=1871 p50=32.4 p90=57.6 p99=198.6 errfrac=0.000 | limited_by=workload | cpu: node1=4.5 node2=2.5 node3=5.6 node4=3.0 node5=3.9 node6=4.3 node7=5.1 node8=6.3 node9=3.8 cgtester=36.3 
+P=256 commits/s=2044 p50=36.6 p90=89.5 p99=167.8 errfrac=0.000 | limited_by=workload | cpu: node1=6.2 node2=3.2 node3=7.1 node4=4.1 node5=5.1 node6=6.1 node7=6.6 node8=6.9 node9=4.9 cgtester=58.1 

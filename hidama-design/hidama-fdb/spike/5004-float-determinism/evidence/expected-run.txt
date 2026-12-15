@@ -1,0 +1,21 @@
+== build dot.c two ways (differ ONLY in FP flags) ==
+  strict (-ffp-contract=off): float dot = 10000.000000018848  bits=40c388000000287a
+  fast   (-ffast-math)      : float dot = 10000.000000001177  bits=40c3880000000287
+  strict fixed              : fixed dot = 9758354334600
+  fast   fixed              : fixed dot = 9758354334600
+  [PASS] float result DIVERGES across the flag flip (non-deterministic)
+  [PASS] fixed-point result is BIT-IDENTICAL across the flag flip
+
+== detectability: a float RISC-V guest emits F/D opcodes, an integer one does not ==
+  float guest  F/D opcodes: 3
+  int   guest  F/D opcodes: 0
+  [PASS] F/D-opcode lint has a clean signal (reject guests with fops>0)
+
+== soft-float: a guest can do IEEE float with ZERO F/D opcodes (opcode lint misses it) ==
+  soft-float guest: hardware F/D opcodes=0   soft-float symbol imports=3
+    imported: __adddf3 __fixdfsi __muldf3 
+  [PASS] opcode lint MISSES soft-float; the symbol-import lint catches it -> BOTH controls needed
+         (soft-float is integer-only, so it is deterministic under the JIT per RFD66606-5002;
+          it is banned for the fixed-point contract, not for a determinism failure)
+
+U3 (float) SPIKE PASSED

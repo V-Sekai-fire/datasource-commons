@@ -1,0 +1,144 @@
+1796435843.406361 desk taskset[344253]: netphysd: shutting down (served=81 broadcasts=6432 peers=4)
+1796435843.505147 desk systemd[379]: Stopped t5-netphysd.service - /usr/bin/taskset -c 7 /nix/store/idpcwkydxz34lh74df57lz3cnncpna6f-foundationdb-vsekai-netphysd-8.0.1/bin/netphysd.
+1796435843.505541 desk systemd[379]: t5-netphysd.service: Consumed 33.622s CPU time, 277.0M memory peak, 0B memory swap peak.
+1796435843.720312 desk systemd[379]: Started t5-netphysd.service - /usr/bin/taskset -c 7 /nix/store/idpcwkydxz34lh74df57lz3cnncpna6f-foundationdb-vsekai-netphysd-8.0.1/bin/netphysd.
+1796435843.732961 desk taskset[345674]: netphysd: CA source = Bao-sourced seed (mounted secret, DeriveKeyPair) (root stable across rotations)
+1796435843.751133 desk taskset[345674]: netphysd: cert sha-256 (serverCertificateHashes, base64url) = U2rON-29XpOzU4YNvvi99f04_4yFDJ3nYGA1SGZdBW4
+1796435843.751383 desk taskset[345674]: netphysd: leaf validity 1796435783 .. 1797558983 (13 days); cert dir /home/fire/.local/state/t5-sizing/certs; discovery :7484/cert-hash
+1796435843.751477 desk taskset[345674]: netphysd: binding UDP to 127.0.0.1 (Fly fly-global-services path)
+1796435843.758681 desk taskset[345674]: netphysd: node 41 (index 0 of 1) commits through nearest FDB via cluster file /home/fire/.local/state/t5-sizing/fdb.cluster
+1796435843.759115 desk taskset[345674]: netphysd: LEASE MODE node=41 ttl=3000ms renew=1000ms candidate zones=1
+1796435843.772370 desk taskset[345674]: netphysd: published routing endpoint node 41 -> 127.0.0.1:7483:7484
+1796435843.786887 desk taskset[345674]: netphysd: node 41 CLAIMED island zone=9006 (epoch=1, durable tick=0)
+1796435844.255988 desk taskset[345674]: netphysd: island zone=9006 resident MuJoCo world UP -- stepping per committed-op tick (cubes=120 epoch=1 tick=0 sha b0bfc6c94ca4)
+1796435844.255988 desk taskset[345674]: netphysd: serving WebTransport on udp 127.0.0.1:7483  islands=1  (fd 7)
+1796435846.361096 desk taskset[345674]: netphysd: island zone=9006 sim tick 64  awake=16  components=16  digest=bacc15b5fafcc13b
+1796435847.055467 desk taskset[345674]: netphysd: new peer 127.0.0.1:46865
+1796435847.181369 desk taskset[345674]: netphysd: new peer 127.0.0.1:46483
+1796435847.183627 desk taskset[345674]: netphysd: new peer 127.0.0.1:46506
+1796435847.185714 desk taskset[345674]: netphysd: new peer 127.0.0.1:44857
+1796435847.187304 desk taskset[345674]: netphysd: new peer 127.0.0.1:46850
+1796435847.188947 desk taskset[345674]: netphysd: new peer 127.0.0.1:44860
+1796435847.369929 desk taskset[345674]: netphysd: RESET by player 1000 -> world re-init
+1796435847.369929 desk taskset[345674]: netphysd: op=4 gid=0 player=1000 -> COMMITTED
+1796435849.620733 desk taskset[345674]: netphysd: op=0 gid=61 player=1003 -> COMMITTED
+1796435849.641496 desk taskset[345674]: netphysd: op=0 gid=101 player=1005 -> COMMITTED
+1796435849.661077 desk taskset[345674]: netphysd: op=0 gid=21 player=1001 -> COMMITTED
+1796435849.689102 desk taskset[345674]: netphysd: op=0 gid=41 player=1002 -> COMMITTED
+1796435849.702097 desk taskset[345674]: netphysd: op=0 gid=81 player=1004 -> COMMITTED
+1796435849.722321 desk taskset[345674]: netphysd: op=0 gid=1 player=1000 -> COMMITTED
+1796435850.509922 desk taskset[345674]: netphysd: op=0 gid=2 player=1000 -> COMMITTED
+1796435851.423678 desk taskset[345674]: netphysd: op=0 gid=62 player=1003 -> COMMITTED
+1796435851.445477 desk taskset[345674]: netphysd: op=0 gid=102 player=1005 -> COMMITTED
+1796435851.471701 desk taskset[345674]: netphysd: op=0 gid=22 player=1001 -> COMMITTED
+1796435851.504527 desk taskset[345674]: netphysd: op=0 gid=42 player=1002 -> COMMITTED
+1796435851.546306 desk taskset[345674]: netphysd: op=0 gid=82 player=1004 -> COMMITTED
+1796435851.566375 desk taskset[345674]: netphysd: op=0 gid=3 player=1000 -> COMMITTED
+1796435852.507749 desk taskset[345674]: netphysd: op=0 gid=63 player=1003 -> COMMITTED
+1796435852.537674 desk taskset[345674]: netphysd: op=0 gid=103 player=1005 -> COMMITTED
+1796435852.552955 desk taskset[345674]: netphysd: op=0 gid=23 player=1001 -> COMMITTED
+1796435852.582924 desk taskset[345674]: netphysd: op=0 gid=43 player=1002 -> COMMITTED
+1796435852.603597 desk taskset[345674]: netphysd: op=0 gid=83 player=1004 -> COMMITTED
+1796435852.623627 desk taskset[345674]: netphysd: op=0 gid=4 player=1000 -> COMMITTED
+1796435853.441475 desk taskset[345674]: netphysd: op=0 gid=64 player=1003 -> COMMITTED
+1796435853.467553 desk taskset[345674]: netphysd: op=0 gid=104 player=1005 -> COMMITTED
+1796435853.484187 desk taskset[345674]: netphysd: op=0 gid=24 player=1001 -> COMMITTED
+1796435853.511438 desk taskset[345674]: netphysd: op=0 gid=44 player=1002 -> COMMITTED
+1796435853.536773 desk taskset[345674]: netphysd: op=0 gid=84 player=1004 -> COMMITTED
+1796435853.554121 desk taskset[345674]: netphysd: op=0 gid=5 player=1000 -> COMMITTED
+1796435854.393456 desk taskset[345674]: netphysd: op=0 gid=65 player=1003 -> COMMITTED
+1796435854.409687 desk taskset[345674]: netphysd: op=0 gid=105 player=1005 -> COMMITTED
+1796435854.434706 desk taskset[345674]: netphysd: op=0 gid=25 player=1001 -> COMMITTED
+1796435854.455230 desk taskset[345674]: netphysd: op=0 gid=45 player=1002 -> COMMITTED
+1796435854.482250 desk taskset[345674]: netphysd: op=0 gid=85 player=1004 -> COMMITTED
+1796435854.506548 desk taskset[345674]: netphysd: op=0 gid=6 player=1000 -> COMMITTED
+1796435855.380497 desk taskset[345674]: netphysd: op=0 gid=66 player=1003 -> COMMITTED
+1796435855.396945 desk taskset[345674]: netphysd: op=0 gid=106 player=1005 -> COMMITTED
+1796435855.412508 desk taskset[345674]: netphysd: op=0 gid=26 player=1001 -> COMMITTED
+1796435855.435609 desk taskset[345674]: netphysd: op=0 gid=46 player=1002 -> COMMITTED
+1796435855.454676 desk taskset[345674]: netphysd: op=0 gid=86 player=1004 -> COMMITTED
+1796435855.480716 desk taskset[345674]: netphysd: op=0 gid=7 player=1000 -> COMMITTED
+1796435856.395681 desk taskset[345674]: netphysd: op=0 gid=67 player=1003 -> COMMITTED
+1796435856.412799 desk taskset[345674]: netphysd: op=0 gid=107 player=1005 -> COMMITTED
+1796435856.433230 desk taskset[345674]: netphysd: op=0 gid=27 player=1001 -> COMMITTED
+1796435856.449773 desk taskset[345674]: netphysd: op=0 gid=47 player=1002 -> COMMITTED
+1796435856.464981 desk taskset[345674]: netphysd: op=0 gid=87 player=1004 -> COMMITTED
+1796435856.479103 desk taskset[345674]: netphysd: op=0 gid=8 player=1000 -> COMMITTED
+1796435857.262718 desk taskset[345674]: netphysd: op=0 gid=68 player=1003 -> COMMITTED
+1796435857.280307 desk taskset[345674]: netphysd: op=0 gid=108 player=1005 -> COMMITTED
+1796435857.294468 desk taskset[345674]: netphysd: op=0 gid=28 player=1001 -> COMMITTED
+1796435857.322267 desk taskset[345674]: netphysd: op=0 gid=48 player=1002 -> COMMITTED
+1796435857.349728 desk taskset[345674]: netphysd: op=0 gid=88 player=1004 -> COMMITTED
+1796435857.369497 desk taskset[345674]: netphysd: op=0 gid=9 player=1000 -> COMMITTED
+1796435857.996079 desk taskset[345674]: netphysd: op=0 gid=69 player=1003 -> COMMITTED
+1796435858.012340 desk taskset[345674]: netphysd: op=0 gid=109 player=1005 -> COMMITTED
+1796435858.023977 desk taskset[345674]: netphysd: op=0 gid=29 player=1001 -> COMMITTED
+1796435858.035068 desk taskset[345674]: netphysd: op=0 gid=49 player=1002 -> COMMITTED
+1796435858.050394 desk taskset[345674]: netphysd: op=0 gid=89 player=1004 -> COMMITTED
+1796435858.061870 desk taskset[345674]: netphysd: op=0 gid=10 player=1000 -> COMMITTED
+1796435858.579520 desk taskset[345674]: netphysd: op=0 gid=70 player=1003 -> COMMITTED
+1796435858.593330 desk taskset[345674]: netphysd: op=0 gid=110 player=1005 -> COMMITTED
+1796435858.605014 desk taskset[345674]: netphysd: op=0 gid=30 player=1001 -> COMMITTED
+1796435858.620390 desk taskset[345674]: netphysd: op=0 gid=50 player=1002 -> COMMITTED
+1796435858.631921 desk taskset[345674]: netphysd: op=0 gid=90 player=1004 -> COMMITTED
+1796435858.648465 desk taskset[345674]: netphysd: op=0 gid=11 player=1000 -> COMMITTED
+1796435859.305513 desk taskset[345674]: netphysd: op=0 gid=71 player=1003 -> COMMITTED
+1796435859.316797 desk taskset[345674]: netphysd: op=0 gid=111 player=1005 -> COMMITTED
+1796435859.329403 desk taskset[345674]: netphysd: op=0 gid=31 player=1001 -> COMMITTED
+1796435859.355434 desk taskset[345674]: netphysd: op=0 gid=51 player=1002 -> COMMITTED
+1796435859.375310 desk taskset[345674]: netphysd: op=0 gid=91 player=1004 -> COMMITTED
+1796435859.390925 desk taskset[345674]: netphysd: op=0 gid=12 player=1000 -> COMMITTED
+1796435860.043188 desk taskset[345674]: netphysd: op=0 gid=72 player=1003 -> COMMITTED
+1796435860.064474 desk taskset[345674]: netphysd: op=0 gid=112 player=1005 -> COMMITTED
+1796435860.089536 desk taskset[345674]: netphysd: op=0 gid=32 player=1001 -> COMMITTED
+1796435860.112316 desk taskset[345674]: netphysd: op=0 gid=52 player=1002 -> COMMITTED
+1796435860.126684 desk taskset[345674]: netphysd: op=0 gid=92 player=1004 -> COMMITTED
+1796435860.141305 desk taskset[345674]: netphysd: op=0 gid=13 player=1000 -> COMMITTED
+1796435860.803587 desk taskset[345674]: netphysd: op=0 gid=73 player=1003 -> COMMITTED
+1796435860.819698 desk taskset[345674]: netphysd: op=0 gid=113 player=1005 -> COMMITTED
+1796435860.829813 desk taskset[345674]: netphysd: op=0 gid=33 player=1001 -> COMMITTED
+1796435860.842528 desk taskset[345674]: netphysd: op=0 gid=53 player=1002 -> COMMITTED
+1796435860.856769 desk taskset[345674]: netphysd: op=0 gid=93 player=1004 -> COMMITTED
+1796435860.871781 desk taskset[345674]: netphysd: op=0 gid=14 player=1000 -> COMMITTED
+1796435861.478724 desk taskset[345674]: netphysd: op=0 gid=74 player=1003 -> COMMITTED
+1796435861.493228 desk taskset[345674]: netphysd: op=0 gid=114 player=1005 -> COMMITTED
+1796435861.510646 desk taskset[345674]: netphysd: op=0 gid=34 player=1001 -> COMMITTED
+1796435861.527537 desk taskset[345674]: netphysd: op=0 gid=54 player=1002 -> COMMITTED
+1796435861.541492 desk taskset[345674]: netphysd: op=0 gid=94 player=1004 -> COMMITTED
+1796435861.556339 desk taskset[345674]: netphysd: op=0 gid=15 player=1000 -> COMMITTED
+1796435862.148030 desk taskset[345674]: netphysd: op=0 gid=75 player=1003 -> COMMITTED
+1796435862.160497 desk taskset[345674]: netphysd: op=0 gid=115 player=1005 -> COMMITTED
+1796435862.176271 desk taskset[345674]: netphysd: op=0 gid=35 player=1001 -> COMMITTED
+1796435862.189162 desk taskset[345674]: netphysd: op=0 gid=55 player=1002 -> COMMITTED
+1796435862.204775 desk taskset[345674]: netphysd: op=0 gid=95 player=1004 -> COMMITTED
+1796435862.217453 desk taskset[345674]: netphysd: op=0 gid=16 player=1000 -> COMMITTED
+1796435862.807994 desk taskset[345674]: netphysd: op=0 gid=76 player=1003 -> COMMITTED
+1796435862.818743 desk taskset[345674]: netphysd: op=0 gid=116 player=1005 -> COMMITTED
+1796435862.833891 desk taskset[345674]: netphysd: op=0 gid=36 player=1001 -> COMMITTED
+1796435862.845963 desk taskset[345674]: netphysd: op=0 gid=56 player=1002 -> COMMITTED
+1796435862.858205 desk taskset[345674]: netphysd: op=0 gid=96 player=1004 -> COMMITTED
+1796435862.872148 desk taskset[345674]: netphysd: op=0 gid=17 player=1000 -> COMMITTED
+1796435863.533053 desk taskset[345674]: netphysd: op=0 gid=77 player=1003 -> COMMITTED
+1796435863.550369 desk taskset[345674]: netphysd: op=0 gid=117 player=1005 -> COMMITTED
+1796435863.564922 desk taskset[345674]: netphysd: op=0 gid=37 player=1001 -> COMMITTED
+1796435863.574887 desk taskset[345674]: netphysd: op=0 gid=57 player=1002 -> COMMITTED
+1796435863.594612 desk taskset[345674]: netphysd: op=0 gid=97 player=1004 -> COMMITTED
+1796435863.615046 desk taskset[345674]: netphysd: op=0 gid=18 player=1000 -> COMMITTED
+1796435864.254724 desk taskset[345674]: netphysd: op=0 gid=78 player=1003 -> COMMITTED
+1796435864.268860 desk taskset[345674]: netphysd: op=0 gid=118 player=1005 -> COMMITTED
+1796435864.278445 desk taskset[345674]: netphysd: op=0 gid=38 player=1001 -> COMMITTED
+1796435864.289685 desk taskset[345674]: netphysd: op=0 gid=58 player=1002 -> COMMITTED
+1796435864.303687 desk taskset[345674]: netphysd: op=0 gid=98 player=1004 -> COMMITTED
+1796435864.313943 desk taskset[345674]: netphysd: op=0 gid=19 player=1000 -> COMMITTED
+1796435864.913287 desk taskset[345674]: netphysd: op=0 gid=79 player=1003 -> COMMITTED
+1796435864.935937 desk taskset[345674]: netphysd: op=0 gid=119 player=1005 -> COMMITTED
+1796435864.955424 desk taskset[345674]: netphysd: op=0 gid=39 player=1001 -> COMMITTED
+1796435864.978366 desk taskset[345674]: netphysd: op=0 gid=59 player=1002 -> COMMITTED
+1796435864.998105 desk taskset[345674]: netphysd: op=0 gid=99 player=1004 -> COMMITTED
+1796435865.013506 desk taskset[345674]: netphysd: op=0 gid=20 player=1000 -> COMMITTED
+1796435865.719849 desk taskset[345674]: netphysd: op=0 gid=80 player=1003 -> COMMITTED
+1796435865.734543 desk taskset[345674]: netphysd: op=0 gid=120 player=1005 -> COMMITTED
+1796435865.748510 desk taskset[345674]: netphysd: op=0 gid=40 player=1001 -> COMMITTED
+1796435865.760919 desk taskset[345674]: netphysd: op=0 gid=60 player=1002 -> COMMITTED
+1796435865.774943 desk taskset[345674]: netphysd: op=0 gid=100 player=1004 -> COMMITTED
+1796435867.406595 desk taskset[345674]: netphysd: island zone=9006 sim tick 128  awake=120  components=120  digest=23b86c7534597621

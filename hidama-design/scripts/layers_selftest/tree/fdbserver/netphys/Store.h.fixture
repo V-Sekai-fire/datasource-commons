@@ -1,0 +1,4 @@
+// Fixture: the store builds its own relation's key.
+inline ByteString factKey(ByteView relation) {
+	return encodeTuple({ "edb", relation });
+}

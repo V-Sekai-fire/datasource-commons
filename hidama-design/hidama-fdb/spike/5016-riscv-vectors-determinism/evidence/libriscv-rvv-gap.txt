@@ -1,0 +1,37 @@
+# libriscv RVV gap — source audit (rev 0d897923, files under lib/libriscv/)
+# Collected for RFD66606-5016. Line numbers are from this rev.
+
+VECTOR STATE / CONFIG
+  rvv_registers.hpp: VectorLane = union{u8/u16/u32/u64/f32/f64 arrays}, size = RISCV_EXT_VECTOR.
+     static_assert(sizeof==RISCV_EXT_VECTOR) -> VLEN FIXED AT COMPILE TIME (built here = 32B = 256-bit).
+     VectorRegisters::vtype() { return 0; }  -> vtype HARDCODED 0; no vl/vtype/SEW/LMUL state at all.
+  rvv_instr.cpp:21/35/49  VSETVLI, VSETIVLI, VSETVL  ->  trigger_exception(UNIMPLEMENTED_INSTRUCTION).
+     => the MANDATORY vector-config instruction TRAPS. Every clang RVV sequence starts with vsetvli,
+        so the ALU/reduction handlers below are effectively DEAD CODE (unreachable in practice).
+
+ELEMENT WIDTH
+  All float handlers use rvv.f32() exclusively (rvv_instr.cpp:160-296). No f64 element path anywhere
+     (grep f64 in rvv_instr.cpp = 0 hits). The f64 union member exists but is never used.
+  Loads/stores: only VLE32 / VSE32 (rvv_instr.cpp:63; tr_emit.cpp:1689/1720). No VLE64/VSE64, no
+     strided/indexed/segment. f64 vector load -> unimplemented/trap.
+
+VECTOR OPS IMPLEMENTED (interpreter, all f32, all loop over fixed 8 lanes ignoring vl)
+  VOPF_VV: VFADD, VFSUB, VFMUL, VFMADD, VFMACC, VFMV.F.S, and VFREDUSUM/VFREDOSUM (SAME code path).
+  VOPF_VF: VFADD, VFSUB, VFMV.S.F, VFREDUSUM/VFREDOSUM (same), (partial).
+  VOPI_VI: only VMERGE.VI.   VOPM_VV: UNIMPLEMENTED (trap).
+  REDUCTIONS (rvv_instr.cpp:164-171): vfredusum and vfredosum fall through to ONE loop:
+     float sum=0; for i: sum += vs1[i] + vs2[i];  vd[0]=sum;
+     -> NON-SPEC: ignores vl, sums BOTH vs1 and vs2 (a reduction uses vs2 + scalar vs1[0]),
+        and is identical for ordered vs unordered. Unusable as a real reduction.
+  VFMACC interp (rvv_instr.cpp:194): vd[i] = (vs1[i]*vs2[i]) + vd[i];  -> PLAIN C mul-add (NOT std::fma).
+
+VECTOR OPS IN THE JIT (tr_emit.cpp RV32V_OP, 1969+)
+  Only VFADD.VV, VFMUL.VV (vwidth 0x1) and VFADD.VF, VFMUL.VF (vwidth 0x5), all f32, fixed vlen loop.
+  Everything else -> UNKNOWN_INSTRUCTION (block bails). No vfmacc, no reductions, no vsetvli, no f64.
+  VLE32/VSE32 JIT (1700/1730) do memory_load<VectorLane>; clang's actual autovectorized load form
+     instead routes through the generic loader (tr_emit.cpp:342) which only knows 8/16/32/64-bit
+     scalars -> throws MachineException "Unsupported memory load type".
+
+EMPIRICAL (from 5015): rv64gcv f64 build -> 14 f64 RVV opcodes -> trap "Unimplemented instruction".
+                        rv64gcv f32 build -> vsetvli/vle32/vfadd.vv/vfmul.vv/vfredosum -> trap +
+                        abort "Unsupported memory load type".

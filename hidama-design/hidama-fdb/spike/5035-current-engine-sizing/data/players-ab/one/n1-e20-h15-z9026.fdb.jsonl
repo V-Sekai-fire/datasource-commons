@@ -1,0 +1,2 @@
+{"time": 1796443228.7702022, "committed_hz": 205.197, "started_hz": 526.396, "conflicted_hz": 0, "reads_hz": 1187.38, "writes_hz": 1229.38, "processes": 3, "probe_grv_s": 0.00251913, "probe_read_s": 0.0006532669999999999, "probe_commit_s": 0.00390697, "redundancy": "double"}
+{"time": 1796443256.0902612, "committed_hz": 195.398, "started_hz": 562.795, "conflicted_hz": 0, "reads_hz": 1290.58, "writes_hz": 1253.79, "processes": 3, "probe_grv_s": 0.00235319, "probe_read_s": 0.0006186960000000001, "probe_commit_s": 0.00379229, "redundancy": "double"}

@@ -1,0 +1,13 @@
+New app created: hidama-fdb-spike
+image=registry.fly.io/hidama-fdb-spike:deployment-01M8NVEF27XQ257Q5XC48FF3VN
+machines: cg1=FAIL cg2=FAIL node6=d8d97904b46008 node5=8111ee5c401208 node4=d8d97914f79058 node3=86556e2a436de8 node2=857614ef95d328 node1=80ee70da620408 
+CF=hidama:spike@[fdaa:0:5132:a7b:2c6:cb6b:1519:2]:4500:tls,[fdaa:0:5132:a7b:1fe:406a:74f9:2]:4500:tls,[fdaa:0:5132:a7b:24d:d9da:42fe:2]:4500:tls
+wait 1: The database is unavailable; type `status' for more information.
+configure: Error: ssh shell: Process exited with status 1
+=== COMMIT-PROXY SLOPE (MMO load: 2 clients x 2procs x 100thr = 400 VR players, flat-out 8s) ===
+PX=1 recruited=? | AGG commits/s=   | limited_by=? | node load1: n1=0.00 n2=0.00 n3=0.00 
+PX=2 recruited=? | AGG commits/s=   | limited_by=? | node load1: n1=0.00 n2=0.00 n3=0.00 
+PX=4 recruited=? | AGG commits/s=   | limited_by=? | node load1: n1=0.00 n2=0.00 n3=0.00 
+=== TEARDOWN ===
+Destroyed app hidama-fdb-spike
+apps left: 0

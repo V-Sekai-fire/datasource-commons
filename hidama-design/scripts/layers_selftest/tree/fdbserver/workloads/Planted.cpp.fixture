@@ -1,0 +1,4 @@
+// Fixture: a workload that defines its own key builder.
+Key plantedKey(int index) {
+	return Key();
+}
