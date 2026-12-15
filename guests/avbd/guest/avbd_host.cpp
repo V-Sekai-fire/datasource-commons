@@ -19,7 +19,10 @@
 
 namespace {
 using cube_layout::BODY;
-constexpr size_t CONTACT = 46, KBODY = 32;
+// The kernel's body record (slang/AvbdSlang/Solve.lean KB): position change 0..2, rotation 3..8 (the 6D basis),
+// step-start rotation 9..14, inertial change 15..17, inertial rotation 18..23, mass and moment over dt^2 24, 25,
+// rotation change 26..28, velocity 29..31, spin 32..34, last vertical velocity 35, driven 36.
+constexpr size_t CONTACT = 46, KBODY = 37;
 /// A buffer that only grows, so steady ticks allocate nothing.
 template <typename T> struct Grow {
 	T *ptr = nullptr;
@@ -186,28 +189,50 @@ struct GlobalPrimal {
 	Grow<uint8_t> mask, next;
 	Grow<float> saved;
 	int rounds = 0, flips = 0, unsettled = 0, steps = 0;
-	static void quatDiff(const float *a, const float *b, double *out) {
-		double aw = a[0], ax = a[1], ay = a[2], az = a[3], bw = b[0], bx = b[1], by = b[2], bz = b[3];
-		out[0] = 2.0 * (-aw * bx + ax * bw - ay * bz + az * by);
-		out[1] = 2.0 * (-aw * by + ax * bz + ay * bw - az * bx);
-		out[2] = 2.0 * (-aw * bz - ax * by + ay * bx + az * bw);
+	// The rotation vector turning basis b onto basis a (6 floats each, columns c0, c1): log(A B^T).
+	static void rotationVector(const float *a, const float *b, double *out) {
+		double ac[3][3], bc[3][3];
+		for (int k = 0; k < 3; k++) { ac[0][k] = a[k]; ac[1][k] = a[3 + k]; bc[0][k] = b[k]; bc[1][k] = b[3 + k]; }
+		ac[2][0] = ac[0][1] * ac[1][2] - ac[0][2] * ac[1][1]; ac[2][1] = ac[0][2] * ac[1][0] - ac[0][0] * ac[1][2];
+		ac[2][2] = ac[0][0] * ac[1][1] - ac[0][1] * ac[1][0];
+		bc[2][0] = bc[0][1] * bc[1][2] - bc[0][2] * bc[1][1]; bc[2][1] = bc[0][2] * bc[1][0] - bc[0][0] * bc[1][2];
+		bc[2][2] = bc[0][0] * bc[1][1] - bc[0][1] * bc[1][0];
+		double v[3] = {0, 0, 0}, trace = 0;
+		for (int k = 0; k < 3; k++) {
+			const double *p = bc[k], *q = ac[k];
+			v[0] += p[1] * q[2] - p[2] * q[1]; v[1] += p[2] * q[0] - p[0] * q[2]; v[2] += p[0] * q[1] - p[1] * q[0];
+			trace += p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+		}
+		const double sine = 0.5 * std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), cosine = 0.5 * (trace - 1.0);
+		const double scale = sine < 1e-9 ? 0.5 : std::atan2(sine, cosine) / (2.0 * sine);
+		for (int k = 0; k < 3; k++) out[k] = v[k] * scale;
 	}
-	static void quatAdd(float *q, const double *d) {
-		double qw = q[0], qx = q[1], qy = q[2], qz = q[3];
-		double w = qw - 0.5 * (d[0] * qx + d[1] * qy + d[2] * qz);
-		double x = qx + 0.5 * (d[0] * qw + d[1] * qz - d[2] * qy);
-		double y = qy + 0.5 * (d[1] * qw + d[2] * qx - d[0] * qz);
-		double z = qz + 0.5 * (d[2] * qw + d[0] * qy - d[1] * qx);
-		double inv = 1.0 / std::sqrt(w * w + x * x + y * y + z * z);
-		q[0] = float(w * inv); q[1] = float(x * inv); q[2] = float(y * inv); q[3] = float(z * inv);
+	// Basis q (6 floats) turned by the rotation vector d: Rodrigues on each column, then Gram-Schmidt.
+	static void turn(float *q, const double *d) {
+		const double angle = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+		if (angle < 1e-12) return;
+		const double k[3] = {d[0] / angle, d[1] / angle, d[2] / angle}, c = std::cos(angle), sn = std::sin(angle);
+		double col[2][3];
+		for (int m = 0; m < 2; m++) {
+			const float *x = q + 3 * m;
+			const double kx = k[0] * x[0] + k[1] * x[1] + k[2] * x[2];
+			const double cr[3] = {k[1] * x[2] - k[2] * x[1], k[2] * x[0] - k[0] * x[2], k[0] * x[1] - k[1] * x[0]};
+			for (int j = 0; j < 3; j++) col[m][j] = x[j] * c + cr[j] * sn + k[j] * kx * (1.0 - c);
+		}
+		const double n0 = 1.0 / std::sqrt(col[0][0] * col[0][0] + col[0][1] * col[0][1] + col[0][2] * col[0][2]);
+		for (int j = 0; j < 3; j++) col[0][j] *= n0;
+		const double along = col[0][0] * col[1][0] + col[0][1] * col[1][1] + col[0][2] * col[1][2];
+		for (int j = 0; j < 3; j++) col[1][j] -= col[0][j] * along;
+		const double n1 = 1.0 / std::sqrt(col[1][0] * col[1][0] + col[1][1] * col[1][1] + col[1][2] * col[1][2]);
+		for (int j = 0; j < 3; j++) { q[j] = float(col[0][j]); q[3 + j] = float(col[1][j] * n1); }
 	}
 	// The force each contact would carry at the current deltas (the kernel's evaluate), and whether its normal pushes.
 	static double normalForce(const float *body, const float *r, size_t count, double alpha) {
 		size_t ea = size_t(r[0]), eb = size_t(r[1]);
 		double cv = r[17] * (1.0 - alpha);
 		for (int k = 0; k < 3; k++) {
-			if (ea < count) cv += r[2 + k] * body[ea * KBODY + k] + r[28 + k] * body[ea * KBODY + 20 + k];
-			if (eb < count) cv -= r[2 + k] * body[eb * KBODY + k] + r[37 + k] * body[eb * KBODY + 20 + k];
+			if (ea < count) cv += r[2 + k] * body[ea * KBODY + k] + r[28 + k] * body[ea * KBODY + 26 + k];
+			if (eb < count) cv -= r[2 + k] * body[eb * KBODY + k] + r[37 + k] * body[eb * KBODY + 26 + k];
 		}
 		return r[20] * cv + r[23];
 	}
@@ -240,12 +265,12 @@ struct GlobalPrimal {
 		for (size_t i = 0; i < count; i++) {
 			const float *b = body + i * KBODY;
 			double dq[3];
-			quatDiff(b + 3, b + 14, dq);
+			rotationVector(b + 3, b + 18, dq);
 			for (int k = 0; k < 3; k++) {
-				H[(i * 6 + k) * n + i * 6 + k] += b[18];
-				H[(i * 6 + 3 + k) * n + i * 6 + 3 + k] += b[19];
-				g[i * 6 + k] += (double(b[k]) - double(b[11 + k])) * b[18];
-				g[i * 6 + 3 + k] += dq[k] * b[19];
+				H[(i * 6 + k) * n + i * 6 + k] += b[24];
+				H[(i * 6 + 3 + k) * n + i * 6 + 3 + k] += b[25];
+				g[i * 6 + k] += (double(b[k]) - double(b[15 + k])) * b[24];
+				g[i * 6 + 3 + k] += dq[k] * b[25];
 			}
 		}
 		const double alpha = params[0];
@@ -265,7 +290,7 @@ struct GlobalPrimal {
 				for (int side = 0; side < 2; side++) {
 					if (!live[side]) continue;
 					const float *b = body + (side ? eb : ea) * KBODY;
-					for (int k = 0; k < 3; k++) cv[row] += J[side][row][k] * b[k] + J[side][row][3 + k] * b[20 + k];
+					for (int k = 0; k < 3; k++) cv[row] += J[side][row][k] * b[k] + J[side][row][3 + k] * b[26 + k];
 				}
 			}
 			const double pen[3] = {r[20], r[21], r[22]}, lam[3] = {r[23], r[24], r[25]};
@@ -317,19 +342,19 @@ struct GlobalPrimal {
 		for (size_t i = 0; i < count; i++) {
 			float *b = body + i * KBODY;
 			for (int k = 0; k < 3; k++) b[k] = float(double(b[k]) + y[i * 6 + k]);
-			quatAdd(b + 3, &y[i * 6 + 3]);
+			turn(b + 3, &y[i * 6 + 3]);
 			double dq[3];
-			quatDiff(b + 3, b + 7, dq);
-			for (int k = 0; k < 3; k++) b[20 + k] = float(dq[k]);
+			rotationVector(b + 3, b + 9, dq);
+			for (int k = 0; k < 3; k++) b[26 + k] = float(dq[k]);
 		}
 	}
 };
 
 extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records, size_t count, size_t contacts,
 		size_t iterations, b_lean_obj_arg paramArray, b_lean_obj_arg targetArray) {
-	// Driven bodies: 8 doubles per cube, [driven, px, py, pz (absolute), qw, qx, qy, qz]; empty when none.
+	// Driven bodies: TARGET doubles per cube, [driven, position (absolute), rotation columns c0, c1]; empty when none.
 	static const bool plantIgnoreTarget = getenv("AVBD_PLANT_IGNORE_TARGET") != nullptr;   // gate control
-	const size_t targetCount = !plantIgnoreTarget && lean_sarray_size(targetArray) >= count * 8 ? count : 0;
+	const size_t targetCount = !plantIgnoreTarget && lean_sarray_size(targetArray) >= count * cube_layout::TARGET ? count : 0;
 	const double *targets = lean_float_array_cptr(targetArray);
 	const double profileStart = seconds();
 	static bool profileArmed = false;
@@ -353,15 +378,16 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 		const double *b = d + i * BODY;
 		float *k = body.data() + i * KBODY;
 		for (size_t j = 0; j < KBODY; j++) k[j] = 0;
-		for (int j = 0; j < 4; j++) k[3 + j] = k[7 + j] = float(b[3 + j]);
-		for (int j = 0; j < 6; j++) k[24 + j] = float(b[7 + j]);
-		k[30] = float(b[28]);
-		k[18] = float(b[30] * inverseH2);
-		k[19] = float(b[31] * inverseH2);
-		if (i < targetCount && targets[i * 8] != 0.0) {
-			k[31] = 1.0f;
-			for (int j = 0; j < 3; j++) k[11 + j] = float(targets[i * 8 + 1 + j] - b[32 + j] - b[j]);
-			for (int j = 0; j < 4; j++) k[14 + j] = float(targets[i * 8 + 4 + j]);
+		for (int j = 0; j < 6; j++) k[3 + j] = k[9 + j] = float(b[cube_layout::ROTATION + j]);
+		for (int j = 0; j < 6; j++) k[29 + j] = float(b[cube_layout::VELOCITY + j]);
+		k[35] = float(b[cube_layout::PREVIOUS_VELOCITY + 1]);
+		k[24] = float(b[cube_layout::MASS] * inverseH2);
+		k[25] = float(b[cube_layout::MOMENT] * inverseH2);
+		const double *target = targets + i * cube_layout::TARGET;
+		if (i < targetCount && target[0] != 0.0) {
+			k[36] = 1.0f;
+			for (int j = 0; j < 3; j++) k[15 + j] = float(target[1 + j] - b[cube_layout::CELL + j] - b[j]);
+			for (int j = 0; j < 6; j++) k[18 + j] = float(target[4 + j]);
 		}
 	}
 	cvc.resize(contacts * 3 + 1);
@@ -496,11 +522,23 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 	for (size_t i = 0; i < count; i++) {
 		double *b = d + i * BODY;
 		const float *k = body.data() + i * KBODY;
-		for (int j = 0; j < 3; j++) { b[13 + j] = b[j]; b[27 + j] = b[7 + j]; }
-		for (int j = 0; j < 4; j++) b[16 + j] = b[3 + j];
+		for (int j = 0; j < 3; j++) {
+			b[cube_layout::START + j] = b[j];
+			b[cube_layout::PREVIOUS_VELOCITY + j] = b[cube_layout::VELOCITY + j];
+		}
+		for (int j = 0; j < 6; j++) b[cube_layout::START_ROTATION + j] = b[cube_layout::ROTATION + j];
 		for (int j = 0; j < 3; j++) b[j] = b[j] + double(k[j]);
-		for (int j = 0; j < 4; j++) b[3 + j] = double(k[3 + j]);
-		for (int j = 0; j < 6; j++) b[7 + j] = double(k[24 + j]);
+		// The kernel's float basis, made orthonormal again in double (Gram-Schmidt), so the state and the
+		// emitted rotation stay in SO(3) to double precision.
+		double c0[3], c1[3];
+		for (int j = 0; j < 3; j++) { c0[j] = double(k[3 + j]); c1[j] = double(k[6 + j]); }
+		const double n0 = 1.0 / std::sqrt(c0[0] * c0[0] + c0[1] * c0[1] + c0[2] * c0[2]);
+		for (int j = 0; j < 3; j++) c0[j] *= n0;
+		const double along = c0[0] * c1[0] + c0[1] * c1[1] + c0[2] * c1[2];
+		for (int j = 0; j < 3; j++) c1[j] -= c0[j] * along;
+		const double n1 = 1.0 / std::sqrt(c1[0] * c1[0] + c1[1] * c1[1] + c1[2] * c1[2]);
+		for (int j = 0; j < 3; j++) { b[cube_layout::ROTATION + j] = c0[j]; b[cube_layout::ROTATION + 3 + j] = c1[j] * n1; }
+		for (int j = 0; j < 6; j++) b[cube_layout::VELOCITY + j] = double(k[29 + j]);
 		cube_layout::carry(b);
 	}
 	profileCopy += seconds() - kernelEnd;

@@ -76,12 +76,12 @@ def main (args : List String) : IO Unit := do
         if (r % (pokeSeconds * 64).toUInt64) == 0 then
           let i := min (w.count - 1) (p * 20 + ((r >>> 20) % 20).toNat)
           let v : Cube.V3 := ⟨if (r >>> 40) % 2 == 0 then 1.5 else -1.5, 1.0, 0.0⟩
-          w := { w with s := Cube.wr3 w.s (i * Cube.BS + 7) v, forced := w.forced.set! i true }
+          w := { w with s := Cube.wr3 w.s (i * Cube.BS + Cube.VELOCITY) v, forced := w.forced.set! i true }
     -- AVBD_TARGET="x,y,z" (micrometres): cube 0 is driven to that point, unrotated, every tick (step 1's gate).
     if let some spec := targetSpec then
       let parts := (spec.splitOn ",").map (fun t => Float.ofInt t.trim.toInt! / 1.0e6)
-      let mut targets := FloatArray.mk (Array.replicate (w.count * 8) 0.0)
-      targets := ((((targets.set! 0 1.0).set! 1 parts[0]!).set! 2 parts[1]!).set! 3 parts[2]!).set! 4 1.0
+      let mut targets := FloatArray.mk (Array.replicate (w.count * Cube.TARGET) 0.0)
+      targets := Cube.wrB (Cube.wr3 (targets.set! 0 1.0) 1 ⟨parts[0]!, parts[1]!, parts[2]!⟩) 4 Cube.Basis.identity
       w := { w with targets }
     -- AVBD_DRAG="i,vx,vy,vz" (mm/s): a hand holds cube i from its start pose and moves at v (step 2's gate).
     if let some spec := dragSpec then
@@ -90,10 +90,7 @@ def main (args : List String) : IO Unit := do
       let v : Cube.V3 := ⟨Float.ofInt parts[1]! / 1000.0, Float.ofInt parts[2]! / 1000.0, Float.ofInt parts[3]! / 1000.0⟩
       let o := i * Cube.BS
       let p := Cube.rd3 start0 (o + Cube.CELL) + Cube.rd3 start0 o + v * (Cube.DT * (t + 1).toFloat)
-      let q := Cube.rdQ start0 (o + 3)
-      let pose := #[p.x, p.y, p.z, q.w, q.x, q.y, q.z]
-      let mut hand := w.hand
-      for k in [0:7] do hand := hand.set! (i * 7 + k) pose[k]!
+      let hand := Cube.wrB (Cube.wr3 w.hand (i * Cube.HAND) p) (i * Cube.HAND + 3) (Cube.rdB start0 (o + Cube.ROTATION))
       w := { w with hand, held := (Array.replicate w.count false).set! i true,
                     forced := (Array.replicate w.count false).set! i true }
       w := Cube.seedDriven { w with targets := Cube.holdPoses w }
@@ -105,20 +102,20 @@ def main (args : List String) : IO Unit := do
     if tracePath.isSome then
       for i in [0:w.count] do
         let p := Cube.position w.s i
-        let q := Cube.rdQ w.s (i * Cube.BS + 3)
-        trace := trace.push s!"{t + 1} {i} {p.x} {p.y} {p.z} {q.w} {q.x} {q.y} {q.z}"
+        let q := Cube.rdB w.s (i * Cube.BS + Cube.ROTATION)
+        trace := trace.push s!"{t + 1} {i} {p.x} {p.y} {p.z} {q.c0.x} {q.c0.y} {q.c0.z} {q.c1.x} {q.c1.y} {q.c1.z}"
     if 2 * t >= ticks then
       tailNanos := tailNanos + (t1 - t0)
       worstNanos := max worstNanos (t1 - t0)
   let stop ← IO.monoNanosNow
   if let some path := tracePath then IO.FS.writeFile path (String.intercalate "\n" trace.toList ++ "\n")
   IO.eprintln s!"tail ms_mean {tailNanos.toFloat / 1.0e6 / (ticks - ticks / 2).toFloat} ms_worst {worstNanos.toFloat / 1.0e6} awake_end {(w.quiet.filter (· < Cube.SLEEP_TICKS)).size}"
-  -- AVBD_DUMP=<file>: start and end pose of every cube, "i px py pz qw qx qy qz" per line, for the MuJoCo oracle.
+  -- AVBD_DUMP=<file>: start and end pose of every cube, "i px py pz" and the rotation's columns c0, c1 per line.
   if let some path ← IO.getEnv "AVBD_DUMP" then
     let line := fun (st : FloatArray) (i : Nat) =>
       let p := Cube.position st i
-      let q := Cube.rdQ st (i * Cube.BS + 3)
-      s!"{i} {p.x} {p.y} {p.z} {q.w} {q.x} {q.y} {q.z}"
+      let q := Cube.rdB st (i * Cube.BS + Cube.ROTATION)
+      s!"{i} {p.x} {p.y} {p.z} {q.c0.x} {q.c0.y} {q.c0.z} {q.c1.x} {q.c1.y} {q.c1.z}"
     let rows := (List.range w.count).map (line start0) ++ ["end"] ++ (List.range w.count).map (line w.s)
     IO.FS.writeFile path (String.intercalate "\n" rows ++ "\n")
   let mut worstY := 0.0
@@ -129,7 +126,7 @@ def main (args : List String) : IO Unit := do
     let o := i * Cube.BS
     let p := Cube.position w.s i
     let p0 := Cube.position start0 i
-    let v := Cube.rd3 w.s (o + 7)
+    let v := Cube.rd3 w.s (o + Cube.VELOCITY)
     let level := restLevel layout w.count i
     let dy := (p.y - (0.1 + 0.2 * level.toFloat)).abs
     let dh := ((p.x - p0.x) * (p.x - p0.x) + (p.z - p0.z) * (p.z - p0.z)).sqrt

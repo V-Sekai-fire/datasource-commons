@@ -12,8 +12,9 @@ open Cube
 def restBody (s : FloatArray) (i : Nat) (p : V3) : FloatArray := Id.run do
   let o := i * BS
   let mut s := wr3 s (o + CELL) ⟨0, 0, 0⟩
-  for (k, v) in [(0, p), (7, ⟨0,0,0⟩), (10, ⟨0,0,0⟩), (13, p), (20, p), (27, ⟨0,0,0⟩)] do s := wr3 s (o + k) v
-  for k in [3, 16, 23] do s := wrQ s (o + k) ⟨1, 0, 0, 0⟩
+  for (k, v) in [(0, p), (VELOCITY, ⟨0,0,0⟩), (SPIN, ⟨0,0,0⟩), (START, p), (INERTIAL, p), (PREVIOUS_VELOCITY, ⟨0,0,0⟩)] do
+    s := wr3 s (o + k) v
+  for k in [ROTATION, START_ROTATION, INERTIAL_ROTATION] do s := wrB s (o + k) Basis.identity
   return s
 
 def um (t : String) : Float := Float.ofInt ((t.trimAscii.toString).toInt?.getD 0) / 1.0e6
@@ -42,14 +43,14 @@ structure Variant where
 def holdPosesAt (w : World) (speed : Float) : FloatArray := Id.run do
   let mut t := holdPoses w
   for i in [0:w.count] do
-    if t.get! (i * 8) != 0.0 then
+    if t.get! (i * TARGET) != 0.0 then
       let here := position w.s i
-      let p : V3 := ⟨t.get! (i * 8 + 1), t.get! (i * 8 + 2), t.get! (i * 8 + 3)⟩
+      let p := rd3 t (i * TARGET + 1)
       let d := p - here
       let len := (d.dot d).sqrt
       let reach := speed * DT
       let p := if len > reach then here + d * (reach / len) else p
-      t := ((t.set! (i * 8 + 1) p.x).set! (i * 8 + 2) p.y).set! (i * 8 + 3) p.z
+      t := wr3 t (i * TARGET + 1) p
   return t
 
 def run (v : Variant) (cubes : Array V3) (held : Nat) (hand : Array (Float × V3)) : IO Unit := do
@@ -70,10 +71,9 @@ def run (v : Variant) (cubes : Array V3) (held : Nat) (hand : Array (Float × V3
     let time := t.toFloat * DT
     while k + 1 < hand.size && hand[k + 1]!.1 <= time do k := k + 1
     let holding := time < release
-    let mut handArr := FloatArray.mk (Array.replicate (n * 7) 0.0)
+    let mut handArr := FloatArray.mk (Array.replicate (n * HAND) 0.0)
     if holding then
-      let p := hand[k]!.2 + offset
-      for (c, x) in [(0, p.x), (1, p.y), (2, p.z), (3, 1.0)] do handArr := handArr.set! (held * 7 + c) x
+      handArr := wrB (wr3 handArr (held * HAND) (hand[k]!.2 + offset)) (held * HAND + 3) Basis.identity
     w := { w with hand := handArr, held := (Array.replicate n false).set! held holding,
                   forced := (Array.replicate n false).set! held holding }
     if v.engine then
@@ -86,7 +86,7 @@ def run (v : Variant) (cubes : Array V3) (held : Nat) (hand : Array (Float × V3
     w := step w
     for i in [0:n] do
       if i != held then
-        let vi := rd3 w.s (i * BS + 7)
+        let vi := rd3 w.s (i * BS + VELOCITY)
         let sp := (vi.dot vi).sqrt
         peak := peak.set! i (max peak[i]! sp)
         let d := position w.s i - position start i
@@ -143,9 +143,9 @@ def frontierRun (p : Player) (cubes : Array V3) (jumpDir : V3) (jump speed : Flo
     let handP := c0 + jumpDir * jump + dir * along
     let handV := if time >= 0.25 && time < 0.75 then speed else 0.0
     let holding := time < release
-    let mut handArr := FloatArray.mk (Array.replicate (n * 7) 0.0)
+    let mut handArr := FloatArray.mk (Array.replicate (n * HAND) 0.0)
     if holding then
-      for (c, x) in [(0, handP.x), (1, handP.y), (2, handP.z), (3, 1.0)] do handArr := handArr.set! (held * 7 + c) x
+      handArr := wrB (wr3 handArr (held * HAND) handP) (held * HAND + 3) Basis.identity
     w := { w with hand := handArr, held := (Array.replicate n false).set! held holding,
                   forced := (Array.replicate n false).set! held holding }
     if p.engine then w := { w with handSpeed := (FloatArray.mk (Array.replicate n 0.0)).set! held handV }
@@ -158,7 +158,7 @@ def frontierRun (p : Player) (cubes : Array V3) (jumpDir : V3) (jump speed : Flo
     let segLen2 := seg.dot seg
     for i in [0:n] do
       if i != held then
-        let vi := rd3 w.s (i * BS + 7)
+        let vi := rd3 w.s (i * BS + VELOCITY)
         if (vi.dot vi).sqrt > speed + 1.0 then ok1 := false
         let c := position w.s i
         let u := if segLen2 > 1.0e-12 then max 0.0 (min 1.0 ((c - prev).dot seg / segLen2)) else 0.0

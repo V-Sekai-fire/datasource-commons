@@ -8,7 +8,13 @@
 #include <cstddef>
 
 namespace cube_layout {
-constexpr size_t BODY = 35, CELL = 32;
+// Body record (Engine.lean): p 0..2, rotation 3..8 (columns c0, c1 of the 6D basis; c2 = c0 x c1), v 9..11,
+// w 12..14, initial p 15..17, initial rotation 18..23, inertial p 24..26, inertial rotation 27..32, previous v
+// 33..35, mass 36, moment 37, cell 38..40.
+constexpr size_t BODY = 41, ROTATION = 3, VELOCITY = 9, SPIN = 12, START = 15, START_ROTATION = 18, INERTIAL = 24,
+		INERTIAL_ROTATION = 27, PREVIOUS_VELOCITY = 33, MASS = 36, MOMENT = 37, CELL = 38;
+// Per cube in the hold targets: driven flag, absolute position, rotation columns c0 and c1.
+constexpr size_t TARGET = 10;
 // Past this the local part carries its whole metres into the cell; a double step at 1024 m is 2.3e-13 m.
 constexpr double CARRY = 1024.0;
 
@@ -23,8 +29,8 @@ inline void carry(double *b) {
 			double k = std::floor(l + 0.5);
 			b[CELL + axis] += k;
 			b[axis] -= k;
-			b[13 + axis] -= k;
-			b[20 + axis] -= k;
+			b[START + axis] -= k;
+			b[INERTIAL + axis] -= k;
 		}
 	}
 }
