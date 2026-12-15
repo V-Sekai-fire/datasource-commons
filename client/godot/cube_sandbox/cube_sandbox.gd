@@ -2,25 +2,33 @@
 # Copyright (c) 2026 K. S. Ernest (iFire) Lee
 extends Node3D
 ## The cube sandbox: hidama's two-browser cube demo as a Godot client. Reads the server from the page
-## address, pins the server's certificate from discovery, opens a WebTransport session, and draws every
-## cube of the STATE feed at its authoritative pose. A left-button drag holds a cube (cube_hold.gd).
+## address, pins the server's certificate from discovery, opens a WebTransport session, draws every cube of
+## the STATE feed at its authoritative pose, and lets the player grab a cube and drag it: a 13-byte GRAB,
+## then STATE pose pushes while held, then a 13-byte RELEASE (hidama net/holds.mjs + transport.mjs). The
+## authority owns the cube, so a dragged cube moves when the authority commits the push and echoes it on the
+## feed.
 
 const EntityPacket := preload("entity_packet.gd")
 const Config := preload("cube_sandbox_config.gd")
 const Transport := preload("cube_sandbox_transport.gd")
 const CubeFeed := preload("cube_feed.gd")
-const CubeHold := preload("cube_hold.gd")
-const Discovery := preload("cube_sandbox_discovery.gd")
-const Schemes := preload("cube_sandbox_schemes.gd")
+const Holds := preload("holds.gd")
 
 const CUBE_SIZE_METRES := 0.18
 const RECONNECT_INTERVAL_SECONDS := 0.5
 ## A hung discovery endpoint must not hold the connect on "connecting" for ever.
 const DISCOVERY_TIMEOUT_SECONDS := 2.5
+const CUBE_HUES := 12
 ## The page's opening view and light, in the canonical frame (the page's Babylon values with Z negated).
 const CAMERA_POSITION := Vector3(1.03, 3.01, 3.84)
 const CAMERA_TARGET := Vector3(0, 0.9, 0)
 const SUN_DIRECTION := Vector3(-0.5, -1.0, 0.4)
+
+const TICK_HZ := 64
+## A keyframe even with no movement keeps a late joiner and the authority's hold lease (500 ms) fed.
+const KEYFRAME_INTERVAL_MS := 250
+## Push once the held pose has moved at least this far, so a still hold is quiet between keyframes.
+const POSITION_EPSILON_METRES := 0.001
 
 enum Phase { IDLE, DISCOVERING, CONNECTING, UP, WAITING }
 
@@ -29,40 +37,32 @@ enum Phase { IDLE, DISCOVERING, CONNECTING, UP, WAITING }
 
 var configuration := {}
 var transport: Object
-## The certificate-hash fetch over HTTP/3; tests swap in a fake with the same methods.
-var discovery: Object = Discovery.new()
-var _discovery_seconds := 0.0
 var feed := CubeFeed.new()
+var holds := Holds.new()
+## This client's player id: a nonzero 24-bit value (the owner field of a prop's class_owner).
+var player := 0
 var _phase := Phase.IDLE
-## This client's 24-bit player id, the owner of its pushes.
-var player := randi() & 0xffffff
-## The cube the pointer holds, or null.
-var held: RefCounted
-var _push_tick := -1
-var _hand_at_last_push := Vector3.ZERO
-## Holds let go whose RELEASE is not yet answered: gid -> [zone, retries left, seconds to the next].
-var _releasing := {}
 var _retry_seconds := 0.0
 var _cubes := {}
 var _cube_mesh := BoxMesh.new()
+## The cube being dragged: { zone, gid, plane: Plane, target_metres: Vector3, owed: bool, last_push_ms: int,
+## last_pushed_metres: Vector3 }, or {} when nothing is held.
+var _held := {}
 
 @onready var _cube_parent: Node3D = $Cubes
-@onready var _hud: Control = $Interface/Hud
-var scheme: String = Schemes.DEFAULT
-var _attempt := 0
-var _stats_seconds := 0.0
-var _last_outcome := ""
-var _was_up := false
+@onready var _status: Label = $Interface/Status
+@onready var _discovery: HTTPRequest = $Discovery
+@onready var _camera: Camera3D = $Camera
 
 
 func _ready() -> void:
 	_cube_mesh.size = Vector3.ONE * CUBE_SIZE_METRES
 	$Camera.look_at_from_position(CAMERA_POSITION, CAMERA_TARGET)
 	$Sun.look_at_from_position(Vector3.ZERO, SUN_DIRECTION)
-	_hud.recenter_pressed.connect(recenter)
-	_hud.reset_pressed.connect(reset_positions)
-	_hud.scheme_chosen.connect(apply_scheme)
-	apply_scheme(scheme)
+	_discovery.timeout = DISCOVERY_TIMEOUT_SECONDS
+	_discovery.request_completed.connect(_on_discovery_completed)
+	player = _new_player_id()
+	_wire_holds()
 	if not autostart:
 		return
 	configuration = Config.from_page()
@@ -74,6 +74,28 @@ func _ready() -> void:
 		_show("This build has no WebTransport.")
 		return
 	_begin_attempt()
+
+
+## A nonzero 24-bit player id. gid 0 names no cube and owner 0 is unset, so both avoid zero.
+func _new_player_id() -> int:
+	return (randi() & 0xffffff) | 1
+
+
+func _wire_holds() -> void:
+	holds.send_request = func(p_action: int, p_zone: int, p_gid: int) -> void:
+		if transport != null:
+			transport.send_datagram(EntityPacket.encode_request(p_action, p_zone, p_gid, player))
+	holds.on_grab_confirmed = func(_p_zone: int, _p_gid: int) -> void:
+		# The authority reset the hold to the grab pose; a push is owed at once.
+		if not _held.is_empty():
+			_held.owed = true
+	holds.on_grab_lost = _on_hold_ended
+	holds.on_released = _on_hold_ended
+
+
+func _on_hold_ended(p_zone: int, p_gid: int) -> void:
+	if not _held.is_empty() and _held.zone == p_zone and _held.gid == p_gid:
+		_held = {}
 
 
 ## Starts on a given transport, skipping discovery.
@@ -92,21 +114,9 @@ func cube_nodes() -> Dictionary:
 
 
 func _show(p_text: String) -> void:
+	_status.text = p_text
 	if not p_text.is_empty():
 		print("cube sandbox: ", p_text)
-	match p_text:
-		"":
-			_hud.set_banner("", "")
-		"Asking discovery for the certificate…", "Connecting…":
-			if _attempt <= 1:
-				_hud.set_banner("connecting", "Connecting to the netphys server…")
-		"Reconnecting…":
-			_hud.set_banner("error", ("Server unreachable — the world lives on the netphys server, so the scene is frozen "
-					+ "until it reconnects. Reconnecting… (attempt %d)") % _attempt)
-		"This build has no WebTransport.":
-			_hud.set_banner("error", "This build has no WebTransport, which the cube sandbox needs to reach the netphys server.")
-		_:
-			_hud.set_banner("error", p_text)
 
 
 # A manual ?cert= pin wins; otherwise the leaf hash is fetched every attempt, since a redeploy rotates it.
@@ -118,25 +128,16 @@ func _begin_attempt() -> void:
 	else:
 		_phase = Phase.DISCOVERING
 		_show("Asking discovery for the certificate…")
-		_discovery_seconds = DISCOVERY_TIMEOUT_SECONDS
-		if discovery.start(configuration.discovery_url) != OK:
-			_finish_discovery()
+		if _discovery.request(configuration.discovery_url) != OK:
+			_open_session(PackedStringArray())
 
 
-## The discovery fetch is done, failed or out of time: connect, pinned to the hashes it gave, if any.
-func _finish_discovery() -> void:
+func _on_discovery_completed(p_result: int, p_code: int, _headers: PackedStringArray, p_body: PackedByteArray) -> void:
 	var hashes := PackedStringArray()
-	if discovery.state == Discovery.State.DONE and discovery.response_code == 200:
-		hashes = Config.certificate_hashes_from_discovery(discovery.body.get_string_from_utf8())
-	discovery.close()
+	if p_result == HTTPRequest.RESULT_SUCCESS and p_code == 200:
+		hashes = Config.certificate_hashes_from_discovery(p_body.get_string_from_utf8())
 	# Discovery unreachable: connect unpinned and let the handshake decide, as the page does.
 	_open_session(hashes)
-
-
-func _poll_discovery(p_delta: float) -> void:
-	_discovery_seconds -= p_delta
-	if discovery.poll() or _discovery_seconds <= 0.0:
-		_finish_discovery()
 
 
 func _open_session(p_certificate_hashes: PackedStringArray) -> void:
@@ -148,16 +149,15 @@ func _open_session(p_certificate_hashes: PackedStringArray) -> void:
 
 func _wait_and_retry() -> void:
 	transport.close()
+	holds.session_lost()
+	_held = {}
 	_phase = Phase.WAITING
 	_retry_seconds = RECONNECT_INTERVAL_SECONDS * (1.0 + randf() * 0.25)
-	_attempt += 1
 	_show("Reconnecting…")
 
 
 func _process(p_delta: float) -> void:
 	match _phase:
-		Phase.DISCOVERING:
-			_poll_discovery(p_delta)
 		Phase.CONNECTING, Phase.UP:
 			_poll_session()
 		Phase.WAITING:
@@ -167,109 +167,9 @@ func _process(p_delta: float) -> void:
 					_begin_attempt()
 				else:
 					_open_session(PackedStringArray())
-	_retry_releases(p_delta)
+	holds.tick()
+	_push_held_state()
 	_draw_cubes()
-	_update_interface(p_delta)
-
-
-func _unhandled_input(p_event: InputEvent) -> void:
-	var button := p_event as InputEventMouseButton
-	if button != null and button.button_index == MOUSE_BUTTON_LEFT:
-		if button.pressed:
-			_grab_at(button.position)
-		else:
-			_release()
-	elif p_event is InputEventMouseMotion and held != null:
-		var camera: Camera3D = $Camera
-		var motion := p_event as InputEventMouseMotion
-		held.hand = held.hand_for(camera.project_ray_origin(motion.position), camera.project_ray_normal(motion.position))
-
-
-## Grabs the nearest cube under the screen point: GRAB goes out, the hand starts at the cube.
-func _grab_at(p_screen: Vector2) -> void:
-	if _phase != Phase.UP or held != null:
-		return
-	var camera: Camera3D = $Camera
-	var origin := camera.project_ray_origin(p_screen)
-	var direction := camera.project_ray_normal(p_screen)
-	var best_key := ""
-	var best_distance := INF
-	for cube_key: String in _cubes:
-		var node: Node3D = _cubes[cube_key]
-		var local := node.global_transform.affine_inverse()
-		var box := AABB(Vector3.ONE * -CUBE_SIZE_METRES / 2.0, Vector3.ONE * CUBE_SIZE_METRES)
-		var hit: Variant = box.intersects_ray(local * origin, local.basis * direction)
-		if hit != null:
-			var distance := origin.distance_to(node.global_transform * (hit as Vector3))
-			if distance < best_distance:
-				best_distance = distance
-				best_key = cube_key
-	if best_key.is_empty():
-		return
-	var cube: Dictionary = feed.cubes[best_key]
-	var node: Node3D = _cubes[best_key]
-	held = CubeHold.new().setup(cube.zone, cube.gid, node.global_position, origin + direction * best_distance,
-			-camera.global_basis.z, cube.rotation_codes)
-	_releasing.erase(cube.gid)
-	_hand_at_last_push = held.hand
-	_push_tick = -1
-	transport.send_datagram(CubeHold.request(CubeHold.OP_GRAB, held.zone, held.gid, player))
-
-
-## Lets go: the last pose and throw velocity, then RELEASE, sent again until the authority answers.
-func _release() -> void:
-	if held == null:
-		return
-	if held.committed and _phase == Phase.UP:
-		transport.send_datagram(held.push(player, _tick_now() + 1))
-	transport.send_datagram(CubeHold.request(CubeHold.OP_RELEASE, held.zone, held.gid, player))
-	_releasing[held.gid] = [held.zone, CubeHold.RELEASE_RETRIES, CubeHold.RELEASE_RETRY_SECONDS]
-	held = null
-
-
-func _receive_reply(p_reply: Dictionary) -> void:
-	if p_reply.is_empty():
-		return
-	_last_outcome = "gid %d %s" % [p_reply.gid, "committed" if p_reply.outcome == CubeHold.OUTCOME_COMMITTED else "refused"]
-	if held != null and p_reply.gid == held.gid and _releasing.get(p_reply.gid) == null:
-		if p_reply.outcome == CubeHold.OUTCOME_COMMITTED:
-			held.committed = true
-		else:
-			held = null # the authority did not give us the cube: back to the feed
-	elif _releasing.has(p_reply.gid):
-		_releasing.erase(p_reply.gid)
-
-
-func _retry_releases(p_delta: float) -> void:
-	for gid: int in _releasing.keys():
-		var entry: Array = _releasing[gid]
-		entry[2] -= p_delta
-		if entry[2] > 0.0:
-			continue
-		if entry[1] <= 0 or _phase != Phase.UP:
-			_releasing.erase(gid)
-			continue
-		entry[1] -= 1
-		entry[2] = CubeHold.RELEASE_RETRY_SECONDS
-		transport.send_datagram(CubeHold.request(CubeHold.OP_RELEASE, entry[0], gid, player))
-
-
-static func _tick_now() -> int:
-	return Time.get_ticks_msec() * CubeHold.TICK_HZ / 1000
-
-
-## One push a tick while the authority holds the cube for us, with the hand's velocity over that tick.
-func _push_held() -> void:
-	if held == null or not held.committed:
-		return
-	var tick := _tick_now()
-	if tick == _push_tick:
-		return
-	var ticks := 1 if _push_tick < 0 else tick - _push_tick
-	held.velocity = (held.hand - _hand_at_last_push) * CubeHold.TICK_HZ / ticks
-	_hand_at_last_push = held.hand
-	_push_tick = tick
-	transport.send_datagram(held.push(player, tick + 1))
 
 
 func _poll_session() -> void:
@@ -278,21 +178,130 @@ func _poll_session() -> void:
 		Transport.Status.UP:
 			if _phase != Phase.UP:
 				_phase = Phase.UP
-				_attempt = 0
-				_was_up = true
 				feed.forget_ticks()
+				holds.session_up()
 				_show("")
-				_paint_cubes()
-			for datagram in transport.take_datagrams():
-				if datagram.size() == EntityPacket.REPLY_SIZE:
-					_receive_reply(CubeHold.reply(datagram))
-				else:
-					feed.receive_datagram(datagram)
-			_push_held()
+			for datagram: PackedByteArray in transport.take_datagrams():
+				_route_datagram(datagram)
 		Transport.Status.CONNECTING:
 			pass
 		_:
 			_wait_and_retry()
+
+
+## A 100-byte datagram is a STATE/heartbeat packet for the feed; a 5-byte one is an authority reply.
+func _route_datagram(p_bytes: PackedByteArray) -> void:
+	match p_bytes.size():
+		EntityPacket.SIZE:
+			feed.receive_datagram(p_bytes)
+		EntityPacket.REPLY_SIZE:
+			var reply := EntityPacket.decode_reply(p_bytes)
+			holds.receive_reply(reply.outcome, reply.gid)
+		_:
+			pass  # no other size is on the wire
+
+
+# ── grab and drag ──
+func _unhandled_input(p_event: InputEvent) -> void:
+	if p_event is InputEventMouseButton and p_event.button_index == MOUSE_BUTTON_LEFT:
+		if p_event.pressed:
+			_try_grab(p_event.position)
+		else:
+			_release_held()
+	elif p_event is InputEventMouseMotion and not _held.is_empty():
+		_held.target_metres = _drag_target(p_event.position)
+
+
+## Raycast from the camera through the screen point; grab the cube it hits.
+func _try_grab(p_screen_point: Vector2) -> void:
+	if _phase != Phase.UP:
+		return
+	var hit := _pick_cube(p_screen_point)
+	if hit.is_empty():
+		return
+	var position_metres: Vector3 = hit.node.global_position
+	_held = {
+		zone = hit.zone,
+		gid = hit.gid,
+		plane = Plane(-_camera.global_basis.z, position_metres),
+		target_metres = position_metres,
+		owed = false,
+		last_push_ms = 0,
+		last_pushed_metres = position_metres,
+	}
+	holds.grab(hit.zone, hit.gid)
+
+
+func _release_held() -> void:
+	if _held.is_empty():
+		return
+	holds.release(_held.zone, _held.gid)
+	_held = {}
+
+
+## The cube under a screen point: { node, zone, gid }, or {} when the ray hits none.
+func _pick_cube(p_screen_point: Vector2) -> Dictionary:
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return {}
+	var from := _camera.project_ray_origin(p_screen_point)
+	var to := from + _camera.project_ray_normal(p_screen_point) * 1000.0
+	var query := PhysicsRayQueryParameters3D.create(from, to)
+	var hit := space.intersect_ray(query)
+	if hit.is_empty() or not (hit.collider is Node):
+		return {}
+	var body: Node = hit.collider
+	if not body.has_meta("zone"):
+		return {}
+	return { node = body.get_parent(), zone = int(body.get_meta("zone")), gid = int(body.get_meta("gid")) }
+
+
+## A screen point projected onto the drag plane (through the grab pose, facing the camera).
+func _drag_target(p_screen_point: Vector2) -> Vector3:
+	if _held.is_empty():
+		return Vector3.ZERO
+	var from := _camera.project_ray_origin(p_screen_point)
+	var direction := _camera.project_ray_normal(p_screen_point)
+	var crossed: Variant = _held.plane.intersects_ray(from, direction)
+	return crossed if crossed is Vector3 else _held.target_metres
+
+
+## Push the held cube's pose when a push is owed, it has moved, or a keyframe is due. Mirrors the page's
+## held-cube-prediction gate loosely: the authority dead-reckons between pushes, so a still hold is quiet.
+func _push_held_state() -> void:
+	if _held.is_empty() or transport == null or not holds.is_holding(_held.zone, _held.gid):
+		return
+	var now_ms := Time.get_ticks_msec()
+	var moved: bool = _held.target_metres.distance_to(_held.last_pushed_metres) >= POSITION_EPSILON_METRES
+	var keyframe_due: bool = now_ms - int(_held.last_push_ms) >= KEYFRAME_INTERVAL_MS
+	if not (_held.owed or moved or keyframe_due):
+		return
+	var rotation_codes := _held_rotation_codes()
+	var position_micrometres := _metres_to_micrometres(_held.target_metres)
+	transport.send_datagram(EntityPacket.encode_state(
+			_held.gid, player, position_micrometres, rotation_codes, _held.zone, _push_tick(now_ms)))
+	_held.owed = false
+	_held.last_push_ms = now_ms
+	_held.last_pushed_metres = _held.target_metres
+
+
+## The held cube's last authoritative rotation (dragging moves it, it does not turn), zeros if unknown.
+func _held_rotation_codes() -> Array:
+	var cube: Dictionary = feed.cubes.get(CubeFeed.key(_held.zone, _held.gid), {})
+	return cube.get("rotation_codes", [0, 0, 0])
+
+
+static func _metres_to_micrometres(p_metres: Vector3) -> Array:
+	return [
+		int(round(p_metres.x * EntityPacket.MICROMETRES_PER_METRE)),
+		int(round(p_metres.y * EntityPacket.MICROMETRES_PER_METRE)),
+		int(round(p_metres.z * EntityPacket.MICROMETRES_PER_METRE)),
+	]
+
+
+## The island tick at now_ms, counted from 1 (0 means the push is not stamped). Port of pushTickAt.
+static func _push_tick(p_now_ms: int) -> int:
+	return (p_now_ms * TICK_HZ) / 1000 + 1
 
 
 func _draw_cubes() -> void:
@@ -302,122 +311,27 @@ func _draw_cubes() -> void:
 		if node == null:
 			node = _new_cube(cube)
 			_cubes[cube_key] = node
-		var position := EntityPacket.position_metres(cube.position_micrometres)
-		if held != null and held.gid == cube.gid and held.zone == cube.zone:
-			position = held.hand
-		node.transform = Transform3D(EntityPacket.rotation_basis(cube.rotation_codes), position)
+		node.transform = Transform3D(EntityPacket.rotation_basis(cube.rotation_codes),
+				EntityPacket.position_metres(cube.position_micrometres))
 
 
 func _new_cube(p_cube: Dictionary) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	node.name = "Cube_%d_%d" % [p_cube.zone, p_cube.gid]
 	node.mesh = _cube_mesh
-	node.material_override = StandardMaterial3D.new()
-	node.set_meta("zone", p_cube.zone)
-	node.set_meta("gid", p_cube.gid)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color.from_hsv(float((p_cube.gid - 1) % CUBE_HUES) / CUBE_HUES, 0.6, 0.9)
+	node.material_override = material
+	# A static body with the cube's box so a camera ray can pick it for grabbing; it carries the cube's
+	# identity so the pick maps straight back to (zone, gid).
+	var body := StaticBody3D.new()
+	body.set_meta("zone", p_cube.zone)
+	body.set_meta("gid", p_cube.gid)
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3.ONE * CUBE_SIZE_METRES
+	collision.shape = shape
+	body.add_child(collision)
+	node.add_child(body)
 	_cube_parent.add_child(node)
-	_paint_cubes()
 	return node
-
-
-## The page's applyScheme: the scheme's paper behind, its second paper on the ground, and each island its
-## own cube colours. While the authority is gone the cubes grey out, so a dead link never looks live.
-func apply_scheme(p_scheme: String) -> void:
-	scheme = p_scheme
-	var c: Dictionary = Schemes.SCHEMES[scheme]
-	var environment: Environment = $Environment.environment
-	environment.background_color = c.paper
-	var ground: StandardMaterial3D = $Ground.get_surface_override_material(0)
-	ground.albedo_color = c.paper_2
-	_hud.set_scheme(scheme)
-	_paint_cubes()
-
-
-func _paint_cubes() -> void:
-	var c: Dictionary = Schemes.SCHEMES[scheme]
-	var zones := _zones_drawn()
-	var frozen := _phase != Phase.UP and _was_up
-	for cube_key: String in _cubes:
-		var node: MeshInstance3D = _cubes[cube_key]
-		var material: StandardMaterial3D = node.material_override
-		var hue: int = int(node.get_meta("gid")) - 1 + 5 * zones.find(int(node.get_meta("zone")))
-		var base: Color = Schemes.CUBE_COLORS[posmod(hue, Schemes.CUBE_COLORS.size())]
-		material.emission_enabled = true
-		if frozen:
-			var grey := Color(0.25, 0.26, 0.28)
-			material.albedo_color = Color(grey, 0.55)
-			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			material.emission = grey * 0.1
-		else:
-			material.albedo_color = base
-			material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
-			material.emission = c.good * 0.5 if _holder_of(cube_key) != 0 else base * 0.14
-
-
-func _zones_drawn() -> Array[int]:
-	var zones: Array[int] = []
-	for cube_key: String in _cubes:
-		var zone := int((_cubes[cube_key] as Node).get_meta("zone"))
-		if not zones.has(zone):
-			zones.append(zone)
-	zones.sort()
-	return zones
-
-
-## Who holds a cube: this player while it holds it here, else the feed's owner (0 for nobody, and 0 when the
-## feed still names this player for a cube it let go of), as net/holder-mark.mjs holderOf.
-func _holder_of(p_cube_key: String) -> int:
-	if held != null and p_cube_key == "%d:%d" % [held.zone, held.gid]:
-		return player
-	var owner: int = feed.cubes.get(p_cube_key, {}).get("owner", 0)
-	return 0 if owner == player else owner
-
-
-## The camera back where the page starts it.
-func recenter() -> void:
-	$Camera.look_at_from_position(CAMERA_POSITION, CAMERA_TARGET)
-
-
-## RESET to every island drawn (or the configured one): the authority puts its cubes back.
-func reset_positions() -> bool:
-	if _phase != Phase.UP:
-		return false
-	var zones := _zones_drawn()
-	if zones.is_empty():
-		zones = [int(configuration.get("zone", 7777))]
-	for zone in zones:
-		transport.send_datagram(CubeHold.request(CubeHold.OP_RESET, zone, 0, player))
-	return true
-
-
-func _update_interface(p_delta: float) -> void:
-	var camera: Camera3D = $Camera
-	var tags := {}
-	var frozen := _phase != Phase.UP and _was_up
-	var holds := 0
-	for cube_key: String in _cubes:
-		var holder := _holder_of(cube_key)
-		if holder == 0:
-			continue
-		holds += 1
-		var top: Vector3 = (_cubes[cube_key] as Node3D).global_position + Vector3.UP * CUBE_SIZE_METRES
-		if frozen or camera.is_position_behind(top):
-			continue
-		tags[cube_key] = {label = "you" if holder == player else "%x" % holder, holder = holder,
-				screen = camera.unproject_position(top)}
-	_hud.set_holder_tags(tags)
-	_stats_seconds -= p_delta
-	if _stats_seconds > 0.0:
-		return
-	_stats_seconds = 0.25
-	_paint_cubes()
-	var mode: String
-	if String(configuration.get("url", "")).is_empty():
-		mode = "<b>no server</b> · frozen"
-	elif _phase == Phase.UP:
-		mode = "authority <b>online</b> · you %x%s" % [player, (" · " + _last_outcome) if not _last_outcome.is_empty() else ""]
-	elif _phase == Phase.WAITING:
-		mode = "reconnecting… · attempt %d" % _attempt
-	else:
-		mode = "connecting to authority…"
-	_hud.set_stats(_zones_drawn().size(), _cubes.size(), holds, Engine.get_frames_per_second(), mode)
