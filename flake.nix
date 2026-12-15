@@ -875,6 +875,31 @@ EOF
         ];
       };
 
+      # clang-tidy's job (.github/workflows/tidy.yml): configures the tree with clang 21 for a compile database
+      # and runs clang-tidy 21 on the changed files. gRPC/protobuf and a JDK let configure generate the .pb.h
+      # headers and the Java binding targets that the database refers to.
+      tidyShell = (pkgs.mkShell.override { stdenv = pkgs.llvmPackages_21.stdenv; }) {
+        name = "fdb-tidy";
+        inputsFrom = [ fdb ];
+        packages = [
+          pkgs.llvmPackages_21.clang-tools
+          pkgs.llvmPackages_21.lld
+          pkgs.grpc
+          pkgs.protobuf
+          pkgs.abseil-cpp
+          pkgs.jdk
+        ];
+        DOTNET_CLI_TELEMETRY_OPTOUT = "1";
+        DOTNET_NOLOGO = "1";
+        # The OpenSSL and benchmark paths from fdbCmakeFlags; the rest of them would turn off targets the job
+        # generates.
+        FDB_DEPENDENCY_CMAKE_FLAGS = toString (
+          builtins.filter (
+            flag: pkgs.lib.hasPrefix "-DOPENSSL_" flag || pkgs.lib.hasPrefix "-Dbenchmark_ROOT=" flag
+          ) fdbCmakeFlags
+        );
+      };
+
       # Fast incremental dev loop. Same toolchain and inputs as `fdb` (inputsFrom pulls in its
       # stdenv gcc-16, cmake/ninja/pkg-config/git/which/dotnet-sdk_9/python-with-jinja2, and
       # openssl/lz4/zlib/jemalloc with their NIX_CFLAGS_COMPILE), so a `ninja` build in the shell
@@ -1013,6 +1038,7 @@ EOF
       devShells.${system} = {
         default = devShell;
         format = formatShell;
+        tidy = tidyShell;
       };
 
       # hidamaPaths as paths relative to the root, for .github/scripts/check_library_leaves_out_hidama.py.
