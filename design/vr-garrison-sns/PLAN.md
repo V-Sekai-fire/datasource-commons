@@ -11,8 +11,8 @@ Set up this session (local, unpushed — staging clone `/mnt/fire/5-repository/f
 `dev/monorepo-full-stack`): `datasource-foundationdb-layers` is now the full-stack monorepo via git-subrepo
 — `engine/` ← `V-Sekai-fire/godot-4-8-stable@dev/4-8-main` (Godot 4.8 base, commit 203b0d9), `client/`
 (+ grab/drag Phase 1), `guests/{avbd,lean}`, `hidama-design/`, `tools/cua-driver`;
-`packaging/fly/garrison-bench` folded in; CI skips the vendored trees. **Nothing pushed — waits for the
-operator.** (pinmeld/the engine-assembler rename is dropped — no branch-assembly in a monorepo.)
+`packaging/fly/garrison-bench` folded in; CI skips the vendored trees. **Pushed to branch
+`dev/godot-mainloop-guestrv`; merging waits for the operator.** (pinmeld/the engine-assembler rename is dropped — no branch-assembly in a monorepo.)
 
 ## Goal (operator, 2026-12-15)
 The Godot engine runs **as a GuestRV guest**, not a host process (decisions 20/21). Its entire working
