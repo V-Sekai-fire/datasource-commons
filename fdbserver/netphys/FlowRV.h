@@ -364,9 +364,16 @@ struct FlowRV {
 			fcsr |= 0x10;
 			return isUnsigned ? (int64_t)-1 : (is64Bit ? INT64_MAX : (int64_t)INT32_MAX);
 		}
-		beginRounded(rmField);
-		double rounded = pinned(std::nearbyint(pinned(value)));
-		endRounded();
+		// RTZ, C's float-to-integer cast, is trunc in any host mode: no fenv call. trunc and nearbyint raise no
+		// flags, so fcsr is unchanged either way.
+		double rounded;
+		if (rmField == 1) {
+			rounded = std::trunc(value);
+		} else {
+			beginRounded(rmField);
+			rounded = pinned(std::nearbyint(pinned(value)));
+			endRounded();
+		}
 		double low = isUnsigned ? 0.0 : (is64Bit ? -9223372036854775808.0 : -2147483648.0);
 		double high = isUnsigned ? (is64Bit ? 18446744073709551616.0 : 4294967296.0)
 		                         : (is64Bit ? 9223372036854775808.0 : 2147483648.0);
