@@ -17,6 +17,8 @@ on:
       - '**/*.cpp'
       - '**/*.h'
       - '**/*.hpp'
+      - 'flake.nix'
+      - 'flake.lock'
       - '.github/workflows/tidy.yml'
 
 permissions:
@@ -29,8 +31,10 @@ concurrency:
 jobs:
   clang-tidy:
     runs-on: ubuntu-24.04
-    container:
-      image: foundationdb/build:rockylinux9-latest
+    # clang 21, clang-tidy 21, gRPC, protobuf and a JDK come from the flake's tidy shell.
+    defaults:
+      run:
+        shell: nix develop .#tidy --command bash -eo pipefail {0}
 
     steps:
       - name: Checkout code
@@ -41,19 +45,28 @@ jobs:
           # get history of all branches so we can find merge-base
           fetch-depth: 0
 
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
       - name: Configure build
         run: |
-          # git somehow worried that this repo was checked-out by a different user.
-          # Use the actual checkout path so the later git diff works after the repo rename.
-          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
-
           mkdir -v build_output
           cd       build_output
 
-          # CXXFLAGS to work-around "fdb_c_options.g.h not found" by clang-tidy
-          CC=clang CXX=clang++ USE_LD=LLD USE_LIBCXX=1 \
-            CXXFLAGS=-I${PWD}/fdbclient/include/fdbclient \
-            cmake -S .. -G Ninja -D BUILD_AWS_BACKUP=ON -D BUILD_MAKO=ON -D CMAKE_EXPORT_COMPILE_COMMANDS=ON
+          # CXXFLAGS to work-around "fdb_c_options.g.h not found" by clang-tidy. The shell's clang uses
+          # libstdc++; USE_LIBCXX would add -stdlib=libc++ against it and break every parse.
+          USE_LD=LLD CXXFLAGS=-I${PWD}/fdbclient/include/fdbclient \
+            cmake -S .. -G Ninja $FDB_DEPENDENCY_CMAKE_FLAGS -D USE_LD=LLD -D USE_LIBCXX=OFF \
+              -D BUILD_AWS_BACKUP=ON -D BUILD_MAKO=ON -D CMAKE_EXPORT_COMPILE_COMMANDS=ON
 
           # Source-built Boost installs its headers during the external-project build.
           if ninja -t query boost_targetProject >/dev/null 2>&1; then
@@ -79,7 +92,6 @@ jobs:
 
       - name: clang-tidy
         # clang-tidy is roughly as slow as compiling per-file, so check only touched files
-        shell: bash
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |

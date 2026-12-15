@@ -76,7 +76,8 @@ public:
 		release();
 		if (p_size == 0)
 			return;
-		void* mapped = mmap(nullptr, p_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+		void* mapped =
+		    mmap(nullptr, p_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
 		if (mapped == MAP_FAILED)
 			throw std::bad_alloc();
 		bytes = static_cast<uint8_t*>(mapped);
