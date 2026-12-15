@@ -1,0 +1,13 @@
+== extract both compilers from v-sekai-fire/main ==
+== build the C# actorcompiler (parity reference) with mcs ==
+
+== parity on the good probes (expect byte-identical after #line normalization) ==
+  [PASS] emit_ok: C# exit=0 Python exit=0, outputs byte-identical
+  [PASS] emit_return_in_loop: C# exit=0 Python exit=0, outputs byte-identical
+
+== both compilers reject the malformed probe with FAC1000 ==
+  [PASS] emit_bad: both exit non-zero with FAC1000
+    C#    : error FAC1000: Actor missingReturn fails to return a value
+    Python: error FAC1000: Actor missingReturn fails to return a value (line 12)
+
+U2 SPIKE PASSED

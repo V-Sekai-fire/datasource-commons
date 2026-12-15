@@ -1,0 +1,20 @@
+# RFD66606-5015 opcode / trap evidence
+# clang 21.0.0 (swiftly), libriscv rev 0d897923 (RISCV_EXT_V=ON, BT ON, libtcc OFF, VLEN=256b), 2026-12-01T18:32Z
+
+## Workload B (double) — FMA opcodes are exactly what breaks libriscv interp-vs-JIT determinism
+B rv64gc -ffp-contract=off      : 0 fused-FMA opcodes -> interp==JIT  (BIT-PERFECT)
+B rv64gc (clang default/-O2)    : 27 fused-FMA opcodes -> interp!=JIT  (FAILS)
+B rv64gc -ffp-contract=fast     : 27 fused-FMA opcodes -> interp!=JIT  (FAILS)
+# Root cause: libriscv interpreter computes FMADD.D as a true fused std::fma (1 rounding);
+# the JIT emits literal "a*b + c" C (tr_emit.cpp:1754) that the host compiler may round differently.
+# -ffp-contract=off emits separate fmul.d+fadd.d, both engines then do 2 roundings identically.
+
+## Workload A (integer) — the M extension replaces soft mul/div library calls
+A rv64i    hardware mul/div/rem : 0  (uses softint.c __muldi3/__divdi3; interp ~20x slower than rv64imac)
+A rv64imac hardware mul/div/rem : 7
+
+## Workload C rv64gcv — clang emits RVV that libriscv's partial RVV stub cannot execute
+C rv64gcv f64 : 14 RVV f64 opcodes -> TRAP "Unimplemented instruction" (libriscv RVV is f32-only; rvv_instr.cpp uses rvv.f32() exclusively)
+C rv64gcv f32 : emits vsetvli/vle32/vfadd.vv/vfmul.vv/vfredosum -> TRAP "Unsupported memory load type" (autovectorized VLE32 form undecodable), process aborts
+# Also: libriscv's VFREDUSUM and VFREDOSUM fall through to the SAME non-spec sequential f32 code
+# (rvv_instr.cpp:164-171), ignoring vl and summing vs1[i]+vs2[i] -> not usable for a real reduction.

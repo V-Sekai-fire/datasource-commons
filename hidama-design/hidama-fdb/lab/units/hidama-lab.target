@@ -1,0 +1,3 @@
+[Unit]
+Description=hidama lab: the local 3-node cluster, its netphysd nodes and the page
+Documentation=https://github.com/V-Sekai-fire/hidama-fdb/tree/main/lab

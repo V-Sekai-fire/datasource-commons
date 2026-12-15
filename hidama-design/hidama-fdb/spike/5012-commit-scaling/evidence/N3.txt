@@ -1,0 +1,8 @@
+N=3  FDB_CLUSTER=hidama:spike@[fd00:dead:beef::17]:4500:tls,[fd00:dead:beef::18]:4500:tls,[fd00:dead:beef::19]:4500:tls
+configure: Database created
+status: The database is available.
+=== LADDER (write-only single-row commits, 6s) ===
+P=32 commits/s=2630 p50=10.7 p90=12.7 p99=16.7 errfrac=0.000 | limited_by=workload | cpu: node1=8.5 node2=5.5 node3=8.8 cgtester=49.1 
+P=64 commits/s=2382 p50=18.4 p90=23.1 p99=35.2 errfrac=0.000 | limited_by=workload | cpu: node1=14.1 node2=9.0 node3=13.5 cgtester=71.6 
+P=128 commits/s=3071 p50=27.1 p90=37.2 p99=98.8 errfrac=0.000 | limited_by=workload | cpu: node1=19.1 node2=11.9 node3=17.9 cgtester=105.7 
+P=256 commits/s=2866 p50=27.9 p90=73.6 p99=135.5 errfrac=0.000 | limited_by=workload | cpu: node1=26.2 node2=16.0 node3=23.7 cgtester=156.8 

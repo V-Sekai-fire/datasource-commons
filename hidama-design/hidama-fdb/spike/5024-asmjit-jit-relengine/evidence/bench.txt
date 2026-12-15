@@ -1,0 +1,20 @@
+== benchmark: interpreter vs 5023 clang-LTO AOT vs asmjit JIT (60000 iters/query) ==
+JIT codegen (asmjit emit, all rule sets): 0.282 ms for 4390 bytes of machine code (amortized once; excluded from run-time below)
+iterations per query: 60000   engines: all
+
+query                                                     interp   aot5023       jit   j/intp    j/aot | steps/iter
+----------------------------------------------------------------------------------------------------------------
+ctype /index.html = text/html                              456.6      97.1      45.2   10.11x    2.15x | 15
+ctype /site/main.css = text/css                            161.3      55.3      29.7    5.44x    1.86x | 15
+ctype /archive.zip = {} (unknown ext absent, not null)      89.7      28.3      26.2    3.42x    1.08x | 13
+mime html = text/html (fact lookup)                         25.4      26.1      15.6    1.62x    1.67x | 2
+REBAC view: alice can_view docA (ALLOW via root)           583.3     178.8     122.7    4.76x    1.46x | 76
+REBAC view: bob can_view docA (DENY, absent)               496.4     155.5     100.1    4.96x    1.55x | 70
+REBAC guest: member(alice) = {admins,staff,everyone} (   41890.6   17597.7   11876.6    3.53x    1.48x | 3488
+REBAC guest: can_read(alice) contains /secret (ALLOW)    40349.0   19206.4   12139.8    3.32x    1.58x | 3444
+REBAC guest: can_read(carol) excludes /secret (DENY)      2100.7     434.5     353.6    5.94x    1.23x | 321
+recursion: reach(a) = {b,c,a} (transitive, terminates    14916.8    3888.8    1713.5    8.71x    2.27x | 1759
+recursion: reach(a,c) present (a->b->c)                   9575.2    2585.3    1515.6    6.32x    1.71x | 1141
+----------------------------------------------------------------------------------------------------------------
+TOTAL                                                   110645.0   44253.7   27938.4    3.96x    1.58x
+(sink=6840000)

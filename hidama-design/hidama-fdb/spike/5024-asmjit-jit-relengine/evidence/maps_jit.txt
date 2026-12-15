@@ -1,0 +1,38 @@
+5e0016819000-5e001687b000 r-xp 00000000 08:30 5820096                    /tmp/claude-1000/-home-fire/916ee5f5-ea6c-4805-be2d-796669804508/scratchpad/hidama-5024/spike/5024-asmjit-jit-relengine/build/bench
+5e001687c000-5e001687d000 r--p 00062000 08:30 5820096                    /tmp/claude-1000/-home-fire/916ee5f5-ea6c-4805-be2d-796669804508/scratchpad/hidama-5024/spike/5024-asmjit-jit-relengine/build/bench
+5e001687d000-5e001687e000 rw-p 00063000 08:30 5820096                    /tmp/claude-1000/-home-fire/916ee5f5-ea6c-4805-be2d-796669804508/scratchpad/hidama-5024/spike/5024-asmjit-jit-relengine/build/bench
+5e00509c4000-5e0050a06000 rw-p 00000000 00:00 0                          [heap]
+7c7ce9c00000-7c7ce9c28000 r--p 00000000 08:30 49710                      /usr/lib/x86_64-linux-gnu/libc.so.6
+7c7ce9c28000-7c7ce9db1000 r-xp 00028000 08:30 49710                      /usr/lib/x86_64-linux-gnu/libc.so.6
+7c7ce9db1000-7c7ce9e00000 r--p 001b1000 08:30 49710                      /usr/lib/x86_64-linux-gnu/libc.so.6
+7c7ce9e00000-7c7ce9e04000 r--p 001ff000 08:30 49710                      /usr/lib/x86_64-linux-gnu/libc.so.6
+7c7ce9e04000-7c7ce9e06000 rw-p 00203000 08:30 49710                      /usr/lib/x86_64-linux-gnu/libc.so.6
+7c7ce9e06000-7c7ce9e13000 rw-p 00000000 00:00 0 
+7c7cea000000-7c7cea09d000 r--p 00000000 08:30 13072                      /usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33
+7c7cea09d000-7c7cea1e5000 r-xp 0009d000 08:30 13072                      /usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33
+7c7cea1e5000-7c7cea26c000 r--p 001e5000 08:30 13072                      /usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33
+7c7cea26c000-7c7cea277000 r--p 0026b000 08:30 13072                      /usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33
+7c7cea277000-7c7cea27a000 rw-p 00276000 08:30 13072                      /usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33
+7c7cea27a000-7c7cea27e000 rw-p 00000000 00:00 0 
+7c7cea28f000-7c7cea2af000 rwxp 00000000 00:00 0 
+7c7cea2af000-7c7cea2b4000 rw-p 00000000 00:00 0 
+7c7cea2b4000-7c7cea2b8000 r--p 00000000 08:30 12855                      /usr/lib/x86_64-linux-gnu/libgcc_s.so.1
+7c7cea2b8000-7c7cea2dc000 r-xp 00004000 08:30 12855                      /usr/lib/x86_64-linux-gnu/libgcc_s.so.1
+7c7cea2dc000-7c7cea2e0000 r--p 00028000 08:30 12855                      /usr/lib/x86_64-linux-gnu/libgcc_s.so.1
+7c7cea2e0000-7c7cea2e1000 r--p 0002b000 08:30 12855                      /usr/lib/x86_64-linux-gnu/libgcc_s.so.1
+7c7cea2e1000-7c7cea2e2000 rw-p 0002c000 08:30 12855                      /usr/lib/x86_64-linux-gnu/libgcc_s.so.1
+7c7cea2e2000-7c7cea2f2000 r--p 00000000 08:30 49713                      /usr/lib/x86_64-linux-gnu/libm.so.6
+7c7cea2f2000-7c7cea371000 r-xp 00010000 08:30 49713                      /usr/lib/x86_64-linux-gnu/libm.so.6
+7c7cea371000-7c7cea3c9000 r--p 0008f000 08:30 49713                      /usr/lib/x86_64-linux-gnu/libm.so.6
+7c7cea3c9000-7c7cea3ca000 r--p 000e7000 08:30 49713                      /usr/lib/x86_64-linux-gnu/libm.so.6
+7c7cea3ca000-7c7cea3cb000 rw-p 000e8000 08:30 49713                      /usr/lib/x86_64-linux-gnu/libm.so.6
+7c7cea3d4000-7c7cea3d6000 rw-p 00000000 00:00 0 
+7c7cea3d6000-7c7cea3da000 r--p 00000000 00:00 0                          [vvar]
+7c7cea3da000-7c7cea3dc000 r--p 00000000 00:00 0                          [vvar_vclock]
+7c7cea3dc000-7c7cea3de000 r-xp 00000000 00:00 0                          [vdso]
+7c7cea3de000-7c7cea3df000 r--p 00000000 08:30 49707                      /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+7c7cea3df000-7c7cea40a000 r-xp 00001000 08:30 49707                      /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+7c7cea40a000-7c7cea414000 r--p 0002c000 08:30 49707                      /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+7c7cea414000-7c7cea416000 r--p 00036000 08:30 49707                      /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+7c7cea416000-7c7cea418000 rw-p 00038000 08:30 49707                      /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+7ffc05931000-7ffc05953000 rw-p 00000000 00:00 0                          [stack]

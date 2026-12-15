@@ -1,0 +1,8 @@
+== build ==
+[6/7] Linking CXX executable bin/fdbserver
+build_exit=0
+FlowRVStore in binary: yes
+seed 12345a exit=0 [Report="376" Expect="376" Ecalls="35" Present="16" ] unseed=41220 asserts=0
+seed 12345b exit=0 [Report="376" Expect="376" Ecalls="35" Present="16" ] unseed=41220 asserts=0
+seed 99999a exit=0 [Report="376" Expect="376" Ecalls="35" Present="16" ] unseed=50950 asserts=0
+seed 99999b exit=0 [Report="376" Expect="376" Ecalls="35" Present="16" ] unseed=50950 asserts=0

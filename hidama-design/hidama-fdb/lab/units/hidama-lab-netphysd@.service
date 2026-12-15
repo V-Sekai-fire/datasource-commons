@@ -1,0 +1,18 @@
+[Unit]
+Description=hidama lab: netphysd on node %i
+Documentation=https://github.com/V-Sekai-fire/hidama-fdb/tree/main/lab
+PartOf=hidama-lab.target
+Wants=hidama-lab-fdb@%i.service
+After=hidama-lab-fdb@%i.service
+
+[Service]
+Type=exec
+Slice=hidama-lab-node%i.slice
+ExecStart=%h/.local/state/hidama-lab/bin/node.sh netphysd %i
+Restart=on-failure
+RestartSec=3
+RestartPreventExitStatus=SIGKILL
+TimeoutStopSec=15
+
+[Install]
+WantedBy=hidama-lab.target

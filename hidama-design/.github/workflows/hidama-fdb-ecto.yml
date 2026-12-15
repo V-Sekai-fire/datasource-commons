@@ -1,0 +1,111 @@
+name: hidama-fdb-ecto
+
+# The Elixir side of the logic API over HTTP/3 (hidama-fdb/docs/design/ecto-wire-v1.md): the driver's
+# tuple codec against the store corpus, and the stub server against the golden wire vectors.
+
+on:
+  push:
+    branches: [main]
+    paths: ["hidama-fdb/adapters/**", "hidama-fdb/domain/spec/corpus/**", ".github/workflows/hidama-fdb-ecto.yml"]
+  pull_request:
+    paths: ["hidama-fdb/adapters/**", "hidama-fdb/domain/spec/corpus/**", ".github/workflows/hidama-fdb-ecto.yml"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  OTP_VERSION: "27"
+  ELIXIR_VERSION: "1.18"
+
+jobs:
+  driver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: hidama-fdb/adapters/driver
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ env.OTP_VERSION }}
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+      # Expected failures are {:error, reason} values in this workspace; nothing is trapped.
+      - name: No error trapping in lib
+        run: |
+          if grep -rnE '^\s*(try|rescue|catch|throw)\b' lib ../stub/lib; then
+            echo "::error::try/rescue/catch/throw are blocklisted in lib/"
+            exit 1
+          fi
+      - run: mix local.hex --force && mix local.rebar --force && mix deps.get
+      - name: The tuple codec agrees with the store corpus
+        run: mix test
+
+  stub:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: hidama-fdb/adapters/stub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ env.OTP_VERSION }}
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+      # The rocksdb NIF builds RocksDB from source with cmake (about ten minutes), so keep the build.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            hidama-fdb/adapters/stub/deps
+            hidama-fdb/adapters/stub/_build
+          key: stub-${{ runner.os }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('hidama-fdb/adapters/stub/mix.lock') }}
+      - run: mix local.hex --force && mix local.rebar --force && mix deps.get
+      - name: The stub's storage order, restart and golden wire vectors over HTTP/3
+        run: mix test
+
+  # Ecto's own integration suites (ecto and ecto_sql 3.15.0) against PostgreSQL and against
+  # Hidama.EctoAdapter on the stub. ratchet.txt records which tests pass on each: PostgreSQL must
+  # match it exactly, and Hidama may only gain passes, never lose one.
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: hidama-fdb/adapters/parity
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ env.OTP_VERSION }}
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            hidama-fdb/adapters/parity/deps
+            hidama-fdb/adapters/parity/_build
+          key: parity-${{ runner.os }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('hidama-fdb/adapters/parity/mix.lock') }}
+      - run: mix local.hex --force && mix local.rebar --force && mix deps.get
+      # A failing test is a result, not a step failure; the ratchet judges the results file.
+      - name: Ecto's suites on PostgreSQL
+        run: PARITY_ADAPTER=postgres PARITY_RESULTS=results/postgres.txt PG_URL=postgres:postgres@127.0.0.1 mix test || true
+      - name: Ecto's suites on Hidama.EctoAdapter over the stub
+        run: PARITY_ADAPTER=hidama PARITY_RESULTS=results/hidama.txt mix test || true
+      - name: PostgreSQL passes what ratchet.txt records
+        run: elixir ratchet.exs check postgres results/postgres.txt
+      - name: Hidama keeps every pass ratchet.txt records
+        run: elixir ratchet.exs check hidama results/hidama.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-results
+          path: hidama-fdb/adapters/parity/results/

@@ -1,0 +1,30 @@
+The database is available, but has issues (type 'status' for more information).
+
+[0 fence-no-window]
+  200 rounds: current-epoch commits ok=200, stale-epoch rejected=200, DOUBLE-WRITES=0
+  VERDICT: PASS (exactly one writer per tick; no window)
+[1 failover latency]  baseline tick 300 digest 4be82f53034a
+  miss=   5ms  detect= 17.24  claim= 4.87  resume1= 4.04  TOTAL= 26.15 ms  bit-identical=True
+  miss=   8ms  detect= 24.65  claim= 4.49  resume1= 4.48  TOTAL= 33.62 ms  bit-identical=True
+  miss=  15ms  detect= 28.86  claim= 4.84  resume1= 4.98  TOTAL= 38.68 ms  bit-identical=True
+  tick budget = 15.62 ms; 5025 TTL-expiry failover = ~999 ms
+  best TOTAL = 26.15 ms at miss=5ms (38x faster than 5025); sub-tick=False; all bit-identical=True
+  VERDICT: PASS
+[2 false positive / alive-but-slow]
+  standby claimed epoch 2, resumed to tick 300, digest 4be82f53034a
+  old owner after stall: wrote=False action=stepped_down fenced_at=150
+  sole owner after = True (owner=SB epoch=2); old owner fenced+stepped-down = True; resume bit-identical = True
+  VERDICT: PASS (false positive is SAFE - no split-brain, only a spurious handoff)
+[3 returning owner]
+  standby took over at epoch 2; returning owner tried to resume with stale epoch 1
+  returning owner: wrote=False action=stepped_down (current owner=SB epoch=2)
+  VERDICT: PASS (stale owner cannot write; steps down / re-registers as standby)
+[4 ghost / neighbour-island hot shadow]
+  owner died leaving durable tick 60; ghost shadow already at real-time tick 67
+  catch-up ticks a COLD standby would have to replay = 7; ghost replayed 0 (one checkpoint)
+  detect=40.05  claim=6.84  checkpoint=5.29  durable-handoff TOTAL=52.19 ms
+  ghost state bit-identical to a clean replay at tick 67 = True (adopt_ok=True)
+  island never froze (ghost stayed live); durable authority handoff (claim+checkpoint) = 12.13 ms, sub-tick=True
+  VERDICT: PASS (ghost removes catch-up; residual is detection, same floor as the cold path)
+
+SUMMARY: {'no_window': 'PASS', 'failover': 'PASS', 'false_positive': 'PASS', 'returning_owner': 'PASS', 'ghost': 'PASS'}

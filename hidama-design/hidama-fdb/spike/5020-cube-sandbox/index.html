@@ -1,0 +1,611 @@
+<!doctype html>
+<html lang="en" data-theme="observatory">
+<head>
+<meta charset="utf-8" />
+<!-- The Pages workflow fills content with the server host at publish; empty here on purpose. -->
+<meta name="hidama-server" content="" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Cube Sandbox — hidama</title>
+<!-- House design system: V-Sekai-fire/contract-design-chibifire (DTCG, OKLab). tokens.css is the
+     generated three-scheme token set, bundled verbatim. Fonts (OFL) via Google Fonts. -->
+<link rel="stylesheet" href="./tokens.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@400;500&family=Cormorant+Garamond:wght@500;600&family=Marcellus&display=swap" />
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--color-paper); color: var(--color-ink); overflow: hidden;
+    font-family: var(--font-family-sans); font-size: var(--font-size-text);
+  }
+  #render { width: 100vw; height: 100vh; display: block; touch-action: none; outline: none; }
+
+  .hud {
+    position: fixed; z-index: 10;
+    left: max(var(--space-page-compact), env(safe-area-inset-left, 0px));
+    top: max(var(--space-page-compact), env(safe-area-inset-top, 0px));
+    max-width: min(92vw, var(--window-column));
+  }
+  .card {
+    background: var(--color-card); color: var(--color-ink);
+    backdrop-filter: blur(10px); border: var(--border-width) solid var(--color-rule);
+    border-radius: var(--radius-card); box-shadow: var(--shadow-card);
+    padding: var(--space-card-y) var(--space-card-x);
+  }
+  .kicker {
+    font-family: var(--font-family-mono); font-size: var(--font-size-kicker);
+    letter-spacing: calc(var(--font-tracking-kicker) * 1em); text-transform: uppercase;
+    color: var(--color-kicker); margin: 0 0 .4rem;
+  }
+  h1 {
+    font-family: var(--font-family-serif); font-weight: var(--font-weight-heading);
+    font-size: var(--font-size-card-heading); color: var(--color-heading);
+    margin: 0 0 .35rem; letter-spacing: calc(var(--font-tracking-heading) * 1em);
+  }
+  .kanji { color: var(--color-lit-hi); }
+  p { margin: .3rem 0; color: var(--color-mute); line-height: var(--font-leading-lede); }
+  .row { display: flex; flex-wrap: wrap; gap: var(--space-dot); margin-top: var(--space-gap); align-items: center; }
+  .btn {
+    display: inline-flex; align-items: center; gap: .45rem;
+    background: var(--color-button); color: var(--color-button-text); border: 0;
+    border-radius: var(--radius-control); padding: var(--space-button-y) var(--space-button-x);
+    font-family: var(--font-family-sans); font-weight: var(--font-weight-medium); font-size: var(--font-size-label);
+    cursor: pointer;
+  }
+  .btn:hover:not(:disabled) { background: var(--color-button-hover); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.ghost { background: transparent; color: var(--color-ink); border: var(--border-width) solid var(--color-rule); }
+  .schemes { margin-top: var(--space-gap); display: flex; gap: 6px; }
+  .schemes button {
+    flex: 1; font-family: var(--font-family-mono); font-size: var(--font-size-hint);
+    padding: 6px 4px; border-radius: var(--radius-small); cursor: pointer;
+    background: transparent; color: var(--color-mute); border: var(--border-width) solid var(--color-rule);
+  }
+  .schemes button[aria-pressed="true"] { color: var(--color-button-text); background: var(--color-lit); border-color: var(--color-lit); }
+  .stat {
+    position: fixed; z-index: 10;
+    right: max(var(--space-page-compact), env(safe-area-inset-right, 0px));
+    top: max(var(--space-page-compact), env(safe-area-inset-top, 0px));
+    font-family: var(--font-family-mono); font-size: var(--font-size-hint);
+    color: var(--color-mute); text-align: right; line-height: 1.6; pointer-events: none;
+  }
+  .stat b { color: var(--color-good); font-weight: var(--font-weight-medium); }
+
+  /* The word is ink because the holder colors reach only 3:1 on the card. No pointer events: the mouse grabs
+     cubes through Babylon's pick. */
+  #holder-tags { position: fixed; inset: 0; z-index: 5; overflow: hidden; pointer-events: none; }
+  .holder-tag {
+    position: absolute; left: 0; top: 0; pointer-events: none; white-space: nowrap;
+    font-family: var(--font-family-mono); font-size: var(--font-size-kicker); padding: 2px 8px; border-radius: 999px;
+    background: var(--color-card); color: var(--color-ink); border: 2px solid var(--holder-color);
+  }
+  .holder-tag::before {
+    content: ""; display: inline-block; width: .6em; height: .6em; margin-right: .4em; border-radius: 50%;
+    background: var(--holder-color);
+  }
+
+  /* The authority-state banner. There is no offline mode: the sandbox is either live on the netphys
+     authority or visibly errored. The error banner is loud (full width, high contrast) and the scene
+     freezes + greys so a dead connection can never masquerade as a working local sim. */
+  .banner {
+    position: fixed; z-index: 30; left: 0; right: 0; top: 0;
+    padding: 10px 16px; text-align: center;
+    font-family: var(--font-family-mono); font-size: var(--font-size-label);
+    border-bottom: var(--border-width) solid transparent;
+  }
+  .banner[hidden] { display: none; }
+  .banner.connecting { background: var(--color-lit); color: var(--color-button-text); border-bottom-color: var(--color-lit); }
+  .banner.error {
+    background: var(--color-bad, #b3261e); color: #fff; border-bottom-color: var(--color-bad, #b3261e);
+    font-weight: var(--font-weight-medium); letter-spacing: .02em;
+  }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+</head>
+<body>
+  <canvas id="render"></canvas>
+  <div id="holder-tags"></div>
+  <div class="banner" id="banner" hidden></div>
+  <div class="hud"><div class="card">
+    <p class="kicker">hidama · spike 5020</p>
+    <h1><span class="kanji">火玉</span>&nbsp; Cube Sandbox</h1>
+    <p>A networked-physics cube sandbox. Grab and throw the cubes — a netphys server on FoundationDB is
+      the referee, so every player shares one authoritative world. There's no offline mode: if the
+      server is unreachable, the scene freezes and says so.</p>
+    <p id="xrmsg">Checking for a VR headset…</p>
+    <div class="row">
+      <button class="btn" id="enterxr" disabled>Enter VR</button>
+      <button class="btn ghost" id="recenter">Recenter view</button>
+      <button class="btn ghost" id="reset">Reset positions</button>
+    </div>
+    <div class="schemes" role="group" aria-label="Colour scheme">
+      <button data-scheme="paper-and-ink">Paper</button>
+      <button data-scheme="observatory" aria-pressed="true">Observatory</button>
+      <button data-scheme="blueprint">Blueprint</button>
+    </div>
+  </div></div>
+  <div class="stat" id="stat"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/babylonjs@7.54.3/babylon.js"></script>
+  <script type="module">
+  // The cube sandbox is authoritative-only: the fdbserver netphys store (S0) is the referee. Every cube
+  // is rendered from the STATE EntityPacket feed, dead-reckoned between samples by the shared predictors
+  // (net/predict.mjs dispUm + net/entity_predict_rot.mjs). Grab/throw send GRAB/RELEASE opcodes, and a held
+  // cube's transform goes upstream when the authority's prediction of it is wrong
+  // (net/held-cube-prediction.mjs). There is NO local physics simulation and NO offline
+  // fallback: when the authority is unreachable or fails, the scene freezes, greys, and shows a loud
+  // error banner, so a dead connection can never look like a working world.
+  import { V_MAX_UM_PER_TICK, Op, outcomeName } from "./net/entity-packet.mjs";
+  import { CONFIG, SERVER_MISSING_MESSAGE } from "./net/config.mjs";
+  import { NetphysClient, Status } from "./net/transport.mjs";
+  import { AuthorityGaps } from "./net/authority-gaps.mjs";
+  import { FeedView } from "./net/feed-view.mjs";
+  import { cubeSandboxProbe } from "./net/probe.mjs";
+  import { quatToCodes } from "./net/rot.mjs";
+  import { Holds } from "./net/holds.mjs";
+  import { capsuleShadowRenderer } from "./net/capsule-shadow.mjs";
+  import { PosePacer } from "./net/pose-pacer.mjs";
+  import { HeldCubePrediction, tickAt, positionAtTickStartUm } from "./net/held-cube-prediction.mjs";
+  import { PointerVelocity } from "./net/pointer-velocity.mjs";
+  import { registerWebMcpTools } from "./net/webmcp.mjs";
+  import { holderMarks, holderOf, playerHex } from "./net/holder-mark.mjs";
+
+  const GRAB_RANGE = 0.28, CUBE = 0.18;
+  const DT = 1 / 64; // 64 Hz, matching the hidama authoritative tick
+  const UM = 1000000; // micrometres per metre (the EntityPacket position unit)
+
+  // ── Frame change of basis (the ONLY place the client leaves the canonical wire frame) ─────────────
+  // Canonical wire/sim frame (domain/spec/Hidama/EntityPacket.lean): Godot — Y-up, right-handed, -Z
+  // forward, metres. Babylon renders Y-up but LEFT-handed (+Z forward). The two share Y-up and differ
+  // only in handedness, so the change of basis is one reflection:
+  //     M = diag(1, 1, -1)            det M = -1  (right↔left handed; Y-up preserved);  M⁻¹ = M
+  // A position changes basis by M·v. A ROTATION changes basis by conjugation R' = M·R·M⁻¹; for a
+  // reflection (det -1) that maps a unit quaternion (v, w) to (-M·v, w) — the axis maps by M and the
+  // turn sense flips, which is the mirror a handedness change makes (verified == FromRotationMatrix(M·R·M)
+  // over 5000 random quaternions). M is its own inverse, so wireToBabylon and babylonToWire are the same
+  // change of basis each way. Convert ONLY here; the predictor/reconcile math stays in the canonical frame.
+  const M = BABYLON.Matrix.FromValues(1, 0, 0, 0,  0, 1, 0, 0,  0, 0, -1, 0,  0, 0, 0, 1);
+  const basisVec = (x, y, z) => BABYLON.Vector3.TransformCoordinates(new BABYLON.Vector3(x, y, z), M); // M·v
+  const basisQuat = (q) => { // R' = M·R·M⁻¹  ==  (-M·v, w) for the reflection M
+    const mv = BABYLON.Vector3.TransformNormal(new BABYLON.Vector3(q.x, q.y, q.z), M);
+    return new BABYLON.Quaternion(-mv.x, -mv.y, -mv.z, q.w);
+  };
+  const wireToBabylon = (posM, quat) => ({ pos: basisVec(posM[0], posM[1], posM[2]), quat: basisQuat(quat) });
+  const babylonToWire = (vec, quat) => { const p = basisVec(vec.x, vec.y, vec.z); return { posAxes: [p.x, p.y, p.z], quat: basisQuat(quat) }; };
+
+  const css = getComputedStyle(document.documentElement);
+  const tok = (n, d) => (css.getPropertyValue(n).trim() || d);
+  const hex6 = (s) => (/^#[0-9a-f]{6}$/i.test(s) ? s : null);
+  function color3(n, d) { const v = hex6(tok(n, d)); return v ? BABYLON.Color3.FromHexString(v) : BABYLON.Color3.FromHexString(d); }
+  function palette() {
+    const out = [];
+    for (let i = 1; i <= 12; i++) { const v = hex6(tok(`--part-mask-${String(i).padStart(2, "0")}`, "")); if (v) out.push(v); }
+    return out.length ? out : ["#5b8cff", "#c0531f", "#46c09a"];
+  }
+
+  const canvas = document.getElementById("render");
+  const engine = new BABYLON.Engine(canvas, true, { stencil: true, preserveDrawingBuffer: true });
+  const scene = new BABYLON.Scene(engine);
+
+  const camera = new BABYLON.ArcRotateCamera("cam", -Math.PI / 2.4, Math.PI / 2.9, 4.5,
+      new BABYLON.Vector3(0, 0.9, 0), scene);
+  camera.wheelPrecision = 40; camera.lowerRadiusLimit = 1.5; camera.upperRadiusLimit = 12;
+  camera.attachControl(canvas, true);
+  document.getElementById("recenter").onclick = () => camera.setTarget(new BABYLON.Vector3(0, 0.9, 0));
+
+  const key = new BABYLON.HemisphericLight("key", new BABYLON.Vector3(0.3, 1, 0.2), scene);
+  key.intensity = 0.9;
+  const sun = new BABYLON.DirectionalLight("sun", new BABYLON.Vector3(-0.5, -1, -0.4), scene);
+  sun.position = new BABYLON.Vector3(4, 8, 4); sun.intensity = 1.05;
+
+  const ground = BABYLON.MeshBuilder.CreateGround("ground", { width: 10, height: 10 }, scene);
+  const gmat = new BABYLON.StandardMaterial("gmat", scene); ground.material = gmat;
+  const capsuleShadows = capsuleShadowRenderer(BABYLON, scene, { sun, sky: key, ground, casters: () => [...cubes.values()].map(shadowCaster) });
+  const grid = BABYLON.MeshBuilder.CreateGround("grid", { width: 10, height: 10, subdivisions: 20 }, scene);
+  grid.position.y = 0.001;
+  const gridMat = new BABYLON.StandardMaterial("gm", scene);
+  gridMat.wireframe = true; gridMat.disableLighting = true; gridMat.alpha = 0.5; grid.material = gridMat;
+
+  // One box per cube of every island the session receives, keyed by (island zone, gid) because gids
+  // repeat across islands. Each box appears with its island's first authoritative frame, at its wire
+  // position. The guest builds every island at the sim origin today, so islands overlap until it
+  // places each one at its own position.
+  const cubes = new Map();
+  const cubeKeyOf = (zone, gid) => `${zone >>> 0}:${gid >>> 0}`;
+  const zonesDrawn = () => [...new Set([...cubes.values()].map((box) => box.metadata.zone))].sort((a, b) => a - b);
+  function cubeFor(zone, gid) {
+    const cubeKey = cubeKeyOf(zone, gid);
+    let box = cubes.get(cubeKey);
+    if (box) return box;
+    box = BABYLON.MeshBuilder.CreateBox("cube" + cubeKey, { size: CUBE }, scene);
+    box.material = new BABYLON.StandardMaterial("cm" + cubeKey, scene);
+    capsuleShadows.addReceiver(box, cubeKey);
+    box.metadata = { held: null, zone, gid, cubeKey };
+    box.rotationQuaternion = BABYLON.Quaternion.Identity();
+    box.isVisible = false; // hidden until its first authoritative STATE frame — no placeholder flash
+    cubes.set(cubeKey, box);
+    applyScheme();
+    return box;
+  }
+
+  // Apply the active design-scheme colours to the 3D scene. When frozen (authority down) the cubes are
+  // greyed so the error state is unmistakable in the scene itself, not just the banner.
+  let frozen = false;
+  function applyScheme() {
+    const c = getComputedStyle(document.documentElement);
+    const t = (n, d) => (c.getPropertyValue(n).trim() || d);
+    const paper = hex6(t("--color-paper", "#0b1026")) || "#0b1026";
+    scene.clearColor = BABYLON.Color4.FromHexString(paper + "ff");
+    gmat.diffuseColor = color3("--color-paper-2", "#121a3a"); gmat.specularColor = new BABYLON.Color3(0.04, 0.05, 0.08);
+    gridMat.emissiveColor = color3("--color-rule", "#2a3670");
+    const pal = palette();
+    const grey = new BABYLON.Color3(0.25, 0.26, 0.28);
+    const zones = zonesDrawn();
+    cubes.forEach((box) => {
+      const hue = box.metadata.gid - 1 + 5 * zones.indexOf(box.metadata.zone); // each island its own colours
+      const base = BABYLON.Color3.FromHexString(pal[hue % pal.length]);
+      const m = box.material;
+      if (frozen) { m.diffuseColor = grey; m.emissiveColor = grey.scale(0.1); m.alpha = 0.55; }
+      else {
+        m.diffuseColor = base; m.alpha = 1;
+        m.emissiveColor = box.metadata.held ? color3("--color-good", "#5fc2b6").scale(0.5) : base.scale(0.14);
+      }
+      m.specularColor = new BABYLON.Color3(0.2, 0.2, 0.22);
+    });
+  }
+  applyScheme();
+
+  // Scheme switcher (the three Chibifire schemes on one token set).
+  document.querySelectorAll(".schemes button").forEach((b) => {
+    b.onclick = () => {
+      document.documentElement.dataset.theme = b.dataset.scheme;
+      document.querySelectorAll(".schemes button").forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
+      applyScheme();
+    };
+  });
+
+  // ── the authority link (no fallback) ────────────────────────────────────────────────────────────
+  const PLAYER = (Math.random() * 0xffffff) >>> 0; // this tab's 24-bit id, fits classOwner.owner
+  // Authoritative STATE packets keyed by (island zone, gid), when each arrived, and how each cube is drawn.
+  const feedView = new FeedView({ tickMs: DT * 1000, deltaFailTicks: CONFIG.deltaFailTicks });
+  // Per island, from its node's heartbeats: has the node gone quiet. A lower epoch means the island's ticks
+  // started again, so the feed forgets them.
+  const authorityGaps = new AuthorityGaps({ onEpochWentDown: (zone) => feedView.forgetTicks(zone) });
+  globalThis.cubeSandbox = cubeSandboxProbe({ authorityGaps, meter: feedView.meter, now: () => performance.now() });
+  const mine = new Map(); // cube key -> box: cubes this tab holds and streams upstream
+  // Every grab and release goes through here, so the authority never keeps a hold the page let go of.
+  const holds = new Holds({
+    send: (action, zone, gid) => client.send(action, gid, PLAYER, zone),
+    onGrabLost: (zone, gid) => revertGrab(cubeKeyOf(zone, gid)),
+  });
+  // Let go on screen first, so no push follows the RELEASE: netphysd's push handler would hold the cube again.
+  addEventListener("pagehide", () => { revertEveryGrab(); holds.releaseAll(); });
+  let netStatus = Status.down, lastOutcome = "";
+  const banner = document.getElementById("banner");
+
+  function showBanner() {
+    if (!CONFIG.url) {
+      banner.className = "banner error";
+      banner.textContent = SERVER_MISSING_MESSAGE;
+      banner.hidden = false;
+      return;
+    }
+    switch (netStatus) {
+      case Status.up:
+        banner.hidden = true; return;
+      case Status.connecting:
+        banner.className = "banner connecting";
+        banner.textContent = "Connecting to the netphys server…";
+        break;
+      case Status.reconnecting:
+        banner.className = "banner error";
+        banner.textContent = "Server unreachable — the world lives on the netphys server, so the scene is frozen until it reconnects."
+          + ` Reconnecting… (attempt ${client.attempt})`;
+        break;
+      default: // down: the browser has no WebTransport — a genuine dead end, nothing to retry
+        banner.className = "banner error";
+        banner.textContent = "This browser has no WebTransport, which the cube sandbox needs to reach the netphys server.";
+        break;
+    }
+    banner.hidden = false;
+  }
+  function setFrozen(on) { if (frozen === on) return; frozen = on; applyScheme(); }
+  // Lost the authority: drop local holds and freeze the scene. The transport keeps retrying every
+  // RECONNECT_INTERVAL_MS (reconnecting), so this is temporary; a success flips straight back to live,
+  // and releases on the authority every cube held when the session dropped.
+  function loseAuthority() {
+    revertEveryGrab();
+    holds.sessionLost();
+    setFrozen(true); showBanner();
+  }
+
+  const client = new NetphysClient(CONFIG, {
+    onStatus: (s) => {
+      netStatus = s;
+      switch (s) {
+        case Status.up: // the island moved on while the session was down: no correction to count
+          feedView.handOverAll(); feedView.forgetTicks(); // and its ticks may have started again
+          setFrozen(false); showBanner(); holds.sessionUp(); break;
+        case Status.reconnecting: // transient drop — transport is backing off and retrying
+        case Status.down: loseAuthority(); break; // down: WebTransport unsupported (permanent)
+        default: showBanner(); break; // connecting (first attempt)
+      }
+    },
+    onState: (p) => {
+      try {
+        if (p.gid === 0) return; // gid 0 names no cube
+        const nowMs = performance.now();
+        if (!feedView.receive(p, nowMs, mine.has(cubeKeyOf(p.subIndex, p.gid)))) return; // a stale packet is not a fresh sample
+        cubeFor(p.subIndex, p.gid);
+      } catch (e) { console.error("dropping malformed STATE packet:", e.message); } // one bad packet ≠ a dead link
+    },
+    onHeartbeat: (heartbeat) => authorityGaps.receive(heartbeat, performance.now()),
+    onReply: (r) => {
+      lastOutcome = outcomeName(r.outcome);
+      holds.onReply(r); // a grab that did not take lets the cube go through onGrabLost
+    },
+  });
+  showBanner(); // connecting/error from the first frame; never a silent local world
+  if (CONFIG.url) client.connect(); // the transport reconnects by itself; no one-shot failure handler needed
+
+  // ── grab / release / streaming (authoritative) ───────────────────────────────────────────────────
+  function nearestCube(p, range) {
+    let best = null, bd = range * range;
+    for (const box of cubes.values()) { const d = BABYLON.Vector3.DistanceSquared(box.position, p); if (d < bd) { bd = d; best = box; } }
+    return best;
+  }
+  function grab(box) {
+    if (netStatus !== Status.up) { showBanner(); return false; } // no local grab when the authority is gone
+    const { zone, gid, cubeKey } = box.metadata;
+    box.metadata.held = "me"; box.material.emissiveColor = color3("--color-good", "#5fc2b6").scale(0.5);
+    box.metadata.vel = BABYLON.Vector3.Zero(); // a hold starts at rest, not with the last hold's velocity
+    const prediction = new HeldCubePrediction();
+    box.metadata.prediction = prediction;
+    mine.set(cubeKey, box);
+    const decision = holds.grab(zone, gid); // resolves with what Holds decided, as the WebMCP grab reports it
+    decision.then((outcome) => {
+      if (outcome !== "COMMITTED" || box.metadata.prediction !== prediction) return;
+      const nowMs = performance.now();
+      const pose = heldPoseOf(box, nowMs);
+      prediction.grabCommitted(tickAt(nowMs), pose.posUm, pose.rotCodes);
+    });
+    return decision;
+  }
+  function release(box) {
+    const { zone, gid, cubeKey } = box.metadata;
+    box.metadata.held = null; box.material.emissiveColor = box.material.diffuseColor.scale(0.14);
+    if (box.metadata.prediction?.committed && netStatus === Status.up) { // the last pose and throw velocity, before RELEASE
+      const nowMs = performance.now();
+      const pose = heldPoseOf(box, nowMs);
+      client.sendState(gid, PLAYER, pose.posUm, pose.velCodes, pose.rotCodes, zone, nowMs);
+    }
+    holds.release(zone, gid); // the authority integrates the throw, or rests the cube
+    mine.delete(cubeKey); box.metadata.prediction = null; handBackToFeed(box);
+  }
+  function revertGrab(cubeKey) {
+    mine.delete(cubeKey); const box = cubes.get(cubeKey);
+    if (box) { box.metadata.held = null; box.metadata.prediction = null; box.material.emissiveColor = box.material.diffuseColor.scale(0.14); handBackToFeed(box); }
+  }
+  function revertEveryGrab() { for (const cubeKey of [...mine.keys()]) revertGrab(cubeKey); }
+
+  // Reset positions: ask the authority to re-init every island received so far, or the configured one
+  // before any arrives (RESET op, gid 0). The feed then re-renders the re-initialised cubes for every
+  // session. A no-op while the authority is unreachable.
+  function resetWorld() {
+    if (netStatus !== Status.up) return false;
+    const zones = new Set([...cubes.values()].map((box) => box.metadata.zone));
+    for (const zone of zones.size ? zones : [CONFIG.zone]) client.send(Op.RESET, 0, PLAYER, zone);
+    return true;
+  }
+  document.getElementById("reset").onclick = resetWorld;
+
+  // A m/s velocity -> the EntityPacket Int16 per-axis code (full scale == V_MAX_UM_PER_TICK µm/tick).
+  const velCode = (ms) => {
+    const c = Math.round((ms * DT * UM) / V_MAX_UM_PER_TICK * 32767);
+    return c > 32767 ? 32767 : c < -32768 ? -32768 : c;
+  };
+  // A held cube's pose, velocity and rotation in the canonical wire frame and units, with its position at
+  // the start of the tick `nowMs` falls in.
+  function heldPoseOf(box, nowMs) {
+    const v = box.metadata.vel || BABYLON.Vector3.Zero();
+    const wire = babylonToWire(box.position, box.rotationQuaternion ?? BABYLON.Quaternion.Identity());
+    const wireVel = babylonToWire(v, BABYLON.Quaternion.Identity()).posAxes;
+    return {
+      posUm: positionAtTickStartUm(wire.posAxes.map((c) => c * UM), wireVel.map((c) => c * UM), nowMs),
+      velCodes: wireVel.map(velCode),
+      rotCodes: quatToCodes(wire.quat),
+    };
+  }
+  // Push a held cube's pose only when the authority's prediction of it is wrong, or a keyframe is due.
+  function streamMine() {
+    if (netStatus !== Status.up || !client.writer) return;
+    const nowMs = performance.now(), tick = tickAt(nowMs);
+    for (const box of mine.values()) {
+      const { zone, gid, prediction } = box.metadata;
+      const pose = heldPoseOf(box, nowMs);
+      if (!prediction.pushDue(tick, pose.posUm, pose.rotCodes)) continue;
+      client.sendState(gid, PLAYER, pose.posUm, pose.velCodes, pose.rotCodes, zone, nowMs);
+      prediction.correct(tick, pose.posUm, pose.velCodes, pose.rotCodes);
+    }
+  }
+
+  // Render each cube the authority owns from the STATE feed: dead-reckoned to now by the predictor, plus a
+  // fading correction (net/feed-view.mjs). Cubes this tab holds are driven by input (below) and skipped
+  // here. Nothing moves while frozen.
+  function applyFeed() {
+    if (netStatus !== Status.up) return;
+    const nowMs = performance.now();
+    for (const box of cubes.values()) {
+      const { zone, gid, cubeKey } = box.metadata; if (mine.has(cubeKey)) continue;
+      const pose = feedView.draw(zone, gid, nowMs); if (!pose) continue;
+      const b = wireToBabylon(pose.posUm.map((micrometres) => micrometres / UM), pose.quat); // canonical wire pose -> Babylon render frame
+      box.position.copyFrom(b.pos); box.rotationQuaternion = b.quat; box.isVisible = true;
+      box.metadata.held = feedView.feed.heldByOther(zone, gid, PLAYER) ? "remote" : null;
+    }
+  }
+  // The page drew this cube itself until now: the feed takes it from where it is, counting no correction.
+  function handBackToFeed(box) {
+    const wire = babylonToWire(box.position, box.rotationQuaternion ?? BABYLON.Quaternion.Identity());
+    const quat = { x: wire.quat.x, y: wire.quat.y, z: wire.quat.z, w: wire.quat.w };
+    feedView.handOver(box.metadata.zone, box.metadata.gid, { posUm: wire.posAxes.map((metres) => metres * UM), quat });
+  }
+
+  const posePacer = new PosePacer(DT);
+  scene.onBeforeRenderObservable.add(() => {
+    if (posePacer.due(engine.getDeltaTime() / 1000)) streamMine(); // newest pose, once per frame and tick
+    applyFeed();
+  });
+
+  engine.runRenderLoop(() => scene.render());
+  addEventListener("resize", () => engine.resize());
+
+  // ── who holds what: an outline and a tag on each held cube, in its holder's color ──────────────────────
+  const holderTags = document.getElementById("holder-tags");
+  const holdView = { player: PLAYER, localHolds: mine, feed: feedView.feed };
+  const TAG_ABOVE = new BABYLON.Vector3(0, CUBE, 0);
+  function placeHolderMark(box, mark) {
+    box.metadata.holderMark?.tag.remove();
+    box.metadata.holderMark = null;
+    if (!mark) { box.disableEdgesRendering(); return; }
+    box.enableEdgesRendering();
+    box.edgesWidth = 3; box.edgesColor = color3(mark.colorToken, "#8a8a8a").toColor4(1);
+    const tag = holderTags.appendChild(document.createElement("span"));
+    tag.className = "holder-tag"; tag.textContent = mark.label; tag.style.setProperty("--holder-color", `var(${mark.colorToken})`);
+    box.metadata.holderMark = { holderId: mark.holderId, tag };
+  }
+  // After the render, so a tag sits where this frame drew its cube. A frozen scene marks nothing: no one moves
+  // a cube while the authority is gone.
+  scene.onAfterRenderObservable.add(() => {
+    const marks = frozen ? new Map() : holderMarks([...cubes.values()].map((box) => box.metadata), holdView);
+    const viewport = camera.viewport.toGlobal(engine.getRenderWidth(), engine.getRenderHeight());
+    const cssPixelsPerPixel = canvas.clientWidth / engine.getRenderWidth();
+    for (const box of cubes.values()) {
+      const mark = marks.get(box.metadata.cubeKey);
+      if (box.metadata.holderMark?.holderId !== mark?.holderId) placeHolderMark(box, mark);
+      if (!mark) continue;
+      const screen = BABYLON.Vector3.Project(box.position.add(TAG_ABOVE), BABYLON.Matrix.IdentityReadOnly, scene.getTransformMatrix(), viewport);
+      const tag = box.metadata.holderMark.tag;
+      tag.hidden = !box.isVisible || screen.z < 0 || screen.z > 1;
+      tag.style.transform = `translate(${screen.x * cssPixelsPerPixel}px, ${screen.y * cssPixelsPerPixel}px) translate(-50%, -100%)`;
+    }
+  });
+
+  const statEl = document.getElementById("stat");
+  setInterval(() => {
+    const held = [...cubes.values()].filter((b) => b.metadata.held).length;
+    const islandsInGap = authorityGaps.zonesInGap(performance.now()); // the page keeps predicting their cubes
+    const mode = !CONFIG.url ? "<b>no server</b> · frozen"
+      : netStatus === Status.up
+      ? `authority <b>online</b>${islandsInGap.length ? ` · gap <b>${islandsInGap.join(", ")}</b>` : ""} · you ${playerHex(PLAYER)}${lastOutcome ? " · " + lastOutcome : ""}`
+      : netStatus === Status.connecting ? "connecting to authority…"
+      : netStatus === Status.reconnecting ? `reconnecting… · attempt ${client.attempt}`
+      : "<b>no WebTransport</b> · frozen";
+    statEl.innerHTML = `islands <b>${zonesDrawn().length}</b> · cubes <b>${cubes.size}</b> · held <b>${held}</b> · ${engine.getFps().toFixed(0)} fps<br>${mode}`;
+  }, 250);
+
+  // Each drawn cube casts a capsule shadow, fitted to it as a box.
+  function shadowCaster(box) {
+    return { key: box.metadata.cubeKey, position: box.position, rotation: box.rotationQuaternion, halfExtents: { x: CUBE / 2, y: CUBE / 2, z: CUBE / 2 }, mesh: box };
+  }
+
+  // WebXR immersive-VR with controller grab/throw — runs on the Steam Frame's on-device browser. The
+  // grip's velocity and orientation are tracked so the streamed transform carries a throw; no local sim.
+  const xrmsg = document.getElementById("xrmsg"), enterBtn = document.getElementById("enterxr");
+  (async () => {
+    if (!(navigator.xr && await navigator.xr.isSessionSupported?.("immersive-vr"))) {
+      xrmsg.textContent = "Drag the cubes with your mouse — or open this on a VR headset to play in VR.";
+      enterBtn.style.display = "none";
+      return;
+    }
+    xrmsg.textContent = "VR ready. Press Enter VR, then squeeze a controller near a cube to grab — release to throw.";
+    enterBtn.disabled = false;
+    const xr = await scene.createDefaultXRExperienceAsync({ floorMeshes: [ground], disableDefaultUI: true });
+    enterBtn.onclick = () => xr.baseExperience.enterXRAsync("immersive-vr", "local-floor");
+
+    const lastPos = new Map();
+    xr.input.onControllerAddedObservable.add((ctrl) => {
+      ctrl.onMotionControllerInitObservable.add((mc) => {
+        const sq = mc.getComponentOfType("squeeze") || mc.getComponentOfType("trigger");
+        let gripped = null;
+        sq?.onButtonStateChangedObservable.add(() => {
+          const grip = ctrl.grip || ctrl.pointer;
+          if (sq.pressed && !gripped) { const box = nearestCube(grip.position, GRAB_RANGE); if (box && grab(box)) gripped = box; }
+          else if (!sq.pressed && gripped) { release(gripped); gripped = null; }
+        });
+        scene.onBeforeRenderObservable.add(() => {
+          const grip = ctrl.grip || ctrl.pointer; if (!grip) return;
+          const dt = Math.max(DT, engine.getDeltaTime() / 1000);
+          const prev = lastPos.get(ctrl.uniqueId);
+          if (gripped) {
+            if (prev) gripped.metadata.vel = grip.position.subtract(prev).scale(1 / dt);
+            gripped.position.copyFrom(grip.position);
+            if (grip.rotationQuaternion) gripped.rotationQuaternion = grip.rotationQuaternion.clone();
+          }
+          lastPos.set(ctrl.uniqueId, grip.position.clone());
+        });
+      });
+    });
+  })().catch((e) => { xrmsg.textContent = "VR init failed: " + e.message; });
+
+  // Desktop pointer grab, so the sandbox is playable without a headset. Moving a held cube sets its
+  // velocity (world units/s, lightly smoothed, zero once the pointer stops) so the streamed transform
+  // carries the throw.
+  let dragging = null, pointerVelocity = null;
+  // Where the pointer's ray meets the drag plane, or null when it points away from it.
+  function dragPlanePoint() {
+    const ray = scene.createPickingRay(scene.pointerX, scene.pointerY, null, camera);
+    const tt = (1.2 - ray.origin.y) / ray.direction.y;
+    return tt > 0 ? ray.origin.add(ray.direction.scale(tt)) : null;
+  }
+  scene.onBeforeRenderObservable.add(() => { // before the pose goes up
+    if (dragging) dragging.metadata.vel = BABYLON.Vector3.FromArray(pointerVelocity.at(performance.now()));
+  }, undefined, true);
+  scene.onPointerObservable.add((pi) => {
+    if (pi.type === BABYLON.PointerEventTypes.POINTERDOWN && pi.pickInfo?.hit && pi.pickInfo.pickedMesh?.name.startsWith("cube")) {
+      if (grab(pi.pickInfo.pickedMesh)) {
+        dragging = pi.pickInfo.pickedMesh; camera.detachControl();
+        // The hand starts where the pointer meets the plane: the cube's jump onto it is not a throw.
+        pointerVelocity = new PointerVelocity((dragPlanePoint() ?? dragging.position).asArray(), performance.now());
+      }
+    } else if (pi.type === BABYLON.PointerEventTypes.POINTERUP && dragging) {
+      release(dragging); dragging = null; camera.attachControl(canvas, true);
+    } else if (pi.type === BABYLON.PointerEventTypes.POINTERMOVE && dragging) {
+      const next = dragPlanePoint();
+      if (next) {
+        pointerVelocity.move(next.asArray(), performance.now());
+        dragging.position.copyFrom(next);
+      }
+    }
+  });
+
+  // WebMCP: expose the page to an in-browser agent. Absent in browsers without it; no polyfill is loaded.
+  // The spec puts the API on document; early Chrome previews put it on navigator.
+  // A cube's index is its place in the order cubes were first drawn, so it stays put when an island arrives.
+  const modelContext = document.modelContext ?? navigator.modelContext;
+  const cubeAt = (index) => [...cubes.values()][index];
+  if (modelContext) registerWebMcpTools(modelContext, {
+    status: () => ({ authorityOnline: netStatus === Status.up, gatewayUrl: CONFIG.url, zone: CONFIG.zone,
+      islands: zonesDrawn(), playerId: PLAYER, islandAuthority: authorityGaps.report(performance.now()),
+      freezeMeter: feedView.meter.report() }),
+    cubes: () => [...cubes.values()].flatMap((box, index) => !box.isVisible ? [] : [{
+      index, zone: box.metadata.zone, gid: box.metadata.gid,
+      positionMetres: babylonToWire(box.position, BABYLON.Quaternion.Identity()).posAxes,
+      heldBy: { me: "you", remote: "other" }[box.metadata.held] ?? null,
+      holderId: holderOf(box.metadata, holdView) || null,
+    }]),
+    grab: async (index) => {
+      const box = cubeAt(index);
+      return (box && grab(box)) || "UNAVAILABLE";
+    },
+    pushHeld: (index, velocity) => { // one tick of the drag, in the Babylon frame like the pointer path
+      const box = cubeAt(index), v = basisVec(...velocity);
+      box.metadata.vel = v; box.position.addInPlace(v.scale(DT));
+      return new Promise((resolve) => setTimeout(resolve, DT * 1000));
+    },
+    release: (index) => release(cubeAt(index)),
+    reset: resetWorld,
+  });
+  </script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+# spike 5014 — REBAC authority load, local weftspun-fdb (fork 7.3.82), api 730. 2026-12-01T00:47:16Z
+# ramp (default contention: hot_frac=0.02, mixed grab/take/state)
+players=16 committed/s=1000 conflict_frac=0.000 denied_frac=0.179 p50=13.4 p90=18.3 p99=25.9  fork_count=0 (structural: holds is one serializable key)
+players=64 committed/s=1342 conflict_frac=0.001 denied_frac=0.392 p50=30.8 p90=46.9 p99=67.7  fork_count=0 (structural: holds is one serializable key)
+players=144 committed/s=1166 conflict_frac=0.002 denied_frac=0.588 p50=54.8 p90=90.8 p99=132.2  fork_count=0 (structural: holds is one serializable key)
+# avalanche: 1 contested cube, all-grab (max serialization stress)
+players=144 committed/s=447 conflict_frac=0.004 denied_frac=0.849 p50=55.4 p90=85.7 p99=124.0  fork_count=0 (structural: holds is one serializable key)
+
+# Reading: as players rise and the contested set shrinks, contention is absorbed as REBAC-policy
+# DENIALS (the cube is already held -> client backs off), up to 85%, while true write-race CONFLICTS
+# stay <=0.4%. fork-count is 0 throughout (holds is one serializable key). This is the thesis live:
+# authority contention never forks; it serializes. Single local FDB (one process, GIL-bound Python
+# client) -> absolute committed/s is NOT the multi-node ceiling (5012 measured ~13K on 6 nodes);
+# mu* calibration for Scaling.lean needs a CPU-saturated multi-role cluster (rides with slice D).
+
+# re-run 2026-12-01T18:59:26Z (fork 7.3.81, api 730) — mixed grab/take/state, hot_frac=0.02
+players=64  committed/s=1489 conflict_frac=0.000 denied_frac=0.389 p50=21.2 p90=27.6 p99=51.4  fork_count=0 (structural: holds is one serializable key)
+players=144 committed/s=1074 conflict_frac=0.001 denied_frac=0.838 p50=29.2 p90=40.7 p99=57.8  fork_count=0 (structural: holds is one serializable key)
+# avalanche: 1 contested cube, ALL-GRAB (no take/release). committed/s=0, denied_frac=1.000 is a DEGENERATE
+# config, not a throughput result: once one player holds the single cube, every other action is correctly
+# DENIED and nothing churns. The mixed avalanche above (take+release let authority ricochet) is the real
+# contended-throughput number (~447). fork_count=0 either way — the point stands: contention never forks.
+players=144 committed/s=0 conflict_frac=0.000 denied_frac=1.000 fork_count=0 (structural: holds is one serializable key)

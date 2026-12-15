@@ -1,0 +1,5 @@
+// A small MicroC function (a loop, a store through a computed index, `&&`, `!`, `&`): forwards to its vsrel term,
+// then backwards from that term alone, which must give the function back.
+run (v, m):
+  func([#'func, #'f, #'u32, [[#'x, #'u32], [#'buf, #'ptr_u32]], [[#'i, #'u32]], [[#'assign, #'i, [#'lit, 0]], [#'while, [#'bin, #'land, [#'bin, #'lt, [#'var, #'i], [#'var, #'x]], [#'un, #'lnot, [#'bin, #'eq, [#'var, #'i], [#'lit, 7]]]], [[#'store, #'buf, [#'bin, #'sub, [#'var, #'i], [#'lit, 1]], [#'bin, #'band, [#'var, #'i], [#'lit, 3]]], [#'assign, #'i, [#'bin, #'add, [#'var, #'i], [#'lit, 1]]]]], [#'ret, [#'var, #'i]]]], v)
+  func(m, v)

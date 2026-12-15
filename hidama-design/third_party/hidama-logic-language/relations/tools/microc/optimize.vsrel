@@ -1,0 +1,304 @@
+// The optimizing mode's pass over a MicroC function term (microc.vsrel's terms), as TrustLean/Vsrel/Optimize.lean
+// does it in V-Sekai-fire/trust-lean: an operation on two literals folded, identities removed. A fold applies only
+// when both literals and the result are below 2^31: there vsrel's int (32-bit) gives the same bits as uint32_t, so
+// the two implementations fold the same operations. Comparisons and `&&`/`||` are not folded (their type is bool).
+// Each step computes whether a rule applies as a boolean first, so exactly one branch answers.
+
+// b is whether n is a number from 0 to 2^31 - 1.
+relation small(n, b):
+  conde
+  | math/lt(n, 0) == true
+    b == false
+  | math/lt(n, 0) == false
+    conde
+    | math/lt(n, 2147483648) == true
+      b == true
+    | math/lt(n, 2147483648) == false
+      b == false
+
+// The fold of op on x and y: [#'some, r] when this mode folds it, else #'none.
+relation fold(op, x, y, out):
+  fresh (r, ok):
+    conde
+    | op == #'add
+      r == math/add(x, y)
+      fold_if(x, y, r, true, out)
+    | op == #'sub
+      conde
+      | math/lt(x, y) == true
+        out == #'none
+      | math/lt(x, y) == false
+        r == math/sub(x, y)
+        fold_if(x, y, r, true, out)
+    | op == #'mul
+      r == math/mul(x, y)
+      fold_if(x, y, r, true, out)
+    | op == #'band
+      r == math/and(x, y)
+      fold_if(x, y, r, true, out)
+    | op == #'bor
+      r == math/or(x, y)
+      fold_if(x, y, r, true, out)
+    | op == #'bxor
+      r == math/xor(x, y)
+      fold_if(x, y, r, true, out)
+    | op == #'shl
+      conde
+      | math/lt(y, 32) == true
+        r == math/lsl(x, y)
+        fold_if(x, y, r, true, out)
+      | math/lt(y, 32) == false
+        out == #'none
+    | op == #'shr
+      conde
+      | math/lt(y, 32) == true
+        r == math/asr(x, y)
+        fold_if(x, y, r, true, out)
+      | math/lt(y, 32) == false
+        out == #'none
+    | nofold(op)
+      out == #'none
+
+relation nofold(op):
+  conde
+  | op == #'eq
+  | op == #'lt
+  | op == #'land
+  | op == #'lor
+
+relation fold_if(x, y, r, ok, out):
+  fresh (bx, by, br):
+    small(x, bx)
+    small(y, by)
+    small(r, br)
+    conde
+    | bx == true
+      by == true
+      br == true
+      out == [#'some, r]
+    | bx == false
+      out == #'none
+    | bx == true
+      by == false
+      out == #'none
+    | bx == true
+      by == true
+      br == false
+      out == #'none
+
+// The identity a binary node reduces to, if any: [#'some, e] or #'none (a and b already optimized).
+relation ident(op, a, b, out):
+  conde
+  | fresh (z):
+      [#'lit, 0] == b
+      member_op(op, [#'add, #'sub, #'bor, #'bxor, #'shl, #'shr], true)
+      out == [#'some, a]
+  | fresh (n):
+      [#'lit, 1] == b
+      op == #'mul
+      out == [#'some, a]
+  | fresh (n):
+      [#'lit, 4294967295] == b
+      op == #'band
+      out == [#'some, a]
+  | fresh (n, t):
+      [#'lit, n] == b
+      lit_ident(op, n, t)
+      t == false
+      left_ident(op, a, out)
+  | nonlit(b)
+    left_ident(op, a, out)
+
+// b is a literal that is no identity for op: only `0 + e` and `1 * e` remain (the literal on the left).
+relation lit_ident(op, n, t):
+  conde
+  | math/eq(n, 0) == true
+    member_op(op, [#'add, #'sub, #'bor, #'bxor, #'shl, #'shr], t)
+  | math/eq(n, 1) == true
+    conde
+    | op == #'mul
+      t == true
+    | nofold(op)
+      t == false
+    | member_op(op, [#'add, #'sub, #'band, #'bor, #'bxor, #'shl, #'shr], true)
+      t == false
+  | math/eq(n, 4294967295) == true
+    conde
+    | op == #'band
+      t == true
+    | nofold(op)
+      t == false
+    | member_op(op, [#'add, #'sub, #'mul, #'bor, #'bxor, #'shl, #'shr], true)
+      t == false
+  | math/eq(n, 0) == false
+    math/eq(n, 1) == false
+    math/eq(n, 4294967295) == false
+    t == false
+
+relation left_ident(op, a, out):
+  conde
+  | fresh (n):
+      [#'lit, n] == a
+      conde
+      | math/eq(n, 0) == true
+        op == #'add
+        out == #'some_right
+      | math/eq(n, 1) == true
+        op == #'mul
+        out == #'some_right
+      | math/eq(n, 0) == true
+        not_op(op, #'add)
+        out == #'none
+      | math/eq(n, 1) == true
+        not_op(op, #'mul)
+        out == #'none
+      | math/eq(n, 0) == false
+        math/eq(n, 1) == false
+        out == #'none
+  | nonlit(a)
+    out == #'none
+
+relation member_op(op, ops, t):
+  conde
+  | ops == []
+    t == false
+  | fresh (h, rest):
+      [h, & rest] == ops
+      conde
+      | h == op
+        t == true
+      | not_op(op, h)
+        member_op(op, rest, t)
+
+// op and h are different operator names (every pair listed by the operators there are).
+relation not_op(op, h):
+  fresh (i, j):
+    op_index(op, i)
+    op_index(h, j)
+    math/eq(i, j) == false
+
+relation op_index(op, i):
+  conde
+  | op == #'add
+    i == 1
+  | op == #'sub
+    i == 2
+  | op == #'mul
+    i == 3
+  | op == #'eq
+    i == 4
+  | op == #'lt
+    i == 5
+  | op == #'land
+    i == 6
+  | op == #'lor
+    i == 7
+  | op == #'band
+    i == 8
+  | op == #'bor
+    i == 9
+  | op == #'bxor
+    i == 10
+  | op == #'shl
+    i == 11
+  | op == #'shr
+    i == 12
+
+relation opt_e(e, out):
+  conde
+  | fresh (n):
+      [#'lit, n] == e
+      out == e
+  | fresh (b):
+      [#'bool, b] == e
+      out == e
+  | fresh (x):
+      [#'var, x] == e
+      out == e
+  | fresh (op, a, oa):
+      [#'un, op, a] == e
+      opt_e(a, oa)
+      out == [#'un, op, oa]
+  | fresh (op, a, b, oa, ob):
+      [#'bin, op, a, b] == e
+      opt_e(a, oa)
+      opt_e(b, ob)
+      opt_bin(op, oa, ob, out)
+
+relation opt_bin(op, a, b, out):
+  conde
+  | fresh (x, y, f):
+      [#'lit, x] == a
+      [#'lit, y] == b
+      fold(op, x, y, f)
+      conde
+      | fresh (r):
+          [#'some, r] == f
+          out == [#'lit, r]
+      | f == #'none
+        after_fold(op, a, b, out)
+  | nonlit(a)
+    after_fold(op, a, b, out)
+  | fresh (x):
+      [#'lit, x] == a
+      nonlit(b)
+      after_fold(op, a, b, out)
+
+relation after_fold(op, a, b, out):
+  fresh (i):
+    ident(op, a, b, i)
+    conde
+    | fresh (e):
+        [#'some, e] == i
+        out == e
+    | i == #'some_right
+      out == b
+    | i == #'none
+      out == [#'bin, op, a, b]
+
+relation opt_s(s, out):
+  conde
+  | fresh (x, e, oe):
+      [#'assign, x, e] == s
+      opt_e(e, oe)
+      out == [#'assign, x, oe]
+  | fresh (x, buf, i, oi):
+      [#'load, x, buf, i] == s
+      opt_e(i, oi)
+      out == [#'load, x, buf, oi]
+  | fresh (buf, i, e, oi, oe):
+      [#'store, buf, i, e] == s
+      opt_e(i, oi)
+      opt_e(e, oe)
+      out == [#'store, buf, oi, oe]
+  | fresh (c, t, f, oc, ot, of):
+      [#'ite, c, t, f] == s
+      opt_e(c, oc)
+      opt_ss(t, ot)
+      opt_ss(f, of)
+      out == [#'ite, oc, ot, of]
+  | fresh (c, b, oc, ob):
+      [#'while, c, b] == s
+      opt_e(c, oc)
+      opt_ss(b, ob)
+      out == [#'while, oc, ob]
+  | fresh (e, oe):
+      [#'ret, e] == s
+      opt_e(e, oe)
+      out == [#'ret, oe]
+
+relation opt_ss(ss, out):
+  conde
+  | ss == []
+    out == []
+  | fresh (s, rest, os, orest):
+      [s, & rest] == ss
+      opt_s(s, os)
+      opt_ss(rest, orest)
+      out == [os, & orest]
+
+relation optimize(f, out):
+  fresh (name, ret, params, locals, body, ob):
+    [#'func, name, ret, params, locals, body] == f
+    opt_ss(body, ob)
+    out == [#'func, name, ret, params, locals, ob]

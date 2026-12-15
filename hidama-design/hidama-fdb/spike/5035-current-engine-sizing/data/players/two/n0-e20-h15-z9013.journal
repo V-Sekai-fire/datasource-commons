@@ -1,0 +1,36 @@
+1796436226.051990 desk systemd[379]: Started t5-netphysd.service - /usr/bin/taskset -c 6,7 /nix/store/idpcwkydxz34lh74df57lz3cnncpna6f-foundationdb-vsekai-netphysd-8.0.1/bin/netphysd.
+1796436226.070716 desk taskset[355171]: netphysd: CA source = Bao-sourced seed (mounted secret, DeriveKeyPair) (root stable across rotations)
+1796436226.092384 desk taskset[355171]: netphysd: cert sha-256 (serverCertificateHashes, base64url) = rwFSdcMiq38_qZRMH27x4YqTN8LpRIbdkj5cPhxv8GA
+1796436226.092384 desk taskset[355171]: netphysd: leaf validity 1796436166 .. 1797559366 (13 days); cert dir /home/fire/.local/state/t5-sizing/certs; discovery :7484/cert-hash
+1796436226.092384 desk taskset[355171]: netphysd: binding UDP to 127.0.0.1 (Fly fly-global-services path)
+1796436226.098993 desk taskset[355171]: netphysd: node 41 (index 0 of 1) commits through nearest FDB via cluster file /home/fire/.local/state/t5-sizing/fdb.cluster
+1796436226.098993 desk taskset[355171]: netphysd: LEASE MODE node=41 ttl=3000ms renew=1000ms candidate zones=1
+1796436226.124763 desk taskset[355171]: netphysd: published routing endpoint node 41 -> 127.0.0.1:7483:7484
+1796436226.146078 desk taskset[355171]: netphysd: node 41 CLAIMED island zone=9013 (epoch=1, durable tick=0)
+1796436226.748305 desk taskset[355171]: netphysd: island zone=9013 resident MuJoCo world UP -- stepping per committed-op tick (cubes=16 epoch=1 tick=0 sha b0bfc6c94ca4)
+1796436226.748655 desk taskset[355171]: netphysd: serving WebTransport on udp 127.0.0.1:7483  islands=1  (fd 7)
+1796436228.888897 desk taskset[355171]: netphysd: island zone=9013 sim tick 64  awake=16  components=16  digest=bacc15b5fafcc13b
+1796436229.939845 desk taskset[355171]: netphysd: island zone=9013 sim tick 128  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436230.984418 desk taskset[355171]: netphysd: island zone=9013 sim tick 192  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436232.032068 desk taskset[355171]: netphysd: island zone=9013 sim tick 256  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436233.069131 desk taskset[355171]: netphysd: island zone=9013 sim tick 320  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436234.113463 desk taskset[355171]: netphysd: island zone=9013 sim tick 384  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436235.155609 desk taskset[355171]: netphysd: island zone=9013 sim tick 448  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436236.195233 desk taskset[355171]: netphysd: island zone=9013 sim tick 512  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436237.234793 desk taskset[355171]: netphysd: island zone=9013 sim tick 576  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436238.282945 desk taskset[355171]: netphysd: island zone=9013 sim tick 640  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436239.372578 desk taskset[355171]: netphysd: island zone=9013 sim tick 704  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436240.555954 desk taskset[355171]: netphysd: island zone=9013 sim tick 768  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436241.625004 desk taskset[355171]: netphysd: island zone=9013 sim tick 832  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436242.712463 desk taskset[355171]: netphysd: island zone=9013 sim tick 896  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436243.761183 desk taskset[355171]: netphysd: island zone=9013 sim tick 960  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436244.804506 desk taskset[355171]: netphysd: island zone=9013 sim tick 1024  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436245.844718 desk taskset[355171]: netphysd: island zone=9013 sim tick 1088  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436246.890481 desk taskset[355171]: netphysd: island zone=9013 sim tick 1152  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436247.933743 desk taskset[355171]: netphysd: island zone=9013 sim tick 1216  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436248.973145 desk taskset[355171]: netphysd: island zone=9013 sim tick 1280  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436250.011170 desk taskset[355171]: netphysd: island zone=9013 sim tick 1344  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436251.048370 desk taskset[355171]: netphysd: island zone=9013 sim tick 1408  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436252.090866 desk taskset[355171]: netphysd: island zone=9013 sim tick 1472  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436253.139685 desk taskset[355171]: netphysd: island zone=9013 sim tick 1536  awake=0  components=16  digest=b3f2bf53360d3c53
+1796436254.178431 desk taskset[355171]: netphysd: island zone=9013 sim tick 1600  awake=0  components=16  digest=b3f2bf53360d3c53

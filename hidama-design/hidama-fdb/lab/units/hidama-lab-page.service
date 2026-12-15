@@ -1,0 +1,14 @@
+[Unit]
+Description=hidama lab: the cube-sandbox page on 127.0.0.1:8080
+Documentation=https://github.com/V-Sekai-fire/hidama-fdb/tree/main/lab
+PartOf=hidama-lab.target
+
+[Service]
+Type=exec
+Slice=hidama-lab.slice
+ExecStart=%h/.local/state/hidama-lab/bin/node.sh page 0
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=hidama-lab.target

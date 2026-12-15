@@ -1,0 +1,13 @@
+// A KHR switch with several cases in a loop of 400 iterations: its default arm is guarded by a chain of
+// disequalities, which the depth-first search reads whole, so no choice point stays open and the heap is compacted.
+on start:
+  var n = 0
+  var rest = 0
+  while lt(n, 400):
+    switch n
+    | 100: log("one hundred")
+    | 200: log("two hundred")
+    | 300: log("three hundred")
+    | else: rest := add(rest, 1)
+    n := add(n, 1)
+  log("rest = {rest}")

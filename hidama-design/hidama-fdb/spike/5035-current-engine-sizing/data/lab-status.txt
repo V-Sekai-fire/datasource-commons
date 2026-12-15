@@ -1,0 +1,51 @@
+Using cluster file `/home/fire/.local/state/t5-sizing/fdb.cluster'.
+
+Configuration:
+  Redundancy mode        - double
+  Storage engine         - ssd-2
+  Log engine             - ssd-2
+  Coordinators           - 3
+  Usable Regions         - 1
+
+Cluster:
+  FoundationDB processes - 3
+  Zones                  - 3
+  Machines               - 3
+  Memory availability    - 8.0 GB per process on machine with least available
+  Retransmissions rate   - 8 Hz
+  Fault Tolerance        - 1 machines
+  Server time            - 12/05/26 02:28:56
+
+Data:
+  Replication health     - Healthy
+  Moving data            - 0.000 GB
+  Sum of key-value sizes - 11 MB
+  System keyspace sizes  - 0 MB
+  Disk space used        - 643 MB
+
+Operating space:
+  Storage server         - 404.6 GB free on most full server
+  Log server             - 404.6 GB free on most full server
+
+Workload:
+  Read rate              - 866 Hz
+  Write rate             - 402 Hz
+  Transactions started   - 203 Hz
+  Transactions committed - 31 Hz
+  Conflict rate          - 0 Hz
+
+Backup and DR:
+  Running backups        - 0
+  Running DRs            - 0
+
+Process performance details:
+  127.0.0.1:4501         ( 19% cpu;100% machine; 0.010 Gbps; 12% disk IO; 0.1 GB / 8.0 GB RAM  )
+  127.0.0.1:4502         ( 14% cpu;100% machine; 0.010 Gbps; 12% disk IO; 0.2 GB / 8.0 GB RAM  )
+  127.0.0.1:4503         ( 15% cpu;100% machine; 0.010 Gbps; 12% disk IO; 0.1 GB / 8.0 GB RAM  )
+
+Coordination servers:
+  127.0.0.1:4501  (reachable)
+  127.0.0.1:4502  (reachable)
+  127.0.0.1:4503  (reachable)
+
+Client time: 12/05/26 02:28:56

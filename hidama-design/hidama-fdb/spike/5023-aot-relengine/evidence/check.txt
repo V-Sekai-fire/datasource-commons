@@ -1,0 +1,16 @@
+== differential correctness + determinism ==
+query                                                    interp    aot       oracle    | rule-scans deser fact-reads
+--------------------------------------------------------------------------------------------------------
+ctype /index.html = text/html                            ok        ok        ok        |      2      1      2  PASS
+ctype /site/main.css = text/css                          ok        ok        ok        |      2      1      2  PASS
+ctype /archive.zip = {} (unknown ext absent, not null)   ok        ok        ok        |      2      1      2  PASS
+mime html = text/html (fact lookup)                      ok        ok        ok        |      1      0      1  PASS
+REBAC view: alice can_view docA (ALLOW via root)         ok        ok        ok        |      9      6      9  PASS
+REBAC view: bob can_view docA (DENY, absent)             ok        ok        ok        |      9      6      9  PASS
+REBAC guest: member(alice) = {admins,staff,everyone} (cy ok        ok        ok        |    559     32    561  PASS
+REBAC guest: can_read(alice) contains /secret (ALLOW)    ok        ok        ok        |    559     32    561  PASS
+REBAC guest: can_read(carol) excludes /secret (DENY)     ok        ok        ok        |     32     32     33  PASS
+recursion: reach(a) = {b,c,a} (transitive, terminates on ok        ok        ok        |     94     64     97  PASS
+recursion: reach(a,c) present (a->b->c)                  ok        ok        ok        |     94     64     97  PASS
+--------------------------------------------------------------------------------------------------------
+PASS: 11 queries, 0 failures (AOT == interpreted == Lean oracle, both bit-stable)

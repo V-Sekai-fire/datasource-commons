@@ -1,0 +1,43 @@
+1796443402.043852 desk systemd[379]: Stopping t5-netphysd.service - /usr/bin/taskset -c 6,7 /nix/store/idpcwkydxz34lh74df57lz3cnncpna6f-foundationdb-vsekai-netphysd-8.0.1/bin/netphysd...
+1796443402.045682 desk taskset[630842]: netphysd: shutting down (served=11 broadcasts=4926 peers=1)
+1796443402.138581 desk systemd[379]: Stopped t5-netphysd.service - /usr/bin/taskset -c 6,7 /nix/store/idpcwkydxz34lh74df57lz3cnncpna6f-foundationdb-vsekai-netphysd-8.0.1/bin/netphysd.
+1796443402.138741 desk systemd[379]: t5-netphysd.service: Consumed 31.003s CPU time, 276.9M memory peak, 0B memory swap peak.
+1796443402.301486 desk systemd[379]: Started t5-netphysd.service - /usr/bin/taskset -c 6,7 /nix/store/idpcwkydxz34lh74df57lz3cnncpna6f-foundationdb-vsekai-netphysd-8.0.1/bin/netphysd.
+1796443402.312750 desk taskset[631843]: netphysd: CA source = Bao-sourced seed (mounted secret, DeriveKeyPair) (root stable across rotations)
+1796443402.319630 desk taskset[631843]: netphysd: cert sha-256 (serverCertificateHashes, base64url) = AFRzuonQUPU5pOuUnqErfCA-H97J5EBCKWGZ3JV54nQ
+1796443402.319630 desk taskset[631843]: netphysd: leaf validity 1796443342 .. 1797566542 (13 days); cert dir /home/fire/.local/state/t5-sizing/certs; discovery :7484/cert-hash
+1796443402.319630 desk taskset[631843]: netphysd: binding UDP to 127.0.0.1 (Fly fly-global-services path)
+1796443402.325101 desk taskset[631843]: netphysd: node 41 (index 0 of 1) commits through nearest FDB via cluster file /home/fire/.local/state/t5-sizing/fdb.cluster
+1796443402.325101 desk taskset[631843]: netphysd: LEASE MODE node=41 ttl=3000ms renew=1000ms candidate zones=1
+1796443402.334476 desk taskset[631843]: netphysd: published routing endpoint node 41 -> 127.0.0.1:7483:7484
+1796443402.341546 desk taskset[631843]: netphysd: node 41 CLAIMED island zone=9032 (epoch=1, durable tick=0)
+1796443402.697711 desk taskset[631843]: netphysd: island zone=9032 resident MuJoCo world UP -- stepping per committed-op tick (cubes=20 epoch=1 tick=0 sha b0bfc6c94ca4)
+1796443402.697711 desk taskset[631843]: netphysd: serving WebTransport on udp 127.0.0.1:7483  islands=1  (fd 7)
+1796443404.266908 desk taskset[631843]: netphysd: island zone=9032 sim tick 64  awake=16  components=16  digest=bacc15b5fafcc13b
+1796443404.503528 desk taskset[631843]: netphysd: new peer 127.0.0.1:48175
+1796443404.518949 desk taskset[631843]: netphysd: RESET by player 1000 -> world re-init
+1796443404.518949 desk taskset[631843]: netphysd: op=4 gid=0 player=1000 -> COMMITTED
+1796443404.699139 desk taskset[631843]: netphysd: op=0 gid=1 player=1000 -> COMMITTED
+1796443404.808783 desk taskset[631843]: netphysd: op=0 gid=2 player=1000 -> COMMITTED
+1796443404.922788 desk taskset[631843]: netphysd: op=0 gid=3 player=1000 -> COMMITTED
+1796443405.042517 desk taskset[631843]: netphysd: op=0 gid=4 player=1000 -> COMMITTED
+1796443405.176943 desk taskset[631843]: netphysd: op=0 gid=5 player=1000 -> COMMITTED
+1796443405.285693 desk taskset[631843]: netphysd: op=0 gid=6 player=1000 -> COMMITTED
+1796443405.379026 desk taskset[631843]: netphysd: op=0 gid=7 player=1000 -> COMMITTED
+1796443405.456700 desk taskset[631843]: netphysd: op=0 gid=8 player=1000 -> COMMITTED
+1796443405.547699 desk taskset[631843]: netphysd: op=0 gid=9 player=1000 -> COMMITTED
+1796443405.646119 desk taskset[631843]: netphysd: op=0 gid=10 player=1000 -> COMMITTED
+1796443405.745879 desk taskset[631843]: netphysd: op=0 gid=11 player=1000 -> COMMITTED
+1796443405.853400 desk taskset[631843]: netphysd: op=0 gid=12 player=1000 -> COMMITTED
+1796443405.953265 desk taskset[631843]: netphysd: op=0 gid=13 player=1000 -> COMMITTED
+1796443406.060626 desk taskset[631843]: netphysd: op=0 gid=14 player=1000 -> COMMITTED
+1796443406.164396 desk taskset[631843]: netphysd: op=0 gid=15 player=1000 -> COMMITTED
+1796443406.267144 desk taskset[631843]: netphysd: op=0 gid=16 player=1000 -> COMMITTED
+1796443406.377535 desk taskset[631843]: netphysd: op=0 gid=17 player=1000 -> COMMITTED
+1796443406.498642 desk taskset[631843]: netphysd: op=0 gid=18 player=1000 -> COMMITTED
+1796443406.600996 desk taskset[631843]: netphysd: op=0 gid=19 player=1000 -> COMMITTED
+1796443406.705962 desk taskset[631843]: netphysd: op=0 gid=20 player=1000 -> COMMITTED
+1796443409.437730 desk taskset[631843]: netphysd: island zone=9032 sim tick 128  awake=20  components=16  digest=df7f86e93a661bb9
+1796443415.746667 desk taskset[631843]: netphysd: island zone=9032 sim tick 192  awake=20  components=11  digest=98459d9576e3714d
+1796443421.809863 desk taskset[631843]: netphysd: island zone=9032 sim tick 256  awake=20  components=10  digest=ba49cef9e06b50fe
+1796443428.061519 desk taskset[631843]: netphysd: island zone=9032 sim tick 320  awake=20  components=9  digest=46678fee0c1a98f4

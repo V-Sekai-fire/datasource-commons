@@ -1,0 +1,1 @@
+etnf-golden PASS: 64 rows decode, re-encode, and round-trip the ETNF store; all 800 single-bit flips of row 0 caught
