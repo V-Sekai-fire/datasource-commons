@@ -19,7 +19,7 @@ namespace netphys {
 namespace keys {
 
 // Authority tag bytes (the first key byte). The world-authority tags 2/4/5/9/10/11 live in
-// HidamaWt / NetphysCore; Stage C adds the island-lease directory and its state-tick CAS counter:
+// NetphysCore; Stage C adds the island-lease directory and its state-tick CAS counter:
 //   LEASE_TAG       authKey(LEASE_TAG, zone, 0)       -> (owner, epoch, expiry_hlc)  -- lease + routing
 //   LEASE_STATE_TAG authKey(LEASE_STATE_TAG, zone, 0) -> u64 committed tick          -- the no-double-apply CAS
 inline constexpr uint8_t LEASE_TAG = 12;
@@ -48,7 +48,7 @@ inline constexpr uint8_t GHOST_OPS_TAG = 15;
 inline constexpr uint8_t NODE_TAG = 16;
 inline constexpr uint8_t CENTROID_TAG = 17;
 
-// Authority key (spec/Hidama + netphys_gen.py; HidamaWt.cpp:44-76): tag byte, big-endian zone, big-endian
+// Authority key (spec/Hidama + netphys_gen.py): tag byte, big-endian zone, big-endian
 // gid. 9 bytes.
 inline std::string authKey(uint8_t p_tag, uint32_t p_zone, uint32_t p_gid) {
 	std::string key(9, '\0');

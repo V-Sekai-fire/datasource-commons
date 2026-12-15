@@ -9,7 +9,7 @@ if [ "$#" -eq 0 ]; then
   echo "usage: $0 ARCHIVE..." >&2
   exit 2
 fi
-pattern='NetphysServer|NetphysCompute|HidamaWt|FlowQuicUdp|FlowRVStore|RelEngine|(^|[^[:alnum:]_])fz_|fz::|netphys::'
+pattern='NetphysServer|NetphysCompute|FlowRVStore|RelEngine|(^|[^[:alnum:]_])fz_|fz::|netphys::'
 
 symbols=$(mktemp)
 trap 'rm -f "$symbols"' EXIT

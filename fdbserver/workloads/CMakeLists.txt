@@ -22,7 +22,7 @@ target_link_libraries(fdbserver_workloads PRIVATE
   fdbserver_resolver
   fdbserver_storageserver
   fdbserver_mocks3
-  fz_ca    # spike 5014: HidamaWt in-sim CA + QUIC (headers propagate PUBLIC from these targets)
+  fz_ca    # NetphysServer in-sim CA + QUIC (headers propagate PUBLIC from these targets)
   fz_quic
   netphys) # Plan I Stage 2: the ONE sanctioned place libnetphys meets fdbserver internals (the gate)
 

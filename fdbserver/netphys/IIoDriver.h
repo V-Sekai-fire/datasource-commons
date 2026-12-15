@@ -30,7 +30,7 @@
  *   recvfrom-equiv (udp_poll) -> fz_quic_incoming -> take_datagram -> app/authority -> send_datagram
  *   -> fz_quic_prepare -> udp_send, then next_wake -> the deadline the loop sleeps until.
  * Two drivers implement IIoDriver + own their loop:
- *   - gate (Sim2):  wraps a Flow `IUDPSocket` (reuse FlowQuicUdp.cpp sendTo/receiveFrom), now_us from
+ *   - gate (Sim2):  wraps a Flow `IUDPSocket` (sendTo/receiveFrom), now_us from
  *                   the sim logical clock, entropy from `deterministicRandom()`. Bit-identical under
  *                   BUGGIFY. The loop is the workload's co_await pump (drain-into-queue per round).
  *   - prod (POSIX): socket/bind/recvfrom/sendto on :7443, now_us from clock_gettime(CLOCK_MONOTONIC),
@@ -53,8 +53,8 @@ public:
 	// sim logical-us (reproducible per seed). Prod: clock_gettime(CLOCK_MONOTONIC) scaled to us.
 	virtual uint64_t now_us() = 0;
 
-	// Seed the fz TLS entropy pool. Called at init until fz_entropy_pool_left() is topped up, matching
-	// HidamaWt::feedEntropy. Gate: bytes from deterministicRandom(). Prod: bytes from getrandom().
+	// Seed the fz TLS entropy pool. Called at init until fz_entropy_pool_left() is topped up.
+	// Gate: bytes from deterministicRandom(). Prod: bytes from getrandom().
 	virtual void entropy_feed(const uint8_t* p_bytes, size_t p_count) = 0;
 
 	// The entropy SOURCE for the guest's getrandom() syscall (the carved FlowRV Linux bridge, FlowRV.h).
