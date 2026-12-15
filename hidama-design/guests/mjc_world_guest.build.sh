@@ -15,7 +15,8 @@
 # Expected: ELF64 RISC-V, RVC + double-float ABI (flags 0x5), ~5.3 MiB (toolchain-dependent sha).
 set -euo pipefail
 DEMO="${DEMO:?set DEMO to an interactor-mujoco-sandbox-demo checkout}"
-BIN="$DEMO/tools/toolchain/.pixi/envs/default/bin"
+# GUEST_TOOLCHAIN_BIN: a directory with clang 23, ld.lld and llvm-readelf in place of the pixi env (.#mujoco-guest).
+BIN="${GUEST_TOOLCHAIN_BIN:-$DEMO/tools/toolchain/.pixi/envs/default/bin}"
 SYSROOT="$DEMO/third_party/riscv64-sysroot/sysroot"
 GCCLIB="$SYSROOT/lib/gcc-cross/14"
 MJINC="$DEMO/third_party/riscv64-mujoco/include"
