@@ -1,7 +1,7 @@
 name: netphys
 
 # Builds netphysd and runs every netphys gate that needs no live FoundationDB, on each PR and push to main.
-# magic-nix-cache keeps the store paths built here in the GitHub Actions cache.
+# The v-sekai-fire Cachix cache keeps the store paths built here (pushes need CACHIX_AUTH_TOKEN).
 
 on:
   pull_request:
@@ -55,11 +55,11 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Nix store cache (GitHub Actions cache)
-        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
-          use-flakehub: false
-          diagnostic-endpoint: ""
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
       - name: libfdb_c does not depend on netphys sources
         run: |
@@ -155,11 +155,11 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Nix store cache (GitHub Actions cache)
-        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
-          use-flakehub: false
-          diagnostic-endpoint: ""
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
       - name: Build the netphys tools (.#netphys-tools)
         run: nix build --print-build-logs '.#netphys-tools' -o result-tools
@@ -207,63 +207,49 @@ jobs:
         timeout-minutes: 5
         run: result-loadclient/bin/netphys_loadclient self-test
 
-      - name: Restore the resident MuJoCo guest ELF
-        id: resident-guest
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: resident-guest/mjc_world_guest.elf
-          key: resident-guest-${{ hashFiles('scripts/build-resident-guest.sh', 'guests/mjc_world_guest.c', 'guests/mjc_world_guest.build.sh', 'include/netphys/netphys_motion_sample.h', 'include/netphys/netphys_hand_track.h', 'include/netphys/netphys_rotation_codes.h') }}
-
-      - name: Install pixi
-        if: steps.resident-guest.outputs.cache-hit != 'true'
-        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
-        with:
-          run-install: false
-
-      - name: Build the resident MuJoCo guest ELF
-        if: steps.resident-guest.outputs.cache-hit != 'true'
-        run: bash scripts/build-resident-guest.sh resident-guest/mjc_world_guest.elf
+      - name: Build the resident MuJoCo guest ELF (.#mujoco-guest)
+        run: nix build --print-build-logs '.#mujoco-guest' -o result-guest
 
       - name: resident_proof determinism (double run, bit-identical per-tick digests)
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf determinism
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf determinism
 
       - name: resident_proof broadcast (a tick's frames come from memory and dead-reckon onto the island's path)
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf broadcast
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf broadcast
 
       - name: resident_proof hold lease (a released or silent hold lets its cube fall)
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf holdlease
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf holdlease
 
       - name: resident_proof release (a RELEASE hands back the controls with the hold)
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf release
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf release
 
       - name: resident_proof throw (a throw leaves the hand at the velocity its pushes carry)
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf throw
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf throw
 
       # Runs even when a step above failed, so one run reports every resident gate.
       - name: resident_proof holdsample (a thinned hand stream drives the cube along the every-tick path)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf holdsample
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf holdsample
 
       - name: resident_proof holdfeed (netphysd feeds each push as a sample; a ghost replays it and takes over)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf holdfeed
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf holdfeed
 
       - name: resident_proof spin (a prop's frame carries its angular velocity)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf spin
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf spin
 
       - name: resident_proof holdinsolver (a knock on a held cube decays over ticks; the cube follows the hand)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
-        run: result-tools/bin/resident_proof resident-guest/mjc_world_guest.elf holdinsolver
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf holdinsolver
 
       # Last, and run even when a step above failed, so one run reports the feed's gate and the resident ones.
       - name: space_feed_proof
@@ -278,12 +264,22 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
 
-      # hidama-fdb/ came in by subtree with its own formatting, which this gate never covered.
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      # The clang-format hook of .pre-commit-config.yaml (outside third_party and hidama-fdb), with prek and
+      # clang-format 19 from the flake.
       - name: clang-format 19 changes no C or C++ file outside third_party and hidama-fdb
-        run: |
-          sudo apt-get install -y clang-format-19
-          git ls-files -z -- '*.c' '*.h' '*.cpp' '*.hpp' ':(exclude)third_party' ':(exclude)hidama-fdb' | xargs -0 -r clang-format-19 -i
-          git diff --exit-code
+        run: nix develop .#format --command prek run --all-files --show-diff-on-failure clang-format
 
   account-names:
     name: account-names
