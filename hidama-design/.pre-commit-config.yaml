@@ -1,0 +1,11 @@
+repos:
+-   repo: local
+    hooks:
+    # clang-format-19 comes from the flake (nix develop .#format). third_party/ and hidama-fdb/ (folded in by
+    # subtree with its own formatting) are not covered.
+    - id: clang-format
+      name: clang-format
+      entry: clang-format-19 -i
+      language: system
+      types_or: [c, c++]
+      exclude: ^(third_party|hidama-fdb)/

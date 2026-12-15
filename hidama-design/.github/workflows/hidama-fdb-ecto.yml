@@ -6,18 +6,15 @@ name: hidama-fdb-ecto
 on:
   push:
     branches: [main]
-    paths: ["hidama-fdb/adapters/**", "hidama-fdb/domain/spec/corpus/**", ".github/workflows/hidama-fdb-ecto.yml"]
+    paths: ["hidama-fdb/adapters/**", "hidama-fdb/domain/spec/corpus/**", ".github/workflows/hidama-fdb-ecto.yml", "flake.nix", "flake.lock"]
   pull_request:
-    paths: ["hidama-fdb/adapters/**", "hidama-fdb/domain/spec/corpus/**", ".github/workflows/hidama-fdb-ecto.yml"]
+    paths: ["hidama-fdb/adapters/**", "hidama-fdb/domain/spec/corpus/**", ".github/workflows/hidama-fdb-ecto.yml", "flake.nix", "flake.lock"]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  OTP_VERSION: "27"
-  ELIXIR_VERSION: "1.18"
-
+# OTP 27 and Elixir 1.18 come from the root flake's ecto shell.
 jobs:
   driver:
     runs-on: ubuntu-24.04
@@ -25,12 +22,20 @@ jobs:
     defaults:
       run:
         working-directory: hidama-fdb/adapters/driver
+        shell: nix develop ../../..#ecto --command bash -eo pipefail {0}
     steps:
       - uses: actions/checkout@v4
-      - uses: erlef/setup-beam@v1
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
         with:
-          otp-version: ${{ env.OTP_VERSION }}
-          elixir-version: ${{ env.ELIXIR_VERSION }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
       # Expected failures are {:error, reason} values in this workspace; nothing is trapped.
       - name: No error trapping in lib
         run: |
@@ -48,19 +53,27 @@ jobs:
     defaults:
       run:
         working-directory: hidama-fdb/adapters/stub
+        shell: nix develop ../../..#ecto --command bash -eo pipefail {0}
     steps:
       - uses: actions/checkout@v4
-      - uses: erlef/setup-beam@v1
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
         with:
-          otp-version: ${{ env.OTP_VERSION }}
-          elixir-version: ${{ env.ELIXIR_VERSION }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
       # The rocksdb NIF builds RocksDB from source with cmake (about ten minutes), so keep the build.
       - uses: actions/cache@v4
         with:
           path: |
             hidama-fdb/adapters/stub/deps
             hidama-fdb/adapters/stub/_build
-          key: stub-${{ runner.os }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('hidama-fdb/adapters/stub/mix.lock') }}
+          key: stub-${{ runner.os }}-otp27-elixir1.18-${{ hashFiles('hidama-fdb/adapters/stub/mix.lock') }}
       - run: mix local.hex --force && mix local.rebar --force && mix deps.get
       - name: The stub's storage order, restart and golden wire vectors over HTTP/3
         run: mix test
@@ -82,18 +95,26 @@ jobs:
     defaults:
       run:
         working-directory: hidama-fdb/adapters/parity
+        shell: nix develop ../../..#ecto --command bash -eo pipefail {0}
     steps:
       - uses: actions/checkout@v4
-      - uses: erlef/setup-beam@v1
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
         with:
-          otp-version: ${{ env.OTP_VERSION }}
-          elixir-version: ${{ env.ELIXIR_VERSION }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - uses: actions/cache@v4
         with:
           path: |
             hidama-fdb/adapters/parity/deps
             hidama-fdb/adapters/parity/_build
-          key: parity-${{ runner.os }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('hidama-fdb/adapters/parity/mix.lock') }}
+          key: parity-${{ runner.os }}-otp27-elixir1.18-${{ hashFiles('hidama-fdb/adapters/parity/mix.lock') }}
       - run: mix local.hex --force && mix local.rebar --force && mix deps.get
       # A failing test is a result, not a step failure; the ratchet judges the results file.
       - name: Ecto's suites on PostgreSQL

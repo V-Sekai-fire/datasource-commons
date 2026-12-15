@@ -27,8 +27,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
       # The failover standby is a replica; "ghost" is retired across the model. This gate keeps it from
       # creeping back. Scoped to the model, so Zone.lean's AOI ghost rows and the lab's standbys are untouched.
       - name: The failover model uses "replica", not the retired "ghost"
@@ -63,8 +72,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - name: Build the witness executables
         run: nix develop --command bash -lc 'cd domain/spec && lake build flowrv-witnesses flowrv-smp-witnesses flowrv-rvwmo-witnesses relengine-witnesses'
       - name: FlowRV witnesses
@@ -88,12 +106,28 @@ jobs:
         timeout-minutes: 15
         run: nix develop --command bash -lc 'cd domain/spec && lake exe takeover-witnesses'
 
-  # The local lab (lab/): its scripts pass shellcheck and its systemd user units verify. Neither
-  # needs the flake, so this job uses the runner's own shellcheck and systemd.
+  # The local lab (lab/): its scripts pass shellcheck and its systemd user units verify.
   lab:
     runs-on: ubuntu-latest
+    # shellcheck, node and systemd-analyze from the root flake's lab shell (the job runs in hidama-fdb/).
+    # A job's defaults.run replaces the workflow's, so working-directory is repeated here.
+    defaults:
+      run:
+        working-directory: hidama-fdb
+        shell: nix develop ..#lab --command bash -eo pipefail {0}
     steps:
       - uses: actions/checkout@v4
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - name: Keep Windows account names out of the repository
         run: |
           # The repository is public and a Windows profile path names an account, so scripts find such
@@ -210,7 +244,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: DeterminateSystems/nix-installer-action@main
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - name: Blocklist the FoundationDB Python binding
         run: python3 .github/scripts/check-no-fdb-python-binding.py
       - name: nix flake check

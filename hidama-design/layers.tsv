@@ -14,6 +14,7 @@ path	owner
 .github/workflows/netphysd-release.yml	server
 .github/workflows/reuse.yml	server
 .gitignore	server
+.pre-commit-config.yaml	server
 AGENTS.md	server
 CMakeLists.txt	server
 LICENSE	server
@@ -52,7 +53,6 @@ include/netphys/netphys_motion_sample.h	server
 include/netphys/netphys_rotation_codes.h	server
 layers.tsv	server
 layers_allowlist.tsv	server
-scripts/build-resident-guest.sh	server
 scripts/check_netphys_layers.py	server
 scripts/check_netphys_vendor_names.py	server
 scripts/layers_selftest/allowlist.tsv	server
