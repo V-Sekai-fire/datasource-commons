@@ -11,7 +11,7 @@
  *
  * STATUS: Plan I Stage 5/6 — the prod server loop. `main` mints the real-clock fz_ca leaf (its SHA-256
  * base64url is printed for serverCertificateHashes pinning), connects libfdb_c to the co-located cube
- * cluster, loads the content-addressed MuJoCo guest ELF out of FDB and steps the real world on the
+ * cluster, loads the content-addressed physics guest ELF out of FDB and steps the real world on the
  * carved FlowRV interpreter, then runs the single-threaded epoll loop: one fz_quic server engine per
  * browser peer (demuxed by source address), inbound GRAB/TAKE/RELEASE/RESET datagrams routed through
  * `netphys::rebacApply` over the prod CTask seam to serializable libfdb_c commits, and the per-cube
@@ -594,7 +594,7 @@ bool mintLeaves(fz_ca* ca, int64_t now, int64_t seconds, const std::string& cert
 	return true;
 }
 
-// ---- one authoritative island: a resident MuJoCo world on its own zone -----------------------------
+// ---- one authoritative island: a resident physics world on its own zone -----------------------------
 // Stage B generalizes netphysd from a single world to N independent islands on one node. Each Island
 // bundles its own NetphysCore (one guest VM, one 64 Hz sim) with the resident per-tick state that used
 // to live as loop locals. Islands are keyed by zone: a distinct zone is a distinct keyspace partition
@@ -982,11 +982,11 @@ int main(int argc, char** argv) {
 	             nodeCount,
 	             clusterFile.empty() ? "(default)" : clusterFile.c_str());
 
-	// 5. load the content-addressed MuJoCo guest ELF out of FDB and START the RESIDENT world on the carved
+	// 5. load the content-addressed physics guest ELF out of FDB and START the RESIDENT world on the carved
 	//    FlowRV interpreter: the guest holds mjModel+mjData across ticks and is driven per tick by the
 	//    committed authority inputs (step 6). This REPLACES the old one-shot batch step -- the world is now
 	//    real interactive physics (thrown cubes COLLIDE), not an authority-transform overwrite.
-	// Stage B: one resident MuJoCo world per island (keyed by zone), each on its own NetphysCore. They
+	// Stage B: one resident physics world per island (keyed by zone), each on its own NetphysCore. They
 	// share the single libfdb_c connection and the one epoll loop; each loads the SAME content-addressed
 	// guest ELF from the SAME deterministic initial state, so a fresh island is bit-identical to any
 	// other until the clients' committed authority inputs diverge them. A single-zone list builds exactly
@@ -1069,7 +1069,7 @@ int main(int argc, char** argv) {
 		island.chain = netphys::IslandTickChain{ epoch, tick, std::nullopt };
 		island.lastSimTickUs = ioDriver.now_us() - netphys::TICK_PERIOD_US; // fire the first sim tick promptly
 		std::fprintf(stderr,
-		             "netphysd: island zone=%u resident MuJoCo world %s (cubes=%u epoch=%llu tick=%llu sha %.12s)\n",
+		             "netphysd: island zone=%u resident physics world %s (cubes=%u epoch=%llu tick=%llu sha %.12s)\n",
 		             z,
 		             island.worldUp ? "UP -- stepping per committed-op tick" : "FAILED to load",
 		             island.cubeCount,
@@ -2026,7 +2026,7 @@ int main(int argc, char** argv) {
 		// scatter. Authority (above) stays the sole gate on what becomes an input.
 		//
 		// PER-ISLAND cost scaling is the GUEST's job: asleep islands have their contacts disabled and are
-		// pinned, so mj_step cost tracks the awake islands. netphysd just drives one step per tick and lets
+		// pinned, so the step cost tracks the awake islands. netphysd just drives one step per tick and lets
 		// that per-island mechanism bound the cost -- it deliberately does NOT add a world-level
 		// all-islands-asleep shortcut. Only cubes AWAKE this tick had their pose change, so only their
 		// transforms are written + broadcast (asleep cubes keep the transform written when they last moved);

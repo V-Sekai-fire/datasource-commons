@@ -1,4 +1,4 @@
-// resident_proof.cpp -- the STANDALONE determinism/physics proof harness for the resident MuJoCo guest.
+// resident_proof.cpp -- the STANDALONE determinism/physics proof harness for the resident physics guest.
 //
 // It drives the REAL content-addressed guest ELF through the REAL carved FlowRV interpreter (FlowRV.h,
 // header-only) over the SAME per-tick NETPHYS_TICK protocol netphysd and the fdbserver gate use --
@@ -347,7 +347,7 @@ static bool scriptOps(const std::string& scn,
 	} else if (scn == "grabstress") {
 		// adversarial grab/drag/release: hammer the held-cube ingest with the inputs that crashed the live
 		// server -- a ZERO quaternion (degenerate), far/extreme targets -- interleaved with valid drags and
-		// periodic releases. The guest must hold the cube and NEVER fault mj_step.
+		// periodic releases. The guest must hold the cube and NEVER fault its step.
 		maxTicks = 400;
 		if (tick == 0) {
 			reset(2, 2);
