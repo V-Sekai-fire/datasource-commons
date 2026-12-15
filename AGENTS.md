@@ -122,7 +122,8 @@ is Mozilla-based, tabs for indentation, 120-column limit. Fork deltas:
 - Sentence-case imperative subjects; **no** conventional-commit prefixes (`feat:`/`fix:`/`docs:`) and
   **no** component: prefixes. **No AI/Claude attribution lines.** Use plain `git` (not wrapper tooling
   that stamps attribution).
-- `main` requires a PR (release branches get cherry-picks — see inherited Branching).
+- Commit and push straight to `main`; no PR is required (release branches get cherry-picks — see inherited
+  Branching).
 - Push over an OpenBao-minted GitHub App token — never paste the token; redact `://[^@]*@` from any
   logged URL. Recipe (cert path is per-desk): cert-login to the local Bao, read
   `github/token org_name=V-Sekai-fire`, then push over https embedding the token as `x-access-token`.
@@ -302,7 +303,7 @@ Unless you have specific instructions to the contrary, when asked to review code
 
 ## Branching
 
-PRs target `main`. Release branches receive cherry-picks rather than direct PRs — don't open backport PRs without confirming first.
+Work lands on `main`, pushed directly or through a PR. Release branches receive cherry-picks rather than direct PRs — don't open backport PRs without confirming first.
 
 ## Design Docs
 
