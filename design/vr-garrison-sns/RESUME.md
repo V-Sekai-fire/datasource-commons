@@ -8,13 +8,13 @@ required lives only in an agent's memory or in `/home`.
 
 - **Repo:** `V-Sekai-fire/datasource-foundationdb-layers` (the FDB 8.0 fork; it already holds netphysd).
   This repo is now the **full-stack VR Garrison SNS monorepo**.
-- **Branch:** `dev/godot-mainloop-guestrv` (pushed). It carries the whole monorepo consolidation **plus**
-  the Godot-as-GuestRV first slice. **Nothing is merged — never merge; the operator does that.**
+- **Branch:** `main`. The operator had `dev/godot-mainloop-guestrv` (the whole monorepo consolidation **plus**
+  the Godot-as-GuestRV first slice) merged into `main` on 2026-12-15 and kept only `main`.
 - **The full plan:** [`PLAN.md`](./PLAN.md) beside this file (the VR Garrison SNS AGENTS.md: context, the
   29 locked decisions, Step 0, the backlog). The sections below are the delta since that plan plus the
   live state.
 - Staging clone on the drive (if resuming on this same Linux desk): `/mnt/fire/5-repository/fdb-monorepo`.
-  On another machine, just clone the branch.
+  On another machine, just clone `main`.
 
 ## Monorepo layout (vendored with git-subrepo)
 
@@ -28,7 +28,7 @@ required lives only in an agent's memory or in `/home`.
 - The build fileset (`flake.nix`) excludes the vendored trees, so `fdbserver`/`libfdb_c` derivation hashes
   stay steady against the base repo (Cachix can serve them; no 300 MB engine copy into the build).
 
-## DONE (committed + pushed on the branch)
+## DONE (committed, merged into `main`)
 
 1. Monorepo consolidation (the subrepo clones + fold-ins + CI skips above).
 2. Dev shell gained the **pinned LLVM-21** rv64imac guest toolchain (clang-unwrapped + lld + bintools,
@@ -47,7 +47,7 @@ required lives only in an agent's memory or in `/home`.
 
 ## GATE — passed 2026-12-15 (the slice's "done" gate)
 
-**The BUGGIFY determinism gate passed** on the branch head `7605721`, with the guest ELFs committed there and
+**The BUGGIFY determinism gate passed** at `7605721`, with the guest ELFs committed there and
 `/nix/store/4slsazihakfkml0z8rk52ws661bbzjas-foundationdb-vsekai-fdbserver-8.0.1` (`.#fdbserver`, built
 before the guest commit; the guest needs no host change, op 32 included). Each run was `-b on`:
 
@@ -122,7 +122,8 @@ host-emulated mutable POSIX filesystem (least reliable); the full OCI runtime sp
   component prefixes; **no AI/Claude attribution lines** (repo AGENTS.md overrides any session reminder).
 - Push over an **OpenBao-minted GitHub App token** (`bao-mint-github --owner V-Sekai-fire --token-only`),
   embedded as `x-access-token` in the push URL; **never paste/print the token**; redact `://[^@]*@`.
-- **`main` requires a PR; Claude never merges.** Branches are review surfaces.
+- **`main` requires a PR** (merge commits only, through the merge queue). Agents merge only when the operator
+  asks (he asked on 2026-12-15 to fold this branch in). Branches are review surfaces.
 - The drive `/mnt/fire` travels (ZFS pool `FIRE202610` on a removable disk) — nothing the work needs may
   live only off it, which is why this is parked in the repo.
 - `nix develop` / `nix build` / the BUGGIFY gate are the only gates (decision 11). Long builds as
