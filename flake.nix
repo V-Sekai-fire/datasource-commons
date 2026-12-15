@@ -81,6 +81,8 @@
           ./hidama-design
           ./tools
           ./packaging/fly
+          # tidepool-fire builds apart from the tree, against .#fdb-runtime.
+          ./tidepool-fire
         ]
       );
       fdbSource = pkgs.lib.fileset.toSource {
@@ -329,6 +331,16 @@
         pname = "fdb-runtime-probe";
         version = "8.0.1";
         src = ./packaging/fdb-runtime/probe;
+        nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
+        buildInputs = [ self.packages.${system}.fdb-runtime ];
+      };
+
+      # .#tidepool-fire — the MMO server challenge's game (Tidepool) as a FoundationDB layer of single-threaded Flow
+      # processes (design/tidepool-fire/PLAN.md), built apart from the tree against .#fdb-runtime.
+      tidepoolFire = pkgs.stdenv.mkDerivation {
+        pname = "tidepool-fire";
+        version = "0.1.0";
+        src = ./tidepool-fire;
         nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
         buildInputs = [ self.packages.${system}.fdb-runtime ];
       };
@@ -986,6 +998,7 @@ EOF
         fdb-runtime = fdbRuntime;
         fdb-runtime-asan = fdbRuntimeAsan;
         fdb-runtime-probe = fdbRuntimeProbe;
+        tidepool-fire = tidepoolFire;
         fdb-runtime-asan-probe = fdbRuntimeAsanProbe;
         store-tuple-fdbclient-match = storeTupleFdbclientMatch;
         fdbserver-lib = fdbServerLib;
