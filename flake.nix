@@ -72,6 +72,15 @@
           ./packaging/fdb-runtime
           ./packaging/fdbserver-lib
           ./packaging/netphys-flow
+          # Vendored subrepo trees + folded-in deploy config: no build step reads them, so keeping them
+          # out of src holds every derivation hash (and its Cachix entry) steady against the base repo —
+          # the monorepo's fdbserver/libfdb_c keep substituting instead of recompiling 300 MB+ of engine.
+          ./engine
+          ./client
+          ./guests
+          ./hidama-design
+          ./tools
+          ./packaging/fly
         ]
       );
       fdbSource = pkgs.lib.fileset.toSource {
