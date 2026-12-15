@@ -823,6 +823,23 @@ EOF
         '';
       };
 
+      # clang-format pinned at 19, the major the tree is formatted with, under the name the prek hook calls, so
+      # the dev shell's LLVM 21 clang-format (earlier on its PATH) never formats the tree.
+      clangFormat19 = pkgs.writeShellScriptBin "clang-format-19" ''
+        exec ${pkgs.llvmPackages_19.clang-tools}/bin/clang-format "$@"
+      '';
+
+      # The prek hooks of .pre-commit-config.yaml with their system tools, for CI and the desk alike:
+      #   nix develop .#format --command prek run --all-files
+      formatShell = pkgs.mkShell {
+        name = "fdb-format";
+        packages = [
+          pkgs.prek
+          pkgs.git
+          clangFormat19
+        ];
+      };
+
       # Fast incremental dev loop. Same toolchain and inputs as `fdb` (inputsFrom pulls in its
       # stdenv gcc-16, cmake/ninja/pkg-config/git/which/dotnet-sdk_9/python-with-jinja2, and
       # openssl/lz4/zlib/jemalloc with their NIX_CFLAGS_COMPILE), so a `ninja` build in the shell
@@ -845,6 +862,8 @@ EOF
           pkgs.llvmPackages_21.clang-unwrapped
           pkgs.llvmPackages_21.lld
           pkgs.llvmPackages_21.bintools-unwrapped
+          pkgs.prek
+          clangFormat19
         ];
 
         DOTNET_CLI_TELEMETRY_OPTOUT = "1";
@@ -956,7 +975,10 @@ EOF
         '';
       };
 
-      devShells.${system}.default = devShell;
+      devShells.${system} = {
+        default = devShell;
+        format = formatShell;
+      };
 
       # hidamaPaths as paths relative to the root, for .github/scripts/check_library_leaves_out_hidama.py.
       lib.hidamaPaths = map (path: pkgs.lib.path.removePrefix ./. path) hidamaPaths;

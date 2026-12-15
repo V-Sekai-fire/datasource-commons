@@ -103,7 +103,9 @@ header names the commit they came from. casync's pure parts (chunker, caibx, SHA
 ## Fork code conventions (on top of the inherited ones)
 
 Inherited clang-format/clang-tidy and naming apply (CI: `.github/workflows/format.yml` runs
-clang-format-19, `.github/workflows/tidy.yml` runs clang-tidy; both **skip `contrib/`**). `.clang-format`
+clang-format-19, `.github/workflows/tidy.yml` runs clang-tidy; both **skip `contrib/`**). Run the format check
+locally as CI does: `nix develop .#format --command prek run --all-files .:clang-format` (the hook is in
+`.pre-commit-config.yaml`; `prek install` runs it on commit). `.clang-format`
 is Mozilla-based, tabs for indentation, 120-column limit. Fork deltas:
 
 - **No `auto`** — spell the type out. The sole exception is the FDB-mandated
