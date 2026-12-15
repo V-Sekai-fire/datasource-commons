@@ -9,8 +9,8 @@ netphysd, the hidama server, and the code that composes the layers:
 - `workloads/`, `guests/`: the FoundationDB simulation workloads and the guests they load. They build
   inside fdbserver, so this repository carries them but does not build them yet.
 - `third_party/`: hidama-logic-store, hidama-logic-language, hidama-island, hidama-flowrv and hidama-wt,
-  vendored with `git subtree --squash`. CI checks each tree against its upstream at the commit its squash
-  names, and that the store copies nested in the language and island trees are the same tree.
+  vendored as git subrepos that track `main`. CI checks each tree against its upstream at the commit its
+  `.gitrepo` pins, and that the store copies nested in the language and island trees are the same tree.
 
 `nix build .#netphysd` builds against the libfdb_c of the FoundationDB fork, the flake's one input. The
 `netphys` workflow runs every gate that needs no live cluster.

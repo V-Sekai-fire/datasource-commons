@@ -9,7 +9,7 @@ netphysd, the hidama server, and the code that composes the layers: `src/netphys
 This is the only repository that may include several layers. It builds against the libfdb_c of the FoundationDB fork, the flake's one input.
 
 ### Publishing
-Until the fork cut, this repository is published from V-Sekai-fire/datasource-foundationdb by `git subtree split` of the fork's hidama layout. The split tooling is `extract.py` and `sync.py` on the desk that holds the layout branch. A change made directly in this repository must also be made in that layout before the next sync, or the sync loses it. This repository has no merge queue and no required status checks.
+This repository is the source. V-Sekai-fire/datasource-foundationdb-layers, the FoundationDB fork, vendors it as a git subrepo at `hidama-design/` that tracks `main`. Make a change here; after its PR merges, bring it into the fork with `git subrepo pull hidama-design` and merge that PR with a merge commit, never a squash. Never edit `hidama-design/` in the fork in place. This repository has no merge queue and no required status checks.
 
 ### The layer rule
 Only this repository composes several layers. A layer file includes only its own files and hidama-logic-store. `scripts/check_netphys_layers.py` enforces this from `layers.tsv`, and `layers_allowlist.tsv` lists the violations on main: never add a line, and delete a line in the PR that fixes it.
@@ -41,7 +41,7 @@ The layer check lists untracked files, so after a local run of these steps it fa
 
 ### Generated files
 - `flake.lock`: names the fork commit that `flake.nix` names, and the nixpkgs that commit locks. When `flake.nix` moves to a new fork commit, the lock needs the new `narHash` and `lastModified` of the fork and that commit's own nixpkgs node, or both nix jobs fail. `split/narhash.py REPO REV` on the desk computes the `narHash` from the git tree. Land a lock change through a PR, and check that its CI log has no "creating lock file" or "updating lock file" line.
-- `layers.tsv`: the sync writes it from the file list. Add a row for every new file, as the layout does; never leave a file without an owner.
+- `layers.tsv`: add a row for every new file; never leave a file without an owner.
 - `tools/predict_golden.csv`: the emitted vectors of contract-entity-packet, copied byte for byte. Re-emit them there and copy the new file; never edit it.
 - `result*`: build outputs, ignored by git.
 
