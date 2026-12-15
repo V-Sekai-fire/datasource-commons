@@ -14,6 +14,9 @@ on:
       - '**/*.hpp'
       - '.clang-format'
       - '**/.clang-format'
+      - '.pre-commit-config.yaml'
+      - 'flake.nix'
+      - 'flake.lock'
       - '.github/workflows/format.yml'
 
 permissions:
@@ -34,19 +37,19 @@ jobs:
           # by default PR virtual "merge" commit is checked-out
           ref: ${{ github.event.pull_request.head.sha }}
 
-      - name: tool versions
-        run: |
-          sudo apt-get update
-          sudo apt-get install clang-format-19
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
 
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      # The clang-format hook of the root .pre-commit-config.yaml, with prek and clang-format 19 from the
+      # flake. `.:` keeps the run to the root config; the vendored subrepos carry their own.
       - name: clang-format
-        # skip contrib and the vendored subrepo trees, find all files named *.c/h/cpp/hpp,
-        # run clang-format 19.x on each file, in-place modifications
-        run: |
-          find . '(' -path ./contrib -o -path ./client -o -path ./guests \
-                     -o -path ./hidama-design -o -path ./tools -o -path ./engine ')' -prune \
-                 -or -type f \
-                 '(' -name \*.c -or -name \*.cpp -or -name \*.h -or -name \*.hpp ')' \
-                 -exec clang-format-19 -i '{}' \;
-
-          git diff --exit-code
+        run: nix develop .#format --command prek run --all-files --show-diff-on-failure .:clang-format
