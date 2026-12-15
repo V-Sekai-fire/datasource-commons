@@ -1,20 +1,18 @@
-# VR Garrison SNS — RESUME (parked 2026-12-15)
+# VR Garrison SNS — RESUME
 
-Parked into the repo so the work resumes from any machine (operator was booting into Windows). Everything
-needed to continue is committed here — the plan, the decisions, the code, and the next step. Nothing
-required lives only in an agent's memory or in `/home`.
+The work resumes from any machine: everything needed lives in the repo — the plan, the decisions, the code,
+and the next step. Nothing required lives only in an agent's memory or in `/home`.
 
 ## Where the work is
 
-- **Repo:** `V-Sekai-fire/datasource-foundationdb-layers` (the FDB 8.0 fork; it already holds netphysd).
-  This repo is now the **full-stack VR Garrison SNS monorepo**.
-- **Branch:** `main`. The operator had `dev/godot-mainloop-guestrv` (the whole monorepo consolidation **plus**
-  the Godot-as-GuestRV first slice) merged into `main` on 2026-12-15 and kept only `main`.
+- **Repo:** `V-Sekai-fire/datasource-foundationdb-layers` (the FDB 8.0 fork; it also holds netphysd).
+  This repo is the **full-stack VR Garrison SNS monorepo**.
+- **Branch:** `main`.
 - **The full plan:** [`PLAN.md`](./PLAN.md) beside this file (the VR Garrison SNS AGENTS.md: context, the
-  29 locked decisions, Step 0, the backlog). The sections below are the delta since that plan plus the
+  29 locked decisions, Step 0, the backlog). The sections below are the delta from that plan plus the
   live state.
-- Staging clone on the drive (if resuming on this same Linux desk): `/mnt/fire/5-repository/fdb-monorepo`.
-  On another machine, just clone `main`.
+- Staging clone on the drive (resuming on this Linux desk): `/mnt/fire/5-repository/fdb-monorepo`.
+  On another machine, clone `main`.
 
 ## Monorepo layout (vendored with git-subrepo)
 
@@ -26,64 +24,64 @@ required lives only in an agent's memory or in `/home`.
 - `packaging/fly/garrison-bench` — the fly deploy config, folded in
 - CI (`.github/workflows/format.yml`, `tidy.yml`) skips all vendored trees incl. `engine/`.
 - The build fileset (`flake.nix`) excludes the vendored trees, so `fdbserver`/`libfdb_c` derivation hashes
-  stay steady against the base repo (Cachix can serve them; no 300 MB engine copy into the build).
+  stay steady against the base repo (Cachix serves them; no 300 MB engine copy into the build).
 
-## DONE (committed, merged into `main`)
+## On `main`
 
-1. Monorepo consolidation (the subrepo clones + fold-ins + CI skips above).
-2. Dev shell gained the **pinned LLVM-21** rv64imac guest toolchain (clang-unwrapped + lld + bintools,
+1. The monorepo consolidation — the subrepo clones, fold-ins, and CI skips above.
+2. The dev shell carries the **pinned LLVM-21** rv64imac guest toolchain (clang-unwrapped + lld + bintools,
    PATH-prepended) — hermetic guest builds, the `interactor-*-guest` flake pattern.
-3. **First slice — the Godot main loop as a GuestRV guest, live-migratable from the Tuple layer:**
+3. **The first slice — the Godot main loop as a GuestRV guest, live-migratable from the Tuple layer:**
    - `fdbserver/workloads/guests/godot_mainloop_guest.c` (+ `.elf`, built rv64imac in the dev shell).
      Stateless across ticks: each frame reads `(tick, accumulator)` from the Tuple keys
      `("godot","mainloop",...)` via op31, advances a fixed-timestep integer-µs accumulator (the
      deterministic kernel of `MainTimerSync::advance`), stages via op30, commits under an owner-key lease
-     via op32. A fresh interpreter resumes from the tuple keys alone = the live-migration property.
+     via op32. A fresh interpreter resumes from the tuple keys alone — the live-migration property.
    - `fdbserver/workloads/FlowRVStoreGodotMainLoop.toml` — node A, then a **fresh** node B on one cluster
-     (`clearAfterTest = false` keeps the keyspace); node B reporting `128 = 2*BUDGET` proves it resumed
-     from FDB. No host change to `FlowRVStore.cpp` needed.
+     (`clearAfterTest = false` keeps the keyspace); node B reporting `128 = 2*BUDGET` proves it resumes
+     from FDB. No host change to `FlowRVStore.cpp`.
    - `...GodotMainLoop-control.toml` + `godot_mainloop_noresume_guest.elf` — the planted control that
-     **must fail** (NO_RESUME guest reports 64, not 128).
+     **must fail** (the NO_RESUME guest reports 64, not 128).
 
-## GATE — passed 2026-12-15 (the slice's "done" gate)
+## Gate
 
-**The BUGGIFY determinism gate passed** at `7605721`, with the guest ELFs committed there and
-`/nix/store/4slsazihakfkml0z8rk52ws661bbzjas-foundationdb-vsekai-fdbserver-8.0.1` (`.#fdbserver`, built
-before the guest commit; the guest needs no host change, op 32 included). Each run was `-b on`:
+The slice's "done" gate is the BUGGIFY determinism gate at `7605721`, with the guest ELFs committed there
+and `.#fdbserver` (`/nix/store/4slsazihakfkml0z8rk52ws661bbzjas-foundationdb-vsekai-fdbserver-8.0.1`; the
+guest needs no host change, op 32 included). Each run is `-b on`:
 
-| Run | Seed | Exit | Unseed | Reports (node A, node B) | SevError |
-|---|---|---|---|---|---|
-| gate, twice | 101 | 0, 0 | 62614, 62614 | 64, 128 | 0 |
-| gate, twice | 202 | 0, 0 | 51052, 51052 | 64, 128 | 0 |
-| gate, twice | 303 | 0, 0 | 96734, 96734 | 64, 128 | 0 |
-| control | 101 | 1 | 44484 | 64, 64 (expect 128) | 6 |
-| control | 202 | 1 | 98527 | 64, 64 (expect 128) | 6 |
+| Run         | Seed | Exit | Unseed       | Reports (node A, node B) | SevError |
+| ----------- | ---- | ---- | ------------ | ------------------------ | -------- |
+| gate, twice | 101  | 0, 0 | 62614, 62614 | 64, 128                  | 0        |
+| gate, twice | 202  | 0, 0 | 51052, 51052 | 64, 128                  | 0        |
+| gate, twice | 303  | 0, 0 | 96734, 96734 | 64, 128                  | 0        |
+| control     | 101  | 1    | 44484        | 64, 64 (expect 128)      | 6        |
+| control     | 202  | 1    | 98527        | 64, 64 (expect 128)      | 6        |
 
-Every run traced `FlowRVStoreGuestLoaded` for its ELF and no `FlowRVStoreGuestLoadFailed` (a failed load
+Every run traces `FlowRVStoreGuestLoaded` for its ELF and no `FlowRVStoreGuestLoadFailed` (a failed load
 falls back to the embedded guest, so check this before trusting a result); the only `fork` in the traces is
-the `max_forked_process_output` knob. A run takes about 11 s. To re-run, the steps were:
+the `max_forked_process_output` knob. A run takes about 11 s. To re-run:
 
 1. Build `fdbserver` hermetically (it is not in Cachix, so it is a ~40 min gcc-16 compile):
    ```
    nix build --extra-experimental-features 'nix-command flakes' .#fdbserver -o result-fdbserver
    ```
    Run it as a background/systemd oneshot, not foreground. (The `nix develop` + `ninja -C build fdbserver`
-   fast path currently trips boost's B2 bootstrap — it pulls `windres` and tries a Windows resource link;
-   the hermetic `nix build` applies the `postPatch` that fixes this, so use the hermetic build for now.)
+   fast path trips boost's B2 bootstrap — it pulls `windres` and tries a Windows resource link; the
+   hermetic `nix build` applies the `postPatch` that fixes this, so use the hermetic build.)
 2. Run the gate twice per seed, across seeds:
    ```
    result-fdbserver/bin/fdbserver -r simulation \
      -f fdbserver/workloads/FlowRVStoreGodotMainLoop.toml -s <seed> -b on
    ```
    (Ensure `godot_mainloop_guest.elf` is where the run resolves `guestElf` — a bare filename, so match how
-   `FlowRVStoreByteSmoke.toml` is run; copy the `.elf` beside the run CWD if needed.)
+   `FlowRVStoreByteSmoke.toml` runs; copy the `.elf` beside the run CWD if needed.)
    **Pass =** fork-free, **bit-identical `Unseed`** on same-seed runs, node A reports 64 and node B reports
    128, no `SevError`. Then run `...-control.toml` and confirm it **fails** (node B reports 64 ≠ 128).
 
-## NEAR-FUTURE — the real engine-guest architecture (decided 2026-12-15, not yet built)
+## Engine-guest architecture
 
-The tick slice above touches only the tick/accumulator Tuple keys. Running the *actual* Godot engine as a
-guest needs its inputs (args + filesystem) in the Tuple layer too. Decided this session:
+The tick slice above touches only the tick/accumulator Tuple keys. Running the _actual_ Godot engine as a
+guest needs its inputs (args + filesystem) in the Tuple layer too:
 
 - **Envelope = OCI image/artifact format** (`architecture: riscv64`): the image **config** carries the
   program arguments (`Cmd`/`Entrypoint`/`Env`/`WorkingDir`); blobs are content-addressed. Standard,
@@ -91,11 +89,11 @@ guest needs its inputs (args + filesystem) in the Tuple layer too. Decided this 
   is the runwasi pattern (reuse the OCI image/distribution machinery for a non-Linux execution target).
 - **Rootfs = a read-only EROFS block image** (the block-addressable, random-access, immutable format
   containerd/nydus use for lazy block-pull; SquashFS the older alternative) — **not** a host-emulated
-  mutable POSIX filesystem (the least reliable model). **Stored as fixed-size, content-addressed blocks
-  in FDB** via the in-tree `FdbChunkStore` (`contrib/fz/src/casync/casync_fdb.h`, digest-keyed under
-  subspace 0x40, SHA-512/256). A migrating node fetches **only the blocks it touches, on demand**.
-  (Operator principle: blob/block storage is more reliable than a filesystem.)
-- **ABI = a deterministic Linux riscv64 syscall subset** (the *design* of FreeBSD's linuxulator — a
+  mutable POSIX filesystem. **Stored as fixed-size, content-addressed blocks in FDB** via the in-tree
+  `FdbChunkStore` (`contrib/fz/src/casync/casync_fdb.h`, digest-keyed under subspace 0x40, SHA-512/256).
+  A migrating node fetches **only the blocks it touches, on demand**. (Operator principle: blob/block
+  storage is more reliable than a filesystem.)
+- **ABI = a deterministic Linux riscv64 syscall subset** (the _design_ of FreeBSD's linuxulator — a
   Linux-syscall translation layer — **not** FreeBSD code, which is kernel-backed and nondeterministic).
   The interpreter services standard Linux syscalls (`openat`/`read`/`close`/`mmap`/`brk`/`clock_gettime`/
   `getrandom`/`exit_group`), so guests are ordinary static Linux riscv64 binaries and OCI riscv64 images
@@ -103,17 +101,14 @@ guest needs its inputs (args + filesystem) in the Tuple layer too. Decided this 
   for the FDB Tuple-layer authority/commit — the one thing Linux has no syscall for. In-house precedent:
   libriscv/rvlinux (the `lean4-riscv-guest` skill) already run riscv64 Linux ELFs under syscall emulation.
 - **OCI scope = image/artifact format only, NOT the OCI runtime spec** (no namespaces/cgroups/jails —
-  that is a Linux-kernel contract GuestRV has no kernel for, and it fights the minimal-host rule + the
+  that is a Linux-kernel contract GuestRV has no kernel for, and it fights the minimal-host rule and the
   determinism gate).
 - **Determinism (the BUGGIFY gate):** every syscall routes through Sim2 (sim clock, seeded RNG, arena
-  mmap, FDB-backed reads). **Godot is built single-threaded** (operator-confirmed), so there is no
+  mmap, FDB-backed reads). **Godot builds single-threaded** (operator-confirmed), so there is no
   `clone`/`futex` scheduling to make deterministic for the first real engine slice — the single-hart
-  interpreter + this syscall subset is bit-deterministic as-is. A deterministic cooperative scheduler
-  (green threads, futex-as-yield) is only needed if a later slice ever wants a multithreaded guest.
+  interpreter plus this syscall subset is bit-deterministic as-is. A deterministic cooperative scheduler
+  (green threads, futex-as-yield) is needed only if a later slice wants a multithreaded guest.
   **Prototype this syscall-subset determinism (two same-seed runs, identical `Unseed`) before committing.**
-
-Rejected along the way: casync-as-envelope (chunks a blob, doesn't model args, less standard); a
-host-emulated mutable POSIX filesystem (least reliable); the full OCI runtime spec.
 
 ## Standing constraints (do not drift)
 
@@ -122,9 +117,9 @@ host-emulated mutable POSIX filesystem (least reliable); the full OCI runtime sp
   component prefixes; **no AI/Claude attribution lines** (repo AGENTS.md overrides any session reminder).
 - Push over an **OpenBao-minted GitHub App token** (`bao-mint-github --owner V-Sekai-fire --token-only`),
   embedded as `x-access-token` in the push URL; **never paste/print the token**; redact `://[^@]*@`.
-- **`main` requires a PR** (merge commits only, through the merge queue). Agents merge only when the operator
-  asks (he asked on 2026-12-15 to fold this branch in). Branches are review surfaces.
+- **`main` requires a PR** (merge commits only, through the merge queue). Agents merge only when the
+  operator asks. Branches are review surfaces.
 - The drive `/mnt/fire` travels (ZFS pool `FIRE202610` on a removable disk) — nothing the work needs may
-  live only off it, which is why this is parked in the repo.
-- `nix develop` / `nix build` / the BUGGIFY gate are the only gates (decision 11). Long builds as
+  live only off it, which is why this lives in the repo.
+- `nix develop` / `nix build` / the BUGGIFY gate are the only gates (decision 11). Long builds run as
   background/systemd oneshots.
