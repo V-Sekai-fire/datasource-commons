@@ -110,6 +110,9 @@ def main() -> int:
         # tracked files that a .gitignore pattern matches too, so the copy tracks exactly what HEAD tracks.
         subprocess.run(f"git -C '{root}' archive HEAD | tar -x -C '{tree}'", shell=True, check=True)
         output(["git", "-C", str(tree), "init", "--quiet"])
+        # The commit below adds every file as a loose object, far past gc.auto, and git would then start a
+        # detached gc that can still be writing .git when the scratch directory is removed.
+        output(["git", "-C", str(tree), "config", "gc.auto", "0"])
         output(["git", "-C", str(tree), "add", "--all", "--force"])
         output(["git", "-C", str(tree), "-c", "user.name=check", "-c", "user.email=check@localhost", "commit", "--quiet", "--message", "scratch"])
         return check(tree)
