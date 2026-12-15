@@ -45,6 +45,24 @@ const HEARTBEAT_OFFSET_EPOCH := 16
 const HEARTBEAT_OFFSET_TICK := 24
 const HEARTBEAT_OFFSET_DURABLE_TICK := 32
 
+## Authority request/reply framing (the gateway's WT datagram; big-endian, unlike the 100-byte packet).
+## A 13-byte request is action u8 then zone/gid/player as big-endian u32; a REPLY_SIZE reply is
+## outcome u8 then gid big-endian u32. Ports net/entity-packet.mjs encodeRequest / decodeReply.
+const REQUEST_SIZE := 13
+
+const OP_GRAB := 0
+const OP_TAKE := 1
+const OP_STATE := 2
+const OP_RELEASE := 3
+const OP_RESET := 4
+
+const OUTCOME_COMMITTED := 0
+const OUTCOME_DENIED := 1
+const OUTCOME_CONFLICT := 2
+const OUTCOME_ERR := 3
+## REDIRECT (5) is above the carved 0..3 outcomes: the node reached is not the island's owner.
+const OUTCOME_REDIRECT := 5
+
 const SWING_CODES_PER_RADIAN := 32767.0 / PI
 const TWIST_CODES_PER_RADIAN := 65536.0 / TAU
 
@@ -159,3 +177,57 @@ static func rotation_basis(p_codes: Array) -> Basis:
 	if swing_angle < 1e-9:
 		return twist
 	return Basis(swing / swing_angle, swing_angle) * twist
+
+
+static func _put_be32(p_bytes: PackedByteArray, p_offset: int, p_value: int) -> void:
+	var value := p_value & 0xffffffff
+	p_bytes[p_offset] = (value >> 24) & 0xff
+	p_bytes[p_offset + 1] = (value >> 16) & 0xff
+	p_bytes[p_offset + 2] = (value >> 8) & 0xff
+	p_bytes[p_offset + 3] = value & 0xff
+
+
+static func _get_be32(p_bytes: PackedByteArray, p_offset: int) -> int:
+	return (p_bytes[p_offset] << 24) | (p_bytes[p_offset + 1] << 16) | (p_bytes[p_offset + 2] << 8) | p_bytes[p_offset + 3]
+
+
+## A REQUEST_SIZE request: action u8, then zone/gid/player big-endian u32. Port of encodeRequest.
+static func encode_request(p_action: int, p_zone: int, p_gid: int, p_player: int) -> PackedByteArray:
+	var bytes := PackedByteArray()
+	bytes.resize(REQUEST_SIZE)
+	bytes[0] = p_action & 0xff
+	_put_be32(bytes, 1, p_zone)
+	_put_be32(bytes, 5, p_gid)
+	_put_be32(bytes, 9, p_player)
+	return bytes
+
+
+## {outcome, gid} from a REPLY_SIZE reply (outcome u8 + gid big-endian u32). Port of decodeReply.
+static func decode_reply(p_bytes: PackedByteArray) -> Dictionary:
+	return {
+		outcome = p_bytes[0] if p_bytes.size() >= 1 else OUTCOME_ERR,
+		gid = _get_be32(p_bytes, 1) if p_bytes.size() >= REPLY_SIZE else 0,
+	}
+
+
+## A STATE pose push: a full SIZE-byte prop EntityPacket this session owns, stamped with the island
+## tick (nonzero; 0 means unstamped). subIndex carries the island zone back to the authority, so a
+## multi-island node routes the push to the right island. Mirrors transport.mjs sendState; reuses the
+## 100-byte packet (its zero fields cost nothing — the wire/store compress them).
+static func encode_state(p_gid: int, p_player: int, p_position_micrometres: Array, p_rotation_codes: Array,
+		p_zone: int, p_tick: int) -> PackedByteArray:
+	var bytes := encode({
+		gid = p_gid,
+		position_micrometres = p_position_micrometres,
+		velocity_codes = [0, 0, 0],
+		acceleration_codes = [0, 0, 0],
+		rotation_codes = p_rotation_codes,
+		hlc = 0,
+		class_owner = (CLASS_PROP << 24) | (p_player & 0xffffff),
+		sub_index = p_zone & 0xffffffff,
+	})
+	# encode() zero-fills, so the prop payload's angular velocity (bytes 62-67) is already at rest; only
+	# the tick at PROP_OFFSET_TICK needs stamping. Set here rather than in encode() so the decode→encode
+	# round trip (which carries the tick inside `payload`) is left untouched.
+	bytes.encode_u64(PROP_OFFSET_TICK, p_tick)
+	return bytes
