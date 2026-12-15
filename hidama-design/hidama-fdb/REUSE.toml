@@ -1,0 +1,38 @@
+version = 1
+
+# REUSE (https://reuse.software) copyright + license coverage for hidama-fdb.
+#
+# The whole tree is MIT, Copyright (c) 2026 K. S. Ernest (iFire) Lee. This catch-all
+# annotation carries that, so JSON, lockfiles, CSV fixtures, generated files and
+# bulk source trees need no per-file headers. precedence = "closest" means any
+# file that already carries its own SPDX header (e.g. the XDP steerers under
+# spike/5017-xdp-quic-steer/) keeps that header; this entry only fills in files
+# that lack the information.
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 K. S. Ernest (iFire) Lee <fire@users.noreply.github.com>"
+SPDX-License-Identifier = "MIT"
+
+# Ports / reimplementations below are all from V-Sekai-fire's own sibling
+# projects (contract-entity-packet, contract-spatial-oracle, sinew-mocap/solve
+# RotationStar, and the fz module in the entities-godot fork), all MIT and the
+# same copyright holder (K. S. Ernest (iFire) Lee), so the holder is unchanged.
+# They are listed here only to record provenance; the copyright matches the
+# catch-all above. The V-Sekai-fire org handle is not itself a holder. If a
+# future file ports Godot engine core code (not V-Sekai's own fork modules), it
+# must instead be "2014-present Godot Engine contributors".
+[[annotations]]
+path = [
+  "domain/rot/HidamaRot.lean",
+  "domain/spec/Hidama/Hlc.lean",
+  "domain/spec/Hidama/Zone.lean",
+  "domain/spec/Hidama/Asset.lean",
+  "domain/spec/Hidama/EntityPacket.lean",
+  "domain/spec/Hidama/GoldenReplay.lean",
+  "domain/spec/Hidama/PositionalKey.lean",
+  "spike/5013-entity-etnf/fixtures/packet_golden_full.csv",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 K. S. Ernest (iFire) Lee <fire@users.noreply.github.com>"
+SPDX-License-Identifier = "MIT"

@@ -1,0 +1,12 @@
+; DO NOT EDIT (unless you know what you are doing)
+;
+; This subdirectory is a git "subrepo", and this file is maintained by the
+; git-subrepo command. See https://github.com/ingydotnet/git-subrepo#readme
+;
+[subrepo]
+	remote = https://github.com/V-Sekai-fire/interactor-cua-driver.git
+	branch = main
+	commit = 77d99c97d5b031fc5a1a77c4700260f3561ead79
+	parent = 81b998179cdd6e68865630f24eb085e2a5d517b7
+	method = merge
+	cmdver = 0.4.9

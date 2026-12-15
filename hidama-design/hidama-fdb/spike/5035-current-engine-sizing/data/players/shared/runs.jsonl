@@ -1,0 +1,3 @@
+{"tag":"n0-e20-h15-z9021","size":"shared","sessions":0,"entities":20,"hertz":15,"zone":9021,"cubes":16,"started":1796437336.270001001,"ended":1796437383.575635129,"seconds":20,"warmup":5,"clk_tck":100,"load":"5.28 6.67 6.34"}
+{"tag":"n1-e20-h15-z9022","size":"shared","sessions":1,"entities":20,"hertz":15,"zone":9022,"cubes":20,"started":1796437384.485188830,"ended":1796437460.418069356,"seconds":20,"warmup":5,"clk_tck":100,"load":"6.32 6.58 6.33"}
+{"tag":"n1-e1-h15-z9023","size":"shared","sessions":1,"entities":1,"hertz":15,"zone":9023,"cubes":16,"started":1796437461.721867987,"ended":1796437518.199025345,"seconds":20,"warmup":5,"clk_tck":100,"load":"5.00 6.16 6.20"}

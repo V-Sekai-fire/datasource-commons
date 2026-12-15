@@ -1,0 +1,30 @@
+# Build output
+build/
+ir/
+.lake/
+*.o
+*.olean
+*.ilean
+*.elf
+result*
+bench
+bench_*
+
+# Generated from slang/AvbdSlang/*.lean by slang/gen.sh (the Lean is the source of truth)
+slang/out/
+guest/avbd_solve.cpp
+guest/avbd_contacts.cpp
+
+# Profiler and harness output
+pcsamples.txt
+*.bt
+*.maps
+*.err
+ref.txt
+new.txt
+
+# Editor and scratch copies
+*.c[0-9]
+*.uint
+*~
+.vscode/

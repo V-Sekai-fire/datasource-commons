@@ -1,0 +1,4 @@
+// Fixture: an island file may include the store and build island keys, never include the language.
+#include "fdbserver/netphys/Store.h"
+#include "fdbserver/netphys/Language.h"
+auto owner = authKey(4, zone, gid);

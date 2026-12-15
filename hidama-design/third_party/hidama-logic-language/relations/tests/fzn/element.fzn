@@ -1,0 +1,9 @@
+array [1..4] of int: X_INTRODUCED_1_ = [3,1,4,1];
+var 1..4: i:: output_var;
+var bool: b:: is_defined_var:: output_var;
+var bool: X_INTRODUCED_2_ ::var_is_introduced :: is_defined_var;
+constraint array_int_element(i,X_INTRODUCED_1_,4);
+constraint bool_clause([b,X_INTRODUCED_2_],[]);
+constraint int_le_reif(3,i,b):: defines_var(b);
+constraint int_eq_reif(i,1,X_INTRODUCED_2_):: defines_var(X_INTRODUCED_2_);
+solve  satisfy;

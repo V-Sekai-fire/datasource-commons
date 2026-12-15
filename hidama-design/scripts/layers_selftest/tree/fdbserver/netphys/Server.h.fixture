@@ -1,0 +1,5 @@
+// Fixture: the server includes every owner.
+#include "fdbserver/netphys/Feed.h"
+#include "fdbserver/netphys/Island.h"
+#include "fdbserver/netphys/Language.h"
+#include "fdbserver/netphys/Store.h"

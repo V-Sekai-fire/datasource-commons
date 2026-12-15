@@ -93,6 +93,13 @@ jobs:
             case "$FILE" in
               contrib/* ) continue ;;
 
+              # Vendored subrepo trees (git-subrepo); kept as upstream snapshots.
+              client/* ) continue ;;
+              guests/* ) continue ;;
+              hidama-design/* ) continue ;;
+              tools/* ) continue ;;
+              engine/* ) continue ;;
+
               # internal implementation header
               flow/include/flow/Coroutines.h     ) continue ;;
               flow/include/flow/CoroutinesImpl.h ) continue ;;

@@ -1,0 +1,4 @@
+// Fixture: a server key is legal here, a store key is not.
+#include "fdbserver/netphys/Server.h"
+auto transform = authKey(10, zone, gid);
+auto fact = encodeTuple({ "edb", relation, subject, object });

@@ -1,0 +1,15 @@
+New app created: hidama-fdb-spike
+image=registry.fly.io/hidama-fdb-spike:deployment-01M8PATWBYNX0HQXEK19Q3T0AR
+machines: cg1=8ee675c7619568 cg2=e82d4de4ad1168 node6=890d49c6729158 node5=80164ec67ed608 node4=8911155b022e78 node3=d8d9791db79d68 node2=683d3d26f27598 node1=8dd711be42dd08 
+CF=hidama:spike@[fdaa:0:5132:a7b:2f7:90bb:6c42:2]:4500:tls,[fdaa:0:5132:a7b:3ad:eabb:2ebb:2]:4500:tls,[fdaa:0:5132:a7b:3a2:1b64:65f0:2]:4500:tls
+wait 1: The database is unavailable; type `status' for more information.
+cfg 1: Database created
+=== WHACK-A-MOLE (MMO 2 clients x 2 x 150 = 600 VR players, flat-out 7s/round) ===
+cp=1 res=1 log=1 -> commits/s=796 p99=9109.2 | MOLE: limited_by=workload
+cp=2 res=1 log=2 -> commits/s=1963 p99=2246.6 | MOLE: limited_by=workload
+cp=4 res=2 log=3 -> commits/s=2680 p99=273.2 | MOLE: limited_by=workload
+cp=4 res=4 log=4 -> commits/s=2712 p99=274.1 | MOLE: limited_by=workload
+cp=6 res=4 log=6 -> commits/s=2602 p99=283.8 | MOLE: limited_by=workload
+=== TEARDOWN ===
+Destroyed app hidama-fdb-spike
+apps left: 0

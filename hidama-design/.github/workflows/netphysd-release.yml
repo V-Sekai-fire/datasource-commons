@@ -1,0 +1,49 @@
+name: Release netphysd
+
+# Every push to main publishes the root flake to FlakeHub as a release, with .#netphysd built and its
+# closure pushed to FlakeHub Cache, so a deploy or a later build substitutes netphysd instead of compiling
+# the FoundationDB closure again. The version is the same Go-style pseudo-version as the hidama-fdb flake:
+#   v0.0.0-<UTC commit time, yyyymmddhhmmss>-<12-char commit hash>
+# FlakeHub Cache admits runs on main only; pull request runs cannot push to it.
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch: {}
+
+concurrency:
+  group: netphysd-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  netphysd-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      id-token: write # FlakeHub and FlakeHub Cache authenticate through GitHub OIDC
+      contents: read
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - name: Compute the Go-style pseudo-version
+        id: version
+        run: |
+          timestamp="$(TZ=UTC git show -s --date=format-local:%Y%m%d%H%M%S --format=%cd HEAD)"
+          echo "tag=v0.0.0-${timestamp}-$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: DeterminateSystems/determinate-nix-action@d807decd753207f0fad037e6bef17ded35c92b04 # v3.24.5
+      - uses: DeterminateSystems/flakehub-cache-action@208b5513a5ebfdf1a10edbd6024fab3b403b66da # v3.24.5
+      - name: Build .#netphysd
+        run: nix build --print-build-logs '.#netphysd' -o result-netphysd
+      - name: netphysd starts
+        run: |
+          status=0
+          timeout 20 result-netphysd/bin/netphysd </dev/null >/dev/null 2>&1 || status=$?
+          echo "netphysd exited with $status"
+          if [ "$status" = 126 ] || [ "$status" = 127 ]; then exit 1; fi
+      - uses: DeterminateSystems/flakehub-push@e001ee821cdb763ef120c01f1048bfb2f938bb9c # v7
+        with:
+          name: V-Sekai-fire/hidama-netphysd
+          tag: ${{ steps.version.outputs.tag }}
+          rev: ${{ github.sha }}
+          visibility: public
+          include-output-paths: true

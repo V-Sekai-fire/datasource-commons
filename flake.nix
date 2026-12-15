@@ -72,6 +72,15 @@
           ./packaging/fdb-runtime
           ./packaging/fdbserver-lib
           ./packaging/netphys-flow
+          # Vendored subrepo trees + folded-in deploy config: no build step reads them, so keeping them
+          # out of src holds every derivation hash (and its Cachix entry) steady against the base repo —
+          # the monorepo's fdbserver/libfdb_c keep substituting instead of recompiling 300 MB+ of engine.
+          ./engine
+          ./client
+          ./guests
+          ./hidama-design
+          ./tools
+          ./packaging/fly
         ]
       );
       fdbSource = pkgs.lib.fileset.toSource {
@@ -827,6 +836,17 @@ EOF
         name = "fdb-dev";
         inputsFrom = [ fdb ];
 
+        # The guest ELF toolchain (freestanding rv64imac): the unwrapped RISC-V clang + lld from LLVM 21,
+        # matching the engine's build and the interactor-*-guest flakes. Unwrapped, not the nix stdenv
+        # wrapper, because the wrapper chokes on guest flags such as -fzero-call-used-regs and would set a
+        # CC/CXX hook that fights the gcc-16 the fdbserver build needs. Pinned by the flake's nixpkgs, so a
+        # guest built here is hermetic and reproducible on the traveling drive rather than using a system clang.
+        packages = [
+          pkgs.llvmPackages_21.clang-unwrapped
+          pkgs.llvmPackages_21.lld
+          pkgs.llvmPackages_21.bintools-unwrapped
+        ];
+
         DOTNET_CLI_TELEMETRY_OPTOUT = "1";
         DOTNET_NOLOGO = "1";
         DOTNET_SKIP_FIRST_TIME_EXPERIENCE = "1";
@@ -843,6 +863,8 @@ EOF
         FDB_CMAKE_FLAGS = toString fdbCmakeFlags;
 
         shellHook = ''
+          # Put the pinned guest toolchain ahead of any system clang/lld on PATH.
+          export PATH=${pkgs.llvmPackages_21.clang-unwrapped}/bin:${pkgs.llvmPackages_21.lld}/bin:${pkgs.llvmPackages_21.bintools-unwrapped}/bin:$PATH
           cat <<'LOOP'
           ── datasource-foundationdb nix dev shell ─────────────────────────────────────
           Incremental fdbserver loop (recompiles only changed TUs; ~seconds, not ~40 min):

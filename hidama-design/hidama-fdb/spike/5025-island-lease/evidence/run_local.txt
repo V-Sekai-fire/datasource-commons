@@ -1,0 +1,23 @@
+The database is available.
+
+[handoff]
+  renew            p50=3.592  p99=4.945  max=6.482 ms  (n=400)
+  transfer         p50=3.753  p99=6.103  max=7.434 ms  (n=400)
+  claim(cold)      p50=3.672  p99=4.698  max=4.698 ms  (n=50)
+  tick budget = 15.625 ms
+  VERDICT: PASS (worst p99 6.103 ms vs 15.625 ms budget)
+[merge]
+  merge predicted at tick 0; first interpenetration at tick 4; lead = 4 ticks (62.5 ms warning)
+  lease transfer at merge: 3.955 ms
+  thrown-cube vx: before contact 10.500 -> after 8.111 (collision resolved = reversed/absorbed)
+  max penetration after contact: 0.03267 m (slop=1e-04)
+  double-run digests: b52e76b73762 == b52e76b73762 -> True
+  VERDICT: PASS (predict-before-contact=True, collision-correct=True, deterministic=True)
+[failover]
+  baseline ran to tick 240, digest 4be82f53034a
+  killed ownerB at ~tick 80 (last durable commit before claim = tick 80)
+  survivor claimed after lease expiry in 995.1 ms (TTL=1000 ms), resumed to tick 240
+  resumed digest 4be82f53034a
+  VERDICT: PASS (resumed == baseline, bit-identical = True)
+
+SUMMARY: {'handoff': 'PASS', 'merge': 'PASS', 'failover': 'PASS'}

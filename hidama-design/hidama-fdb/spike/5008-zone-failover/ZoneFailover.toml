@@ -1,0 +1,7 @@
+[[test]]
+testTitle = 'ZoneFailoverTest'
+    [[test.workload]]
+    testName = 'ZoneFailover'
+    instances = 6
+    testDuration = 30.0
+    leaseTtl = 5.0

@@ -1,0 +1,476 @@
+# The parity ratchet of Hidama.EctoAdapter (V-Sekai-fire/hidama-netphysd#59). Written by
+# `elixir ratchet.exs record`; CI fails when a recorded hidama pass fails, or the PostgreSQL target moves.
+# Suites: ecto 3.15.0 integration_test/cases and ecto_sql 3.15.0 integration_test/sql, as ecto_sql's
+# pg all_test.exs loads them. Scope: in = PostgreSQL passes it, so the adapter must; excluded = an
+# approved exclusion with its reason; out = PostgreSQL does not pass it either.
+# test <postgres> <hidama> <scope> <id>, separated by tabs.
+count	postgres	pass 459	fail 0	excluded 8
+count	hidama	pass 69	fail 390	excluded 8
+count	in_scope	429	hidama_pass_in_scope 68
+test	pass	fail	in	Ecto.Integration.AlterTest test reset cache on parameterized query after alter column type
+test	pass	fail	in	Ecto.Integration.AlterTest test reset cache on returning query after alter column type
+test	pass	fail	in	Ecto.Integration.AssocTest test belongs_to assoc
+test	pass	pass	in	Ecto.Integration.AssocTest test belongs_to changeset assoc
+test	pass	pass	in	Ecto.Integration.AssocTest test belongs_to changeset assoc (on_replace: :update)
+test	pass	fail	in	Ecto.Integration.AssocTest test has_many assoc
+test	pass	fail	in	Ecto.Integration.AssocTest test has_many assoc on delete deletes all
+test	pass	fail	in	Ecto.Integration.AssocTest test has_many assoc on delete does nothing
+test	pass	fail	in	Ecto.Integration.AssocTest test has_many assoc on delete nilifies all
+test	pass	fail	in	Ecto.Integration.AssocTest test has_many changeset assoc (on_replace: :delete)
+test	pass	pass	in	Ecto.Integration.AssocTest test has_many changeset assoc (on_replace: :delete_if_exists)
+test	pass	fail	in	Ecto.Integration.AssocTest test has_many changeset assoc (on_replace: :nilify)
+test	pass	fail	in	Ecto.Integration.AssocTest test has_many changeset assoc with constraints
+test	pass	fail	in	Ecto.Integration.AssocTest test has_many through assoc
+test	pass	fail	in	Ecto.Integration.AssocTest test has_many through has_many, belongs_to and a nested has through
+test	pass	fail	in	Ecto.Integration.AssocTest test has_many through has_many, many_to_many and has_many
+test	pass	fail	in	Ecto.Integration.AssocTest test has_many through two many_to_many associations
+test	pass	fail	in	Ecto.Integration.AssocTest test has_many through with where
+test	pass	fail	in	Ecto.Integration.AssocTest test has_many through-through assoc leading
+test	pass	fail	in	Ecto.Integration.AssocTest test has_many through-through assoc trailing
+test	pass	fail	in	Ecto.Integration.AssocTest test has_one assoc
+test	pass	fail	in	Ecto.Integration.AssocTest test has_one changeset assoc (on_replace: :delete)
+test	pass	pass	in	Ecto.Integration.AssocTest test has_one changeset assoc (on_replace: :delete_if_exists)
+test	pass	fail	in	Ecto.Integration.AssocTest test has_one changeset assoc (on_replace: :nilify)
+test	pass	fail	in	Ecto.Integration.AssocTest test has_one changeset assoc (on_replace: :update)
+test	pass	pass	in	Ecto.Integration.AssocTest test inserting changeset with empty cast associations
+test	pass	pass	in	Ecto.Integration.AssocTest test inserting changeset with empty put associations
+test	pass	fail	in	Ecto.Integration.AssocTest test inserting struct with associations
+test	pass	pass	in	Ecto.Integration.AssocTest test inserting struct with empty associations
+test	pass	fail	in	Ecto.Integration.AssocTest test many_to_many assoc
+test	pass	fail	in	Ecto.Integration.AssocTest test many_to_many assoc on delete deletes all
+test	pass	fail	in	Ecto.Integration.AssocTest test many_to_many changeset assoc
+test	pass	fail	in	Ecto.Integration.AssocTest test many_to_many changeset assoc with schema
+test	pass	fail	in	Ecto.Integration.AssocTest test many_to_many changeset assoc with self-referential binary_id
+test	pass	fail	in	Ecto.Integration.AssocTest test updating changeset with empty cast associations
+test	pass	fail	in	Ecto.Integration.IntervalTest test ago
+test	pass	fail	in	Ecto.Integration.IntervalTest test date_add with day
+test	pass	fail	in	Ecto.Integration.IntervalTest test date_add with dynamic
+test	pass	fail	in	Ecto.Integration.IntervalTest test date_add with hour
+test	pass	fail	in	Ecto.Integration.IntervalTest test date_add with month
+test	pass	fail	in	Ecto.Integration.IntervalTest test date_add with negative interval
+test	pass	fail	in	Ecto.Integration.IntervalTest test date_add with week
+test	pass	fail	in	Ecto.Integration.IntervalTest test date_add with year
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add uses utc_datetime_usec with decimal increment
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add uses utc_datetime_usec with decimal increment in milliseconds
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with day
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with dynamic
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with dynamic in filters
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with hour
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with microsecond
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with millisecond
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with minute
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with month
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with naive_datetime_usec
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with naive_datetime_usec and decimal increment
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with naive_datetime_usec and decimal increment in milliseconds
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with naive_datetime_usec in milliseconds
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with negative interval
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with second
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with utc_datetime
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with utc_datetime_usec
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with utc_datetime_usec in milliseconds
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with week
+test	pass	fail	in	Ecto.Integration.IntervalTest test datetime_add with year
+test	pass	fail	in	Ecto.Integration.IntervalTest test from_now
+test	pass	fail	in	Ecto.Integration.JoinsTest test association with composite pk join
+test	pass	fail	in	Ecto.Integration.JoinsTest test belongs_to assoc selector
+test	pass	fail	in	Ecto.Integration.JoinsTest test belongs_to association join
+test	pass	fail	in	Ecto.Integration.JoinsTest test cross joins with missing entries
+test	pass	fail	in	Ecto.Integration.JoinsTest test delete all with joins
+test	pass	fail	in	Ecto.Integration.JoinsTest test has_many assoc selector
+test	pass	fail	in	Ecto.Integration.JoinsTest test has_many association join
+test	pass	fail	in	Ecto.Integration.JoinsTest test has_many through assoc selector
+test	pass	fail	in	Ecto.Integration.JoinsTest test has_many through association join
+test	pass	fail	in	Ecto.Integration.JoinsTest test has_many through nested association joins
+test	pass	fail	in	Ecto.Integration.JoinsTest test has_many through-through assoc selector
+test	pass	fail	in	Ecto.Integration.JoinsTest test has_one assoc selector
+test	pass	fail	in	Ecto.Integration.JoinsTest test has_one association join
+test	pass	fail	in	Ecto.Integration.JoinsTest test joining a through association with a nested preloads
+test	pass	fail	in	Ecto.Integration.JoinsTest test joining and preloading through a subquery
+test	pass	fail	in	Ecto.Integration.JoinsTest test joining multiple through associations with a nested preloads
+test	pass	fail	in	Ecto.Integration.JoinsTest test joining nested through associations with a nested preloads
+test	pass	fail	in	Ecto.Integration.JoinsTest test joins
+test	pass	fail	in	Ecto.Integration.JoinsTest test joins with dynamic in :on
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.JoinsTest test joins with fragment source mapped to schema
+test	pass	fail	in	Ecto.Integration.JoinsTest test joins with queries
+test	pass	fail	in	Ecto.Integration.JoinsTest test left join with missing entries from subquery
+test	pass	fail	in	Ecto.Integration.JoinsTest test left joins with missing entries
+test	pass	fail	in	Ecto.Integration.JoinsTest test many_to_many assoc selector
+test	pass	fail	in	Ecto.Integration.JoinsTest test many_to_many association join
+test	pass	fail	in	Ecto.Integration.JoinsTest test mixing regular join and assoc selector
+test	pass	fail	in	Ecto.Integration.JoinsTest test named joins
+test	pass	fail	in	Ecto.Integration.JoinsTest test nested assoc
+test	pass	fail	in	Ecto.Integration.JoinsTest test nested assoc with child preload
+test	pass	fail	in	Ecto.Integration.JoinsTest test nested assoc with missing entries
+test	pass	fail	in	Ecto.Integration.JoinsTest test nested assoc with sibling preload
+test	pass	fail	in	Ecto.Integration.JoinsTest test right joins with missing entries
+test	pass	fail	in	Ecto.Integration.JoinsTest test update all with joins
+test	pass	fail	in	Ecto.Integration.LockTest test lock for update
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.LoggingTest test logs includes stacktraces
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.LoggingTest test logs when some measurements are nil
+test	pass	pass	in	Ecto.Integration.LoggingTest test logs with a log: true override when logging is disabled
+test	pass	fail	in	Ecto.Integration.LoggingTest test logs with custom log level
+test	pass	pass	in	Ecto.Integration.LoggingTest test logs with unspecified :log option when logging is disabled
+test	pass	fail	in	Ecto.Integration.LoggingTest test parameter logging for delete
+test	pass	fail	in	Ecto.Integration.LoggingTest test parameter logging for insert
+test	pass	fail	in	Ecto.Integration.LoggingTest test parameter logging for insert with conflict query
+test	pass	fail	in	Ecto.Integration.LoggingTest test parameter logging for insert_all with entries
+test	pass	fail	in	Ecto.Integration.LoggingTest test parameter logging for insert_all with entries and placeholders
+test	pass	fail	in	Ecto.Integration.LoggingTest test parameter logging for insert_all with entries conflict query
+test	pass	fail	in	Ecto.Integration.LoggingTest test parameter logging for insert_all with entries, placeholders and conflict query
+test	pass	fail	in	Ecto.Integration.LoggingTest test parameter logging for insert_all with query
+test	pass	fail	in	Ecto.Integration.LoggingTest test parameter logging for insert_all with query with conflict query
+test	pass	fail	in	Ecto.Integration.LoggingTest test parameter logging for queries
+test	pass	fail	in	Ecto.Integration.LoggingTest test parameter logging for queries with array type
+test	pass	fail	in	Ecto.Integration.LoggingTest test parameter logging for queries with stream
+test	pass	fail	in	Ecto.Integration.LoggingTest test parameter logging for update
+test	pass	fail	in	Ecto.Integration.LoggingTest test telemetry cast params
+test	pass	fail	in	Ecto.Integration.LoggingTest test telemetry dispatches event
+test	pass	fail	in	Ecto.Integration.LoggingTest test telemetry dispatches event with custom options
+test	pass	fail	in	Ecto.Integration.LoggingTest test telemetry dispatches event with stacktrace
+test	pass	fail	in	Ecto.Integration.LoggingTest test telemetry dispatches under another event name
+test	pass	pass	in	Ecto.Integration.LoggingTest test telemetry is not dispatched with no event name
+test	pass	fail	in	Ecto.Integration.MigrationTest test add column
+test	pass	fail	in	Ecto.Integration.MigrationTest test add column if not exists
+test	pass	fail	in	Ecto.Integration.MigrationTest test add if not exists and remove if exists does not raise on failure
+test	pass	fail	in	Ecto.Integration.MigrationTest test alter primary key
+test	pass	fail	in	Ecto.Integration.MigrationTest test composite foreign keys
+test	pass	fail	in	Ecto.Integration.MigrationTest test correctly infers how to drop index
+test	pass	fail	in	Ecto.Integration.MigrationTest test create and drop table and indexes
+test	pass	fail	in	Ecto.Integration.MigrationTest test create index if not exists and drop index if exists does not raise on failure
+test	pass	fail	in	Ecto.Integration.MigrationTest test create table if not exists and drop table if exists does not raise on failure
+test	pass	fail	in	Ecto.Integration.MigrationTest test default all on_delete constraint
+test	pass	fail	in	Ecto.Integration.MigrationTest test default list of columns on_delete constraint
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.MigrationTest test modify column
+test	pass	fail	in	Ecto.Integration.MigrationTest test modify column with from
+test	pass	fail	in	Ecto.Integration.MigrationTest test modify column with from and pkey
+test	pass	fail	in	Ecto.Integration.MigrationTest test modify foreign key's on_delete constraint
+test	pass	fail	in	Ecto.Integration.MigrationTest test modify foreign key's on_update constraint
+test	pass	fail	in	Ecto.Integration.MigrationTest test nilify list of columns on_delete constraint
+test	pass	fail	in	Ecto.Integration.MigrationTest test prefix
+test	pass	fail	in	Ecto.Integration.MigrationTest test raises on NoSQL migrations
+test	pass	fail	in	Ecto.Integration.MigrationTest test remove column
+test	pass	fail	in	Ecto.Integration.MigrationTest test remove column when exists
+test	pass	fail	in	Ecto.Integration.MigrationTest test rename column
+test	pass	fail	in	Ecto.Integration.MigrationTest test rename index
+test	pass	fail	in	Ecto.Integration.MigrationTest test rename table
+test	pass	fail	in	Ecto.Integration.MigrationTest test rolls back references in change/1
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.MigrationTest test supports on delete
+test	pass	fail	in	Ecto.Integration.MigratorTest test bad execute migration
+test	pass	fail	in	Ecto.Integration.MigratorTest test broken link migration
+test	pass	fail	in	Ecto.Integration.MigratorTest test does not commit half transactions on bad syntax
+test	pass	fail	in	Ecto.Integration.MigratorTest test does not commit migration if insert into schema migration fails
+test	pass	fail	in	Ecto.Integration.MigratorTest test does not raise when connection pool is too small but there is no lock
+test	pass	fail	in	Ecto.Integration.MigratorTest test ecto-generated migration queries pass schema_migration in telemetry options
+test	pass	fail	in	Ecto.Integration.MigratorTest test migrations up and down
+test	pass	fail	in	Ecto.Integration.MigratorTest test raises when connection pool is too small
+test	pass	fail	in	Ecto.Integration.MigratorTest test run down to/step migration
+test	pass	fail	in	Ecto.Integration.MigratorTest test run up to/step migration
+test	pass	fail	in	Ecto.Integration.MigratorTest test runs all migrations
+test	pass	fail	in	Ecto.Integration.PreloadTest test custom preload_order
+test	pass	fail	in	Ecto.Integration.PreloadTest test custom preload_order with mfa
+test	pass	fail	in	Ecto.Integration.PreloadTest test custom query order_by overrides preload_order
+test	pass	pass	in	Ecto.Integration.PreloadTest test preload associations from nested embeds cannot preload embed without its associations
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload associations from nested embeds embeds_many
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload associations from nested embeds embeds_one
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload belongs_to
+test	pass	pass	in	Ecto.Integration.PreloadTest test preload belongs_to in embedded_schema
+test	pass	pass	in	Ecto.Integration.PreloadTest test preload belongs_to with no associated entry
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload belongs_to with shared parent
+test	pass	pass	in	Ecto.Integration.PreloadTest test preload custom prefix from options
+test	pass	pass	in	Ecto.Integration.PreloadTest test preload custom prefix from schema
+test	pass	pass	in	Ecto.Integration.PreloadTest test preload empty
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload has_many
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload has_many multiple times
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload has_many through
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload has_many through many_to_many
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload has_many through-through
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload has_many with no associated entries
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload has_one
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload has_one through
+test	pass	pass	in	Ecto.Integration.PreloadTest test preload has_one with no associated entries
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload into a subquery source
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload keyword query
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload many assocs
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload many_to_many
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload many_to_many with function
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload many_to_many with no associated entries
+test	pass	pass	in	Ecto.Integration.PreloadTest test preload multiple belongs_to
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload nested
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload nested via custom query
+test	pass	pass	in	Ecto.Integration.PreloadTest test preload raises with association set but without id
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload skips already loaded for cardinality many
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload skips already loaded for cardinality one
+test	pass	pass	in	Ecto.Integration.PreloadTest test preload through with nil association
+test	pass	pass	in	Ecto.Integration.PreloadTest test preload through with nil struct
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload through with query
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload through with take
+test	pass	pass	in	Ecto.Integration.PreloadTest test preload with 1-arity function
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload with 2-arity function
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload with binary_id
+test	pass	pass	in	Ecto.Integration.PreloadTest test preload with parameter from select_merge
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload with query
+test	pass	fail	in	Ecto.Integration.PreloadTest test preload with take
+test	pass	fail	in	Ecto.Integration.PreloadTest test take with join nil maps (many association)
+test	pass	fail	in	Ecto.Integration.PreloadTest test take with join nil maps (one association)
+test	pass	fail	in	Ecto.Integration.RepoTest test aggregate
+test	pass	fail	in	Ecto.Integration.RepoTest test aggregate avg
+test	pass	fail	in	Ecto.Integration.RepoTest test aggregate with distinct
+test	pass	pass	in	Ecto.Integration.RepoTest test all empty
+test	pass	pass	in	Ecto.Integration.RepoTest test all shares metadata
+test	pass	pass	in	Ecto.Integration.RepoTest test all using named from
+test	pass	fail	in	Ecto.Integration.RepoTest test all with in
+test	pass	pass	in	Ecto.Integration.RepoTest test all with invalid prefix
+test	pass	fail	in	Ecto.Integration.RepoTest test all without schema
+test	pass	pass	in	Ecto.Integration.RepoTest test all_by
+test	pass	fail	in	Ecto.Integration.RepoTest test assoc constraint
+test	pass	fail	in	Ecto.Integration.RepoTest test delete all
+test	pass	fail	in	Ecto.Integration.RepoTest test delete all no entries
+test	pass	fail	in	Ecto.Integration.RepoTest test delete all with filter
+test	pass	pass	in	Ecto.Integration.RepoTest test delete all with invalid prefix
+test	pass	fail	in	Ecto.Integration.RepoTest test delete all with returning with schema
+test	pass	fail	in	Ecto.Integration.RepoTest test delete all with returning without schema
+test	pass	fail	in	Ecto.Integration.RepoTest test exists?
+test	pass	fail	in	Ecto.Integration.RepoTest test first, last and one(!)
+test	pass	fail	in	Ecto.Integration.RepoTest test foreign key constraint
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.RepoTest test fragment source mapped to schema
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.RepoTest test fragment source mapped to schema with take
+test	pass	fail	in	Ecto.Integration.RepoTest test get(!)
+test	pass	fail	in	Ecto.Integration.RepoTest test get(!) with binary_id
+test	pass	fail	in	Ecto.Integration.RepoTest test get(!) with custom source
+test	pass	pass	in	Ecto.Integration.RepoTest test get_by(!)
+test	pass	fail	in	Ecto.Integration.RepoTest test insert all
+test	pass	fail	in	Ecto.Integration.RepoTest test insert all autogenerates for binary_id type
+test	pass	pass	in	Ecto.Integration.RepoTest test insert all with dumping
+test	pass	pass	in	Ecto.Integration.RepoTest test insert all with invalid prefix
+test	pass	fail	in	Ecto.Integration.RepoTest test insert all with query for single fields
+test	pass	pass	in	Ecto.Integration.RepoTest test insert all with returning with schema
+test	pass	pass	in	Ecto.Integration.RepoTest test insert all with returning with schema with field source
+test	pass	pass	in	Ecto.Integration.RepoTest test insert all with returning without schema
+test	pass	pass	in	Ecto.Integration.RepoTest test insert and fetch a schema with utc timestamps
+test	pass	pass	in	Ecto.Integration.RepoTest test insert and update with changeset
+test	pass	fail	in	Ecto.Integration.RepoTest test insert and update with changeset read after writes
+test	pass	fail	in	Ecto.Integration.RepoTest test insert and update with embeds during failing child foreign key
+test	pass	pass	in	Ecto.Integration.RepoTest test insert and update with empty changeset
+test	pass	pass	in	Ecto.Integration.RepoTest test insert and update with user-assigned primary key in changeset
+test	pass	pass	in	Ecto.Integration.RepoTest test insert autogenerates for custom id type
+test	pass	pass	in	Ecto.Integration.RepoTest test insert autogenerates for custom type
+test	pass	pass	in	Ecto.Integration.RepoTest test insert with no primary key
+test	pass	pass	in	Ecto.Integration.RepoTest test insert with user-assigned primary key
+test	pass	fail	in	Ecto.Integration.RepoTest test insert, update and delete
+test	pass	fail	in	Ecto.Integration.RepoTest test insert, update and delete with associated composite pk
+test	pass	fail	in	Ecto.Integration.RepoTest test insert, update and delete with composite pk
+test	pass	pass	in	Ecto.Integration.RepoTest test insert, update and delete with field source
+test	pass	pass	in	Ecto.Integration.RepoTest test insert, update and delete with invalid prefix
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.RepoTest test insert_all with source query insert_all with query
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.RepoTest test insert_all with source query insert_all with query and conflict target
+test	excluded	excluded	out: postgres does not pass	Ecto.Integration.RepoTest test insert_all with source query insert_all with query and on_conflict
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.RepoTest test insert_all with source query insert_all with query and returning
+test	pass	fail	in	Ecto.Integration.RepoTest test insert_all with source query insert_all with query and source field
+test	pass	fail	in	Ecto.Integration.RepoTest test no assoc constraint error
+test	pass	fail	in	Ecto.Integration.RepoTest test no assoc constraint with changeset match
+test	pass	fail	in	Ecto.Integration.RepoTest test no assoc constraint with changeset mismatch
+test	pass	pass	in	Ecto.Integration.RepoTest test optimistic locking in delete operation with nil field
+test	pass	pass	in	Ecto.Integration.RepoTest test optimistic locking in update operation with nil field
+test	pass	pass	in	Ecto.Integration.RepoTest test optimistic locking in update/delete operations
+test	pass	fail	in	Ecto.Integration.RepoTest test placeholders Repo.insert_all accepts non-atom placeholder keys
+test	pass	fail	in	Ecto.Integration.RepoTest test placeholders Repo.insert_all fills in placeholders
+test	pass	fail	in	Ecto.Integration.RepoTest test placeholders Repo.insert_all fills in placeholders with keyword list entries
+test	pass	fail	in	Ecto.Integration.RepoTest test placeholders Repo.insert_all upserts and fills in placeholders with conditioned on_conflict query
+test	pass	fail	in	Ecto.Integration.RepoTest test query count distinct
+test	pass	pass	in	Ecto.Integration.RepoTest test query select expressions
+test	pass	fail	in	Ecto.Integration.RepoTest test query select field source
+test	pass	fail	in	Ecto.Integration.RepoTest test query select map update
+test	pass	fail	in	Ecto.Integration.RepoTest test query select map update on association
+test	pass	fail	in	Ecto.Integration.RepoTest test query select merge
+test	pass	pass	in	Ecto.Integration.RepoTest test query select merge with update on self
+test	pass	fail	in	Ecto.Integration.RepoTest test query select merge within subquery
+test	pass	fail	in	Ecto.Integration.RepoTest test query select selected_as/2 respects custom types
+test	pass	fail	in	Ecto.Integration.RepoTest test query select selected_as/2 with group_by
+test	excluded	excluded	out: postgres does not pass	Ecto.Integration.RepoTest test query select selected_as/2 with having
+test	pass	fail	in	Ecto.Integration.RepoTest test query select selected_as/2 with order_by
+test	excluded	excluded	out: postgres does not pass	Ecto.Integration.RepoTest test query select selected_as/2 with order_by expression
+test	pass	fail	in	Ecto.Integration.RepoTest test query select take with join assocs
+test	pass	fail	in	Ecto.Integration.RepoTest test query select take with join assocs and single nil column
+test	pass	fail	in	Ecto.Integration.RepoTest test query select take with join nil maps
+test	pass	fail	in	Ecto.Integration.RepoTest test query select take with join nil source
+test	pass	fail	in	Ecto.Integration.RepoTest test query select take with maps
+test	pass	pass	in	Ecto.Integration.RepoTest test query select take with nil preload assoc
+test	pass	fail	in	Ecto.Integration.RepoTest test query select take with preload assocs
+test	pass	pass	in	Ecto.Integration.RepoTest test query select take with single nil column
+test	pass	fail	in	Ecto.Integration.RepoTest test query select take with structs
+test	pass	pass	in	Ecto.Integration.RepoTest test query where interpolation
+test	pass	fail	in	Ecto.Integration.RepoTest test reload
+test	pass	fail	in	Ecto.Integration.RepoTest test reload ignores preloads
+test	pass	fail	in	Ecto.Integration.RepoTest test reload!
+test	pass	pass	in	Ecto.Integration.RepoTest test returns already started for started repos
+test	pass	fail	in	Ecto.Integration.RepoTest test supports unnamed repos
+test	pass	fail	in	Ecto.Integration.RepoTest test transact/2 with function raise error
+test	pass	fail	in	Ecto.Integration.RepoTest test transact/2 with function return error
+test	pass	fail	in	Ecto.Integration.RepoTest test transact/2 with function return ok
+test	pass	fail	in	Ecto.Integration.RepoTest test transact/2 with function rollback
+test	pass	fail	in	Ecto.Integration.RepoTest test transact/2 with multi error
+test	pass	fail	in	Ecto.Integration.RepoTest test transact/2 with multi ok
+test	pass	fail	in	Ecto.Integration.RepoTest test transaction/2 (soft-deprecated) ok
+test	pass	fail	in	Ecto.Integration.RepoTest test unique constraint
+test	pass	fail	in	Ecto.Integration.RepoTest test unique constraint from association
+test	pass	fail	in	Ecto.Integration.RepoTest test unique constraint violation error message with join table and separate changesets
+test	pass	fail	in	Ecto.Integration.RepoTest test unique constraint violation error message with join table in single changeset
+test	pass	fail	in	Ecto.Integration.RepoTest test unique constraint with binary_id
+test	pass	fail	in	Ecto.Integration.RepoTest test unique pseudo-constraint violation error message with join table at the repository
+test	pass	fail	in	Ecto.Integration.RepoTest test unsafe_validate_unique/4
+test	pass	fail	in	Ecto.Integration.RepoTest test unsafe_validate_unique/4 with composite keys
+test	pass	fail	in	Ecto.Integration.RepoTest test update all
+test	pass	fail	in	Ecto.Integration.RepoTest test update all increment syntax
+test	pass	fail	in	Ecto.Integration.RepoTest test update all no entries
+test	pass	fail	in	Ecto.Integration.RepoTest test update all with casting and dumping
+test	pass	fail	in	Ecto.Integration.RepoTest test update all with casting and dumping on id type field
+test	pass	fail	in	Ecto.Integration.RepoTest test update all with filter
+test	pass	pass	in	Ecto.Integration.RepoTest test update all with invalid prefix
+test	pass	fail	in	Ecto.Integration.RepoTest test update all with returning with schema
+test	pass	fail	in	Ecto.Integration.RepoTest test update all with returning without schema
+test	pass	pass	in	Ecto.Integration.RepoTest test upsert via insert on conflict and associations
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert on conflict ignore
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert on conflict ignore and conflict target
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert on conflict ignore and returning
+test	excluded	excluded	out: postgres does not pass	Ecto.Integration.RepoTest test upsert via insert on conflict keyword list
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert on conflict keyword list and conflict target
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert on conflict keyword list and conflict target and returning
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert on conflict keyword list and conflict target and returning and field source
+test	excluded	excluded	out: postgres does not pass	Ecto.Integration.RepoTest test upsert via insert on conflict query
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert on conflict query and conflict target
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert on conflict query having condition
+test	pass	pass	in	Ecto.Integration.RepoTest test upsert via insert on conflict raise
+test	excluded	excluded	out: postgres does not pass	Ecto.Integration.RepoTest test upsert via insert on conflict replace_all
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert on conflict replace_all and conflict target
+test	pass	pass	in	Ecto.Integration.RepoTest test upsert via insert on conflict with inc
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert_all on conflict ignore
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert_all on conflict ignore and conflict target
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert_all on conflict keyword list and conflict target
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert_all on conflict keyword list and conflict target and returning and source field
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert_all on conflict query and conflict target
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert_all on conflict query and conflict target and returning
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert_all on conflict query and insert select and conflict target
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert_all on conflict raise
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert_all on conflict replace and conflict_target
+test	excluded	excluded	out: postgres does not pass	Ecto.Integration.RepoTest test upsert via insert_all on conflict replace_all
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert_all on conflict replace_all and conflict_target
+test	excluded	excluded	out: postgres does not pass	Ecto.Integration.RepoTest test upsert via insert_all on conflict replace_all_except
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert_all on conflict replace_all_except and conflict_target
+test	pass	fail	in	Ecto.Integration.RepoTest test upsert via insert_all source (without an Ecto schema) on conflict query and conflict target
+test	pass	fail	in	Ecto.Integration.RepoTest test values list all
+test	pass	fail	in	Ecto.Integration.RepoTest test values list all with join
+test	pass	fail	in	Ecto.Integration.RepoTest test values list all with schema types
+test	pass	fail	in	Ecto.Integration.RepoTest test values list delete_all
+test	pass	fail	in	Ecto.Integration.RepoTest test values list update_all
+test	pass	pass	in	Ecto.Integration.RepoTest test virtual field
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SQLTest test Converts empty array correctly
+test	pass	fail	in	Ecto.Integration.SQLTest test Repo.delete_all escape
+test	pass	pass	in	Ecto.Integration.SQLTest test Repo.insert! escape
+test	pass	pass	in	Ecto.Integration.SQLTest test Repo.insert_all escape
+test	pass	pass	in	Ecto.Integration.SQLTest test Repo.update! escape
+test	pass	fail	in	Ecto.Integration.SQLTest test Repo.update_all escape
+test	pass	fail	in	Ecto.Integration.SQLTest test disconnect_all/2
+test	pass	pass	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SQLTest test format_table edge cases
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SQLTest test fragment array types
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SQLTest test fragmented schemaless types
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SQLTest test fragmented types
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SQLTest test load
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SQLTest test query!/4
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SQLTest test query!/4 with dynamic repo
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SQLTest test query!/4 with iodata
+test	pass	fail	in	Ecto.Integration.SQLTest test raises when primary key is not unique on struct operation
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SQLTest test returns false table doesn't exists
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SQLTest test returns result as a formatted table
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SQLTest test returns true when table exists
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SQLTest test to_sql/3
+test	pass	fail	in	Ecto.Integration.SQLTest test type casting negative integers
+test	pass	fail	in	Ecto.Integration.SandboxTest test checkouts with checkout inside transaction
+test	pass	fail	in	Ecto.Integration.SandboxTest test checkouts with transaction inside checkout
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SandboxTest test errors includes link to SQL sandbox on ownership errors
+test	pass	pass	in	Ecto.Integration.SandboxTest test errors raises if repo doesn't exist
+test	pass	pass	in	Ecto.Integration.SandboxTest test errors raises if repo is not started
+test	pass	fail	in	Ecto.Integration.SandboxTest test errors raises if repo is not using sandbox
+test	pass	fail	in	Ecto.Integration.SandboxTest test mode uses the repository when allowed from another process
+test	pass	fail	in	Ecto.Integration.SandboxTest test mode uses the repository when allowed from another process by registered name
+test	pass	fail	in	Ecto.Integration.SandboxTest test mode uses the repository when checked out
+test	pass	fail	in	Ecto.Integration.SandboxTest test mode uses the repository when shared from another process
+test	pass	fail	in	Ecto.Integration.SandboxTest test mode works with a dynamic repo
+test	pass	fail	in	Ecto.Integration.SandboxTest test mode works with a repo pid
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SandboxTest test savepoints does not taint the sandbox on query errors
+test	pass	fail	in	Ecto.Integration.SandboxTest test savepoints runs inside a sandbox that is rolled back on checkin
+test	pass	fail	in	Ecto.Integration.SandboxTest test savepoints runs inside a sandbox that may be disabled
+test	pass	fail	in	Ecto.Integration.SandboxTest test savepoints runs inside a sandbox with caller data when preloading associations
+test	pass	fail	in	Ecto.Integration.SandboxTest test savepoints runs inside a sidebox with custom ownership timeout
+test	pass	fail	in	Ecto.Integration.SandboxTest test start_owner!/2 can set shared mode
+test	pass	fail	in	Ecto.Integration.SandboxTest test start_owner!/2 checks out the connection
+test	pass	fail	in	Ecto.Integration.SandboxTest test transactions disconnects on transaction timeouts
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SandboxTest test transactions with custom isolation level
+test	pass	fail	in	Ecto.Integration.StreamTest test stream empty
+test	pass	fail	in	Ecto.Integration.StreamTest test stream with assoc
+test	pass	fail	in	Ecto.Integration.StreamTest test stream without schema
+test	pass	fail	in	Ecto.Integration.SubQueryTest test from: subqueries with aggregates
+test	pass	fail	in	Ecto.Integration.SubQueryTest test from: subqueries with map and select expression
+test	pass	fail	in	Ecto.Integration.SubQueryTest test from: subqueries with map update and select expression
+test	pass	fail	in	Ecto.Integration.SubQueryTest test from: subqueries with map update on virtual field and select expression
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SubQueryTest test from: subqueries with parameters
+test	pass	fail	in	Ecto.Integration.SubQueryTest test from: subqueries with select source
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.SubQueryTest test join: subqueries with parameters
+test	pass	fail	in	Ecto.Integration.SubQueryTest test join: subqueries with select source
+test	pass	fail	in	Ecto.Integration.SubQueryTest test subqueries in distinct
+test	pass	fail	in	Ecto.Integration.SubQueryTest test subqueries in group by
+test	pass	fail	in	Ecto.Integration.SubQueryTest test subqueries in order by
+test	pass	fail	in	Ecto.Integration.TransactionTest test log begin, commit and rollback
+test	pass	fail	in	Ecto.Integration.TransactionTest test log queries inside transactions
+test	pass	fail	in	Ecto.Integration.TransactionTest test manual rollback bubbles up on nested transaction
+test	pass	fail	in	Ecto.Integration.TransactionTest test manual rollback doesn't bubble up
+test	pass	fail	in	Ecto.Integration.TransactionTest test nested transaction partial rollback
+test	pass	fail	in	Ecto.Integration.TransactionTest test transaction commits
+test	pass	fail	in	Ecto.Integration.TransactionTest test transaction re-raises
+test	pass	fail	in	Ecto.Integration.TransactionTest test transaction returns value
+test	pass	fail	in	Ecto.Integration.TransactionTest test transaction rolls back
+test	pass	fail	in	Ecto.Integration.TransactionTest test transaction rolls back per repository
+test	pass	fail	in	Ecto.Integration.TransactionTest test transaction rolls back with reason on aborted transaction
+test	pass	fail	in	Ecto.Integration.TransactionTest test transactions are not shared in repo
+test	pass	fail	in	Ecto.Integration.TransactionTest test with checkouts checkout inside transaction
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.TransactionTest test with checkouts checkout raises on transaction attempt
+test	pass	fail	in	Ecto.Integration.TransactionTest test with checkouts transaction inside checkout
+test	pass	fail	in	Ecto.Integration.TypeTest test aggregate custom types
+test	pass	fail	in	Ecto.Integration.TypeTest test aggregate filter types
+test	pass	fail	in	Ecto.Integration.TypeTest test aggregate types
+test	pass	fail	in	Ecto.Integration.TypeTest test array type
+test	pass	fail	in	Ecto.Integration.TypeTest test array type with custom types
+test	pass	fail	in	Ecto.Integration.TypeTest test array type with nil in array
+test	pass	fail	in	Ecto.Integration.TypeTest test binary id type
+test	pass	fail	in	Ecto.Integration.TypeTest test bitstring type
+test	pass	fail	in	Ecto.Integration.TypeTest test coalesce text type when default
+test	pass	fail	in	Ecto.Integration.TypeTest test coalesce text type when value
+test	pass	fail	in	Ecto.Integration.TypeTest test decimal type
+test	pass	fail	in	Ecto.Integration.TypeTest test decimal typed aggregations
+test	pass	fail	in	Ecto.Integration.TypeTest test duration type
+test	pass	fail	in	Ecto.Integration.TypeTest test embeds many
+test	pass	fail	in	Ecto.Integration.TypeTest test embeds one
+test	pass	fail	in	Ecto.Integration.TypeTest test embeds one with custom type
+test	pass	pass	in	Ecto.Integration.TypeTest test empty embeds many
+test	pass	pass	in	Ecto.Integration.TypeTest test empty embeds one
+test	pass	fail	in	Ecto.Integration.TypeTest test json_extract_path with arrays and objects
+test	pass	fail	in	Ecto.Integration.TypeTest test json_extract_path with custom field source
+test	pass	fail	in	Ecto.Integration.TypeTest test json_extract_path with embeds
+test	pass	fail	in	Ecto.Integration.TypeTest test json_extract_path with fields in path
+test	pass	fail	in	Ecto.Integration.TypeTest test json_extract_path with primitive values
+test	pass	fail	in	Ecto.Integration.TypeTest test map type on update
+test	pass	fail	in	Ecto.Integration.TypeTest test nested embeds
+test	pass	fail	in	Ecto.Integration.TypeTest test on coalesce with mixed types
+test	pass	fail	in	Ecto.Integration.TypeTest test primitive types
+test	pass	fail	in	Ecto.Integration.TypeTest test primitive types boolean negate
+test	pass	fail	in	Ecto.Integration.TypeTest test schemaless calendar types
+test	pass	fail	in	Ecto.Integration.TypeTest test schemaless types
+test	pass	fail	in	Ecto.Integration.TypeTest test tagged types
+test	pass	fail	in	Ecto.Integration.TypeTest test text type as blob
+test	pass	fail	in	Ecto.Integration.TypeTest test text type as string
+test	pass	fail	in	Ecto.Integration.TypeTest test typed float map
+test	pass	pass	in	Ecto.Integration.TypeTest test typed string map
+test	pass	fail	in	Ecto.Integration.TypeTest test unions with literals
+test	pass	pass	in	Ecto.Integration.TypeTest test untyped map
+test	pass	fail	excluded: adapter speaks goals, not SQL (owner, 2026-12-05)	Ecto.Integration.WindowsTest test frame
+test	pass	fail	in	Ecto.Integration.WindowsTest test over

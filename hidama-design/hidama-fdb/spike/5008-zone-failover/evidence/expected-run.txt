@@ -1,0 +1,4 @@
+seed 12345 exit=0 unseed=5311 checked=1 asserts=0
+seed 12345 exit=0 unseed=5311 checked=1 asserts=0
+seed 99999 exit=0 unseed=36564 checked= asserts=0
+seed 99999 exit=0 unseed=36564 checked= asserts=0

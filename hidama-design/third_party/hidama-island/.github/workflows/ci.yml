@@ -1,0 +1,73 @@
+name: ci
+
+# Checks the vendored store and the key inventory, builds the differentials and proofs with the runner's
+# compiler and runs them, and checks the C++ formatting.
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          fetch-depth: 0 # the squash commits name the vendored upstream commits
+
+      - name: The vendored store is the store at the commit its squash names
+        run: python3 third_party/hidama-logic-store/scripts/check_vendored_trees.py --upstream-base https://github.com/V-Sekai-fire
+
+      # The server's rows are checked where the server's code is: hidama-netphysd checks every row.
+      - name: Key inventory lists every key the island and the store build
+        run: |
+          python3 scripts/check_netphys_key_inventory.py --self-test
+          python3 scripts/check_netphys_key_inventory.py --owner island --owner store
+
+      - name: Build and run the differentials and proofs
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+
+      - name: clang-format 19 changes no C or C++ file
+        run: |
+          sudo apt-get install -y clang-format-19
+          git ls-files -z -- '*.c' '*.h' '*.cpp' '*.hpp' ':(exclude)third_party' | xargs -0 -r clang-format-19 -i
+          git diff --exit-code
+
+  account-names:
+    name: account-names
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - name: Keep Windows account names out of the repository
+        run: |
+          # The repository is public and a Windows profile path names an account, so scripts find such
+          # paths at run time and docs write a placeholder. Only file:line is printed, so the log does not
+          # repeat the name.
+          if git grep -n -I -i -E '([a-z]:|/mnt/[a-z])[\\/]+users[\\/]+[a-z0-9_]' -- . | cut -d: -f1,2 | grep .; then
+            echo "::error::a Windows profile path is in the repository (see the lines above)"
+            exit 1
+          fi

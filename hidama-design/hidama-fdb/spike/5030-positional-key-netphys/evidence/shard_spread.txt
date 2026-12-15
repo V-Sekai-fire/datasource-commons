@@ -1,0 +1,11 @@
+populating 30000 bodies/scheme into zone 4242 (forcing shard splits)...
+
+== axis b MECHANISM: 1000-write burst bucketed over 2^30 code space (256 buckets) ==
+  positional: 251/256 buckets occupied, max-bucket fraction = 0.010 (uniform spread)
+  monotonic : 1/256 buckets occupied, max-bucket fraction = 1.000 (ONE hot shard)
+
+== axis b LIVE (3-process scratch cluster) ==
+  storage processes the 1000-write burst touches: positional=3, monotonic=2
+  shards the populated range splits into: positional=104, monotonic=80
+
+RESULT: PASS

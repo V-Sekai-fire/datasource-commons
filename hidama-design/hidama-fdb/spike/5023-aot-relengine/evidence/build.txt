@@ -1,0 +1,9 @@
+emitted generated_aot.h + corpus.h into .
+built: bench
+bench_1tu
+bench_noLTO
+check
+check_O0
+check_O1
+check_O2
+check_O2lto

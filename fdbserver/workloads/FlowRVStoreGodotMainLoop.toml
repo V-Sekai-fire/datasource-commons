@@ -1,0 +1,27 @@
+# The Godot main loop as a GuestRV guest, live-migrated through the FDB Tuple layer.
+#
+# Two FlowRVStore interpreters run in sequence on one simulated cluster (clearAfterTest = false on the
+# first keeps the keyspace for the second). Node A claims an owner lease, advances BUDGET=64 frames of the
+# fixed-timestep accumulator, and commits (tick, accumulator) into the Tuple keys ("godot","mainloop",...)
+# each frame, then releases. Node B is a FRESH interpreter (a new workload instance = a new VM, its memory
+# reloaded from the same ELF) with no VM-resident state: it reads the tuple keys node A committed, resumes,
+# and advances BUDGET more. Node B reporting 128 (= 2*BUDGET) can only happen if it resumed from FDB — the
+# live-migration property. Gate: run twice per seed with -b on; pass = fork-free, bit-identical Unseed, and
+# both reports match. The NO_RESUME control (FlowRVStoreGodotMainLoop-control.toml) must FAIL this.
+
+[[test]]
+testTitle = 'GodotMainLoopNodeA'
+clearAfterTest = false
+
+    [[test.workload]]
+    testName = 'FlowRVStore'
+    expectReport = 64
+    guestElf = 'godot_mainloop_guest.elf'
+
+[[test]]
+testTitle = 'GodotMainLoopNodeB'
+
+    [[test.workload]]
+    testName = 'FlowRVStore'
+    expectReport = 128
+    guestElf = 'godot_mainloop_guest.elf'

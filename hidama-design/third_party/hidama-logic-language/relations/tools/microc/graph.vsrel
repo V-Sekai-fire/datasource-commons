@@ -1,0 +1,228 @@
+// The KHR_interactivity graph vsrel_to_json writes for an `on start:` block, read back into microc.vsrel's vsrel
+// term (the inverse of print_vsrel.vsrel through the compiler). The driver gives the graph as facts:
+//
+//   node(n, op, cfg, vals, out, tr, fa, body, done)   one a node: op [category, name]; cfg [#'var, x] or
+//       [#'temp, x] (a variable named __ixN) for variable/get and set, [#'path, buf] or [#'return] for pointers,
+//       [] otherwise; vals the input sockets in the operation's order ([a, b] for math, [condition] for flow,
+//       [value] for a set, [index] for a pointer read, [index, value] for a write), each [#'node, m], [#'lit, n]
+//       or [#'bool, b]; the flows out, true, false, loopBody and completed as node numbers, -1 where none.
+//   program(header, vars, start)                     the signature, the vars (temporaries left out) and onStart
+//
+// Flows are continuations: a chain runs until a node has no next one (a loop body then returns to its while); a
+// branch's arms meet at the first node they share, where the code after the branch begins.
+
+relation g_src(src, e):
+  conde
+  | fresh (m):
+      [#'node, m] == src
+      g_expr(m, e)
+  | fresh (n):
+      [#'lit, n] == src
+      [#'lit, n] == e
+  | fresh (b):
+      [#'bool, b] == src
+      [#'bool, b] == e
+
+// A value node: a variable read ([#'tvar, x] for a temporary), or a math operation and its operands.
+relation g_expr(n, e):
+  fresh (op, cfg, vals, out, tr, fa, body, done):
+    node(n, op, cfg, vals, out, tr, fa, body, done)
+    conde
+    | fresh (x):
+        [#'variable, #'get] == op
+        [#'var, x] == cfg
+        [#'var, x] == e
+    | fresh (x):
+        [#'variable, #'get] == op
+        [#'temp, x] == cfg
+        [#'tvar, x] == e
+    | fresh (name, sa, sb, a, b):
+        [#'math, name] == op
+        [sa, sb] == vals
+        g_src(sa, a)
+        g_src(sb, b)
+        [#'call, name, [a, b]] == e
+    | fresh (name, sa, a):
+        [#'math, name] == op
+        [sa] == vals
+        g_src(sa, a)
+        [#'call, name, [a]] == e
+
+// The node after n in its chain: out, a while's completed, or a branch's join.
+relation g_succ(n, m):
+  fresh (op, cfg, vals, out, tr, fa, body, done):
+    node(n, op, cfg, vals, out, tr, fa, body, done)
+    conde
+    | [#'flow, #'while] == op
+      m == done
+    | [#'flow, #'branch] == op
+      g_join(tr, fa, m)
+    | [#'event, #'onStart] == op
+      m == out
+    | [#'debug, #'log] == op
+      m == out
+    | [#'variable, #'set] == op
+      m == out
+    | [#'pointer, #'set] == op
+      m == out
+
+// The nodes of a chain from n, in order.
+relation g_walk(n, ns):
+  conde
+  | n == -1
+    ns == []
+  | fresh (m, rest):
+      math/lt(n, 0) == false
+      [n, & rest] == ns
+      g_succ(n, m)
+      g_walk(m, rest)
+
+relation member_n(x, l, b):
+  conde
+  | l == []
+    b == false
+  | fresh (h, t):
+      [h, & t] == l
+      conde
+      | math/eq(h, x) == true
+        b == true
+      | math/eq(h, x) == false
+        member_n(x, t, b)
+
+// The first node of l that ts holds, or -1.
+relation first_in(l, ts, j):
+  conde
+  | l == []
+    j == -1
+  | fresh (h, t, b):
+      [h, & t] == l
+      member_n(h, ts, b)
+      conde
+      | b == true
+        j == h
+      | b == false
+        first_in(t, ts, j)
+
+relation g_join(tr, fa, j):
+  fresh (ts, fs):
+    g_walk(tr, ts)
+    g_walk(fa, fs)
+    first_in(fs, ts, j)
+
+// The statements from n up to (not including) stop, raw: a write of a temporary is [#'settemp, x, e].
+relation g_chain(n, stop, ss):
+  conde
+  | n == -1
+    ss == []
+  | math/lt(n, 0) == false
+    math/eq(n, stop) == true
+    ss == []
+  | fresh (op, cfg, vals, out, tr, fa, body, done):
+      math/lt(n, 0) == false
+      math/eq(n, stop) == false
+      node(n, op, cfg, vals, out, tr, fa, body, done)
+      g_node(op, cfg, vals, out, tr, fa, body, done, stop, ss)
+
+// A variable/set's value: a pointer read gives [#'pget, x, buf, index], anything else [#'set, x, e].
+relation g_set(x, src, s):
+  conde
+  | fresh (m, op, cfg, vals, out, tr, fa, body, done, buf, si, i):
+      [#'node, m] == src
+      node(m, op, cfg, vals, out, tr, fa, body, done)
+      [#'pointer, #'get] == op
+      [#'path, buf] == cfg
+      [si] == vals
+      g_src(si, i)
+      [#'pget, x, buf, i] == s
+  | fresh (e):
+      g_src(src, e)
+      [#'set, x, e] == s
+
+relation g_node(op, cfg, vals, out, tr, fa, body, done, stop, ss):
+  conde
+  | [#'event, #'onStart] == op
+    g_chain(out, stop, ss)
+  | [#'debug, #'log] == op
+    g_chain(out, stop, ss)
+  | fresh (x, src, s, rest):
+      [#'variable, #'set] == op
+      [#'var, x] == cfg
+      [src] == vals
+      g_set(x, src, s)
+      [s, & rest] == ss
+      g_chain(out, stop, rest)
+  | fresh (x, src, e, rest):
+      [#'variable, #'set] == op
+      [#'temp, x] == cfg
+      [src] == vals
+      g_src(src, e)
+      [[#'settemp, x, e], & rest] == ss
+      g_chain(out, stop, rest)
+  | fresh (buf, si, i, sv, v, rest):
+      [#'pointer, #'set] == op
+      [#'path, buf] == cfg
+      [si, sv] == vals
+      g_src(si, i)
+      g_src(sv, v)
+      [[#'pset, buf, i, v], & rest] == ss
+      g_chain(out, stop, rest)
+  | fresh (sv, v, rest):
+      [#'pointer, #'set] == op
+      [#'return] == cfg
+      [sv] == vals
+      g_src(sv, v)
+      [[#'return, v], & rest] == ss
+      g_chain(out, stop, rest)
+  | fresh (sc, c, b, rest):
+      [#'flow, #'while] == op
+      [sc] == vals
+      g_src(sc, c)
+      g_block(body, -1, b)
+      [[#'while, c, b], & rest] == ss
+      g_chain(done, stop, rest)
+  | fresh (sc, c, j, t, f, rest):
+      [#'flow, #'branch] == op
+      [sc] == vals
+      g_src(sc, c)
+      g_join(tr, fa, j)
+      g_block(tr, j, t)
+      g_block(fa, j, f)
+      [[#'branch, c, t, f], & rest] == ss
+      g_chain(j, stop, rest)
+
+// A temporary's write folded into the read or write right after it that indexes by it.
+relation g_fold(in, out):
+  conde
+  | in == []
+    out == []
+  | fresh (x, e, y, buf, rest, o2):
+      [[#'settemp, x, e], [#'pget, y, buf, [#'tvar, x]], & rest] == in
+      [[#'pget, y, buf, e], & o2] == out
+      g_fold(rest, o2)
+  | fresh (x, e, buf, v, rest, o2):
+      [[#'settemp, x, e], [#'pset, buf, [#'tvar, x], v], & rest] == in
+      [[#'pset, buf, e, v], & o2] == out
+      g_fold(rest, o2)
+  | fresh (s, rest, o2, a, b, c, d):
+      [s, & rest] == in
+      [s, & o2] == out
+      conde
+      | [#'set, a, b] == s
+      | [#'pget, a, b, c] == s
+      | [#'pset, a, b, c] == s
+      | [#'branch, a, b, c] == s
+      | [#'while, a, b] == s
+      | [#'return, a] == s
+      g_fold(rest, o2)
+
+relation g_block(n, stop, b):
+  fresh (raw):
+    g_chain(n, stop, raw)
+    g_fold(raw, b)
+
+// The vsrel term of the program the facts describe.
+relation g_read(b):
+  fresh (header, vars, start, body):
+    program(header, vars, start)
+    g_block(start, -1, body)
+    [#'on_start, header, vars, body] == b

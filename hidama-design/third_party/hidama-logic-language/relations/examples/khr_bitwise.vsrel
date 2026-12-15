@@ -1,0 +1,28 @@
+// KHR_interactivity's bitwise operations on int (32-bit two's complement; a shift takes its amount's low 5 bits, asr
+// keeps the sign) and on bool, and a logical shift right built from them, which KHR lacks:
+// lsr(x, s) = and(asr(x, s), xor(lsl(asr(2147483648, s), 1), 4294967295)) for s in 0..31.
+on start:
+  var a = 3735928559
+  var b = 4042322160
+  var s = 13
+  var r = 0
+  r := math/and(a, b)
+  log("and {r}")
+  r := math/or(a, b)
+  log("or {r}")
+  r := math/xor(a, b)
+  log("xor {r}")
+  r := math/lsl(a, 4)
+  log("lsl {r}")
+  r := math/asr(a, s)
+  log("asr {r}")
+  r := math/lsl(1, 33)
+  log("lsl by 33 is by 1: {r}")
+  r := math/and(math/asr(a, s), math/xor(math/lsl(math/asr(2147483648, s), 1), 4294967295))
+  log("lsr {r}")
+  s := 0
+  r := math/and(math/asr(a, s), math/xor(math/lsl(math/asr(2147483648, s), 1), 4294967295))
+  log("lsr by 0 {r}")
+  branch math/and(math/lt(s, 1), math/xor(true, false))
+  | log("bool and, xor: true")
+  | log("bool and, xor: false")

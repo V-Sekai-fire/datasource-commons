@@ -1,0 +1,289 @@
+// MicroC <-> vsrel: one relation a level, run either way (Trust-Lean's MicroC, V-Sekai-fire/trust-lean; the
+// Lean translator is TrustLean/Vsrel in the branch vsrel-microc). Terms:
+//
+//   MicroC expressions  [#'lit, n]  [#'bool, b]  [#'var, x]  [#'bin, op, a, b]  [#'un, op, a]
+//     op: add sub mul eq lt land lor band bor bxor shl shr (bin), lnot neg (un)
+//   MicroC statements   [#'assign, x, e]  [#'load, x, buf, i]  [#'store, buf, i, e]  [#'ite, c, then, else]
+//                       [#'while, c, body]  [#'ret, e]          (then, else and body are lists of statements)
+//   MicroC functions    [#'func, name, ret, params, locals, body]
+//
+//   vsrel expressions   [#'lit, n]  [#'bool, b]  [#'var, x]  [#'call, name, args]   (name: KHR math/<name>)
+//   vsrel statements    [#'set, x, e]  [#'pget, x, buf, i]  [#'pset, buf, i, e]  [#'branch, c, arm, arm]
+//                       [#'while, c, body]  [#'return, e]       (an empty second arm: a one-arm branch)
+//   vsrel blocks        [#'on_start, vars, body]               (vars: [x, type] in order, params first)
+//
+// `x >> s` (KHR has no logical shift right) is and(asr(x, s), xor(lsl(asr(2147483648, s), 1), 4294967295)); the
+// optimizing mode writes and(asr(x, k), 2^(32 - k) - 1) for a literal k from 1 to 31. Every relation below takes the
+// mode: #'faithful (the long form), #'opt (the mask for a literal), or #'read (either form; run backwards only).
+//
+// A vsrel term is the KHR graph vsrel_to_json writes, where a pointer's index may be any expression (only the
+// surface syntax needs a variable there; the printer adds __ixN). `&&` and `&` both become math/and, `||` and `|`
+// math/or; back from vsrel the operands decide: both boolean gives `&&`, otherwise `&`.
+
+// Whether `>> b` is written with its mask as one literal: in #'opt mode for a literal from 1 to 31; never in
+// #'faithful; either in #'read (so a backwards run accepts both forms).
+relation masked(mode, b, flag):
+  conde
+  | mode == #'faithful
+    flag == false
+  | mode == #'read
+    conde
+    | flag == false
+    | flag == true
+  | fresh (k):
+      mode == #'opt
+      [#'lit, k] == b
+      conde
+      | math/lt(k, 1) == true
+        flag == false
+      | math/lt(k, 1) == false
+        math/lt(k, 32) == true
+        flag == true
+      | math/lt(k, 32) == false
+        flag == false
+  | mode == #'opt
+    nonlit(b)
+    flag == false
+
+relation nonlit(e):
+  conde
+  | fresh (b):
+      [#'bool, b] == e
+  | fresh (x):
+      [#'var, x] == e
+  | fresh (op, a, b):
+      [#'bin, op, a, b] == e
+  | fresh (op, a):
+      [#'un, op, a] == e
+
+// The names: MicroC's binary operators and KHR's math operations.
+relation binop(op, name):
+  conde
+  | op == #'add
+    name == #'add
+  | op == #'sub
+    name == #'sub
+  | op == #'mul
+    name == #'mul
+  | op == #'eq
+    name == #'eq
+  | op == #'lt
+    name == #'lt
+  | op == #'bxor
+    name == #'xor
+  | op == #'shl
+    name == #'lsl
+
+relation unop(op, name):
+  conde
+  | op == #'lnot
+    name == #'not
+  | op == #'neg
+    name == #'neg
+
+// A MicroC expression whose value is a boolean, and one whose value is an integer (a variable counts as an
+// integer, as in the Lean reader).
+relation boolish(e):
+  conde
+  | fresh (b):
+      [#'bool, b] == e
+  | fresh (a, b):
+      [#'bin, #'eq, a, b] == e
+  | fresh (a, b):
+      [#'bin, #'lt, a, b] == e
+  | fresh (a, b):
+      [#'bin, #'land, a, b] == e
+  | fresh (a, b):
+      [#'bin, #'lor, a, b] == e
+  | fresh (a):
+      [#'un, #'lnot, a] == e
+
+relation intish(e):
+  conde
+  | fresh (n):
+      [#'lit, n] == e
+  | fresh (x):
+      [#'var, x] == e
+  | fresh (a, b):
+      [#'bin, #'add, a, b] == e
+  | fresh (a, b):
+      [#'bin, #'sub, a, b] == e
+  | fresh (a, b):
+      [#'bin, #'mul, a, b] == e
+  | fresh (a, b):
+      [#'bin, #'band, a, b] == e
+  | fresh (a, b):
+      [#'bin, #'bor, a, b] == e
+  | fresh (a, b):
+      [#'bin, #'bxor, a, b] == e
+  | fresh (a, b):
+      [#'bin, #'shl, a, b] == e
+  | fresh (a, b):
+      [#'bin, #'shr, a, b] == e
+  | fresh (a):
+      [#'un, #'neg, a] == e
+
+// `and`/`or` and their operands: both boolean is `&&`/`||`, an integer on either side is `&`/`|`.
+relation andor(op, name, a, b):
+  conde
+  | name == #'and
+    boolish(a)
+    boolish(b)
+    op == #'land
+  | name == #'and
+    intish(a)
+    op == #'band
+  | name == #'and
+    boolish(a)
+    intish(b)
+    op == #'band
+  | name == #'or
+    boolish(a)
+    boolish(b)
+    op == #'lor
+  | name == #'or
+    intish(a)
+    op == #'bor
+  | name == #'or
+    boolish(a)
+    intish(b)
+    op == #'bor
+
+relation expr(m, v, mode):
+  conde
+  | fresh (n):
+      [#'lit, n] == m
+      [#'lit, n] == v
+  | fresh (b):
+      [#'bool, b] == m
+      [#'bool, b] == v
+  | fresh (x):
+      [#'var, x] == m
+      [#'var, x] == v
+  | fresh (op, a, b, name, va, vb):
+      [#'bin, op, a, b] == m
+      [#'call, name, [va, vb]] == v
+      binop(op, name)
+      expr(a, va, mode)
+      expr(b, vb, mode)
+  | fresh (op, a, b, name, va, vb):
+      [#'bin, op, a, b] == m
+      [#'call, name, [va, vb]] == v
+      andor(op, name, a, b)
+      expr(a, va, mode)
+      expr(b, vb, mode)
+  | fresh (a, b, va, vb, k):
+      [#'bin, #'shr, a, b] == m
+      [#'call, #'and, [[#'call, #'asr, [va, vb]], [#'call, #'xor, [[#'call, #'lsl, [[#'call, #'asr, [[#'lit, 2147483648], vb]], [#'lit, 1]]], [#'lit, 4294967295]]]]] == v
+      masked(mode, b, false)
+      expr(a, va, mode)
+      expr(b, vb, mode)
+  | fresh (a, b, va, k, mask):
+      [#'bin, #'shr, a, b] == m
+      [#'call, #'and, [[#'call, #'asr, [va, [#'lit, k]]], [#'lit, mask]]] == v
+      [#'lit, k] == b
+      masked(mode, b, true)
+      mask == math/sub(math/lsl(1, math/sub(32, k)), 1)
+      expr(a, va, mode)
+  | fresh (op, a, name, va):
+      [#'un, op, a] == m
+      [#'call, name, [va]] == v
+      unop(op, name)
+      expr(a, va, mode)
+
+relation stmt(m, v, mode):
+  conde
+  | fresh (x, e, ve):
+      [#'assign, x, e] == m
+      [#'set, x, ve] == v
+      expr(e, ve, mode)
+  | fresh (x, buf, i, vi):
+      [#'load, x, buf, i] == m
+      [#'pget, x, buf, vi] == v
+      expr(i, vi, mode)
+  | fresh (buf, i, e, vi, ve):
+      [#'store, buf, i, e] == m
+      [#'pset, buf, vi, ve] == v
+      expr(i, vi, mode)
+      expr(e, ve, mode)
+  | fresh (c, t, e, vc, vt, ve):
+      [#'ite, c, t, e] == m
+      [#'branch, vc, vt, ve] == v
+      expr(c, vc, mode)
+      stmts(t, vt, mode)
+      stmts(e, ve, mode)
+  | fresh (c, body, vc, vbody):
+      [#'while, c, body] == m
+      [#'while, vc, vbody] == v
+      expr(c, vc, mode)
+      stmts(body, vbody, mode)
+  | fresh (e, ve):
+      [#'ret, e] == m
+      [#'return, ve] == v
+      expr(e, ve, mode)
+
+relation stmts(ms, vs, mode):
+  conde
+  | ms == []
+    vs == []
+  | fresh (m, mr, v, vr):
+      [m, & mr] == ms
+      [v, & vr] == vs
+      stmt(m, v, mode)
+      stmts(mr, vr, mode)
+
+// Parameters [x, type] and vsrel `var`s: scalars become vars; a buffer (#'ptr_u32) has no var.
+relation decls(ds, vars):
+  conde
+  | ds == []
+    vars == []
+  | fresh (x, t, dr, vr):
+      [[x, t], & dr] == ds
+      conde
+      | t == #'ptr_u32
+        decls(dr, vars)
+      | t == #'u32
+        [[x, #'int], & vr] == vars
+        decls(dr, vr)
+      | t == #'bool
+        [[x, #'bool], & vr] == vars
+        decls(dr, vr)
+
+// Locals: scalars only (a buffer is always a parameter), so a backwards run cannot invent one.
+relation localdecls(ds, vars):
+  conde
+  | ds == []
+    vars == []
+  | fresh (x, t, dr, vr):
+      [[x, t], & dr] == ds
+      conde
+      | t == #'u32
+        [[x, #'int], & vr] == vars
+        localdecls(dr, vr)
+      | t == #'bool
+        [[x, #'bool], & vr] == vars
+        localdecls(dr, vr)
+
+// A function and its `on start:` block. The signature (name, return type, parameters with buffers) rides along as
+// the block's header, as the `// microc:` line does in vsrel source.
+// The faithful mode; func_mode takes the mode.
+relation func(m, v):
+  func_mode(m, v, #'faithful)
+
+relation func_mode(m, v, mode):
+  fresh (name, ret, params, locals, body, pvars, lvars, vars, vbody):
+    [#'func, name, ret, params, locals, body] == m
+    [#'on_start, [name, ret, params], vars, vbody] == v
+    decls(params, pvars)
+    appendd(pvars, lvars, vars)
+    localdecls(locals, lvars)
+    stmts(body, vbody, mode)
+
+relation appendd(l, s, out):
+  conde
+  | l == []
+    s == out
+  | fresh (a, d, res):
+      [a, & d] == l
+      [a, & res] == out
+      appendd(d, s, res)

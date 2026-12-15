@@ -1,0 +1,10 @@
+# Fixture owners: one file per owner, a pending row for a file the tree lacks, and no row for Stray.h.
+path	owner
+fdbserver/netphys/Feed.h	wt
+fdbserver/netphys/Island.h	island
+fdbserver/netphys/Language.h	language
+fdbserver/netphys/Pending.h	island
+fdbserver/netphys/Server.cpp	server
+fdbserver/netphys/Server.h	server
+fdbserver/netphys/Store.h	store
+fdbserver/workloads/Planted.cpp	server
