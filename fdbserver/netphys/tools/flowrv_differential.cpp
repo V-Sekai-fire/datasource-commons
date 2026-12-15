@@ -241,10 +241,12 @@ struct GoldenConversion {
 	int64_t expected;
 };
 constexpr GoldenConversion GOLDEN_CONVERSIONS[] = {
-	{ 2.5, 4, 0, 3 },    { -2.5, 4, 0, -3 },  { 0.5, 4, 0, 1 },    { -0.5, 4, 0, -1 },  { 1.5, 4, 0, 2 },
-	{ 2.4999999999999996, 4, 0, 2 },          { 2.5, 7, 4, 3 },    { -2.5, 7, 4, -3 },  { 2.5, 0, 0, 2 },
-	{ 3.5, 0, 0, 4 },    { -2.5, 0, 0, -2 },  { 2.7, 1, 0, 2 },    { -2.7, 1, 0, -2 },  { 2.7, 7, 1, 2 },
-	{ 2.5, 2, 0, 2 },    { -2.5, 2, 0, -3 },  { 2.5, 3, 0, 3 },    { -2.5, 3, 0, -2 },
+	{ 2.5, 4, 0, 3 },   { -2.5, 4, 0, -3 }, { 0.5, 4, 0, 1 },
+	{ -0.5, 4, 0, -1 }, { 1.5, 4, 0, 2 },   { 2.4999999999999996, 4, 0, 2 },
+	{ 2.5, 7, 4, 3 },   { -2.5, 7, 4, -3 }, { 2.5, 0, 0, 2 },
+	{ 3.5, 0, 0, 4 },   { -2.5, 0, 0, -2 }, { 2.7, 1, 0, 2 },
+	{ -2.7, 1, 0, -2 }, { 2.7, 7, 1, 2 },   { 2.5, 2, 0, 2 },
+	{ -2.5, 2, 0, -3 }, { 2.5, 3, 0, 3 },   { -2.5, 3, 0, -2 },
 };
 
 template <class Machine>
@@ -278,11 +280,18 @@ int golden(bool p_control) {
 			wrong++;
 			if (!p_control)
 				std::printf("  fcvt.l.d %.17g rm %u frm %u: reference %lld, interpreter %lld, spec %lld\n",
-				            row.value, row.rm, row.frm, (long long)reference, (long long)candidate, (long long)expected);
+				            row.value,
+				            row.rm,
+				            row.frm,
+				            (long long)reference,
+				            (long long)candidate,
+				            (long long)expected);
 		}
 	}
-	std::printf("flowrv_differential %s: %zu of %zu conversions off the spec\n", p_control ? "golden-control" : "golden",
-	            wrong, cases);
+	std::printf("flowrv_differential %s: %zu of %zu conversions off the spec\n",
+	            p_control ? "golden-control" : "golden",
+	            wrong,
+	            cases);
 	return p_control ? (wrong > 0 ? 0 : 1) : (wrong == 0 ? 0 : 1);
 }
 
@@ -426,6 +435,7 @@ int main(int argc, char** argv) {
 		return guest(argv[2]);
 	if (mode == "fenv" && argc > 2)
 		return fenvBudget(argv[2]);
-	std::fprintf(stderr, "usage: flowrv_differential corpus|control [cases] | golden|golden-control | guest|fenv <guest.elf>\n");
+	std::fprintf(
+	    stderr, "usage: flowrv_differential corpus|control [cases] | golden|golden-control | guest|fenv <guest.elf>\n");
 	return 2;
 }
