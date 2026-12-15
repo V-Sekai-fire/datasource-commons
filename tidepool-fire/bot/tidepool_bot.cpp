@@ -40,6 +40,7 @@
 #include <netinet/in.h>
 #include <random>
 #include <string>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <unordered_map>
@@ -509,7 +510,7 @@ struct Referee {
 				if (bot.role == Role::Chase) {
 					directionX = (float)hotspotX - bot.x;
 					directionY = (float)hotspotY - bot.y;
-					if (std::hypot(directionX, directionY) < 60.0f) {
+					if (directionX * directionX + directionY * directionY < 60.0f * 60.0f) {
 						directionX = directionY = 0;
 					}
 					bot.nextDecisionTick = tick + 20;
@@ -556,8 +557,8 @@ struct Referee {
 				if (targetNow.tick != tick) {
 					continue;
 				}
-				double distance = std::hypot((double)targetNow.x - viewerNow.x, (double)targetNow.y - viewerNow.y);
-				beyond.record(distance <= BEYOND_DISTANCE);
+				double deltaX = (double)targetNow.x - viewerNow.x, deltaY = (double)targetNow.y - viewerNow.y;
+				beyond.record(deltaX * deltaX + deltaY * deltaY <= BEYOND_DISTANCE * BEYOND_DISTANCE);
 				movement.record(std::fabs(targetNow.x - record.second.first) <= POSITION_TOLERANCE &&
 				                std::fabs(targetNow.y - record.second.second) <= POSITION_TOLERANCE);
 			}
@@ -577,9 +578,10 @@ struct Referee {
 						steady = false;
 						break;
 					}
-					double distance = std::hypot((double)targetThen.x - viewerThen.x, (double)targetThen.y - viewerThen.y);
-					steady = distance <= core().aoi;
-					if (back < 2 && distance > core().near_r) {
+					double deltaX = (double)targetThen.x - viewerThen.x, deltaY = (double)targetThen.y - viewerThen.y;
+					double distanceSquared = deltaX * deltaX + deltaY * deltaY;
+					steady = distanceSquared <= core().aoi * core().aoi;
+					if (back < 2 && distanceSquared > core().near_r * core().near_r) {
 						nearBoth = false;
 					}
 				}
@@ -728,6 +730,11 @@ Future<Void> runBots(Referee* referee, std::string host, int port, int portCount
 
 int main(int argc, char** argv) {
 	platformInit();
+	rlimit fileLimit;
+	if (getrlimit(RLIMIT_NOFILE, &fileLimit) == 0 && fileLimit.rlim_cur < fileLimit.rlim_max) {
+		fileLimit.rlim_cur = fileLimit.rlim_max;
+		setrlimit(RLIMIT_NOFILE, &fileLimit);
+	}
 	std::string host = argumentValue(argc, argv, "--host", "127.0.0.1");
 	int port = std::atoi(argumentValue(argc, argv, "--port", "7000"));
 	int portCount = std::atoi(argumentValue(argc, argv, "--ports", "16"));
@@ -739,6 +746,9 @@ int main(int argc, char** argv) {
 	std::string traceDirectory = argumentValue(argc, argv, "--trace-directory", ".");
 	setNetworkOption(FDBNetworkOptions::TRACE_ENABLE, StringRef(traceDirectory));
 	setupNetwork();
+	// A pure UDP load generator never opens a database, so the NativeAPI trace-init that a DB connection would run
+	// never fires; open the trace file directly (as the DB-less FDB tools do) so the referee's TraceEvents are written.
+	openTraceFile({}, 10 << 20, 10 << 20, traceDirectory, "tidepool_bot");
 	TerrainMap map;
 	try {
 		load_core(dataDirectory + "/core.json");
