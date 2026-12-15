@@ -981,8 +981,8 @@ int run() {
 // A held cube follows a hand that is pushed only when the server's dead reckoning would miss it. The hand
 // lifts the cube, draws a circle, turns a sharp corner, tumbles and tosses it. The page pushes the hand when
 // netphys_hand_track.h predicts it off in any field (position, velocity or rotation code), and at least every
-// KEYFRAME_TICKS, so the server's hand is the true hand on every tick, bit for bit; the world guest runs the same track between
-// pushes. The checks:
+// KEYFRAME_TICKS, so the server's hand is the true hand on every tick, bit for bit; the world guest runs the same track
+// between pushes. The checks:
 //   - pushed every tick, the cube is where the hand was a tick before, less gravity's g dt^2, and turned as
 //     it was; so is a cube held by a HOLD op every tick, which shows the tracker turns it in its own frame;
 //   - pushed thinned, the cube takes the every-tick path bit for bit (the every-tick run is the oracle: every
@@ -1388,7 +1388,8 @@ int run(std::vector<uint8_t> const& p_elf) {
 	Follow samplesFollow = follow(everyTick);
 	Follow holdOpsFollow = follow(holdOps);
 	printf("HOLD SAMPLES (a held cube follows a hand pushed only when the server's model of it is not exact)\n");
-	printf("  a push whenever the model is off in any field, and a keyframe every %lld ticks\n", (long long)KEYFRAME_TICKS);
+	printf("  a push whenever the model is off in any field, and a keyframe every %lld ticks\n",
+	       (long long)KEYFRAME_TICKS);
 	printf("  pushes per second, thinned: lift %.1f, circle %.1f, corner %.1f, tumble %.1f, toss %.1f; whole hold "
 	       "%.1f (%zu pushes in %.2f s; every tick is 64; the old 1000 um thinning %.1f)\n",
 	       pushRate(thinned, 0, CIRCLE_START),
@@ -1411,7 +1412,8 @@ int run(std::vector<uint8_t> const& p_elf) {
 	       follows(holdOpsFollow) ? "follows" : "LOST",
 	       FOLLOW_TOLERANCE_UM,
 	       TURN_TOLERANCE_DEGREES);
-	printf("  oracle, the every-tick run: thinned %zu of %zu tick digests differ (held %.0f um and %.3f deg apart) -> %s\n",
+	printf("  oracle, the every-tick run: thinned %zu of %zu tick digests differ (held %.0f um and %.3f deg apart) -> "
+	       "%s\n",
 	       fromOracle,
 	       everyTick.record.size(),
 	       thinnedGap.holdUm,
@@ -1429,7 +1431,8 @@ int run(std::vector<uint8_t> const& p_elf) {
 	       mismatches == 0 ? "bit-identical" : "DIVERGED");
 	bool pass = follows(samplesFollow) && follows(holdOpsFollow) && fromOracle == 0 && epsilonFromOracle > 0 &&
 	            plantedFromOracle > 0 && mismatches == 0;
-	printf("  RESULT: %s\n", pass ? "a thinned hand stream drives the cube along the every-tick path, bit for bit" : "FAIL");
+	printf("  RESULT: %s\n",
+	       pass ? "a thinned hand stream drives the cube along the every-tick path, bit for bit" : "FAIL");
 	return pass ? 0 : 1;
 }
 
@@ -1656,13 +1659,14 @@ int run(std::vector<uint8_t> const& p_elf) {
 	       holdOps,
 	       sampleOps,
 	       owner.pushTicks.size());
-	printf("  cube, fed thinned against the every-tick oracle: %zu tick digests differ (held %.0f um and %.3f deg apart, "
-	       "flying %.0f um) -> %s\n",
-	       fromOracle,
-	       thinnedGap.holdUm,
-	       thinnedGap.holdDegrees,
-	       thinnedGap.flightUm,
-	       together ? "bit-exact" : "OFF THE ORACLE");
+	printf(
+	    "  cube, fed thinned against the every-tick oracle: %zu tick digests differ (held %.0f um and %.3f deg apart, "
+	    "flying %.0f um) -> %s\n",
+	    fromOracle,
+	    thinnedGap.holdUm,
+	    thinnedGap.holdDegrees,
+	    thinnedGap.flightUm,
+	    together ? "bit-exact" : "OFF THE ORACLE");
 	printf("  ghost replaying the op log, ticks 0 to %u: %zu digests differ from the owner's -> %s\n",
 	       failure - 1,
 	       replayMismatches,
