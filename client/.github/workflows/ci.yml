@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The Godot cube sandbox (godot/), tested headless on the double-precision editor of the pinned engine
+  # release: the decoder against the wire's golden vectors, the configuration, the scene draws the cubes,
+  # and the Windows export holds the cube sandbox and the host.
+  godot-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # contract-entity-packet holds the wire's golden vectors; the test reads them, never a copy.
+      GOLDEN_COMMIT: 7fa164b66cc9d3f4d74eae7554e50069a57a02f2
+    steps:
+      - uses: actions/checkout@v7
+      - name: The double-precision editor of the engine release
+        run: bash .github/scripts/godot-editor.sh
+      - name: The golden vectors at the pinned contract commit
+        run: |
+          mkdir -p "$RUNNER_TEMP/golden" && cd "$RUNNER_TEMP/golden"
+          base="https://raw.githubusercontent.com/V-Sekai-fire/contract-entity-packet/$GOLDEN_COMMIT"
+          for file in packet_golden_full.csv prop_payload_golden.csv heartbeat_golden.csv; do
+            curl -sSfL -O "$base/$file"
+          done
+      - name: Import
+        run: '"$GODOT" --headless --path godot --import'
+      - name: Decoder, configuration, and the scene draws sixteen cubes
+        run: timeout 600 "$GODOT" --headless --path godot --script res://tests/cube_sandbox/cube_sandbox_test.gd -- --golden="$RUNNER_TEMP/golden"
+
+  # The export itch.io publishes, built by flake.nix with a stand-in host: the engine release's Windows
+  # editor runs under Proton inside the Nix build, and the pack must hold the cube sandbox and the host.
+  windows-export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: DeterminateSystems/determinate-nix-action@d807decd753207f0fad037e6bef17ded35c92b04 # v3.24.5
+      - name: The Windows export
+        run: nix build -L '.#checks.x86_64-linux.windows-export'
