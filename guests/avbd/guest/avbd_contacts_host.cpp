@@ -40,24 +40,28 @@ Grow<float> request, rotation, params, speculate;
 
 // Speculative contacts, the predictive BVH's swept bound (netphysd NetphysMerge.h sweptAabb) over one step: a pair's
 // reach grows only by how fast it closes along its separation, plus how far spin can swing either cube's corners.
-// Velocities sit at slots 7 (linear) and 10 (angular).
 double spinReach(const double *b, double bound, double dt) {
-	return std::sqrt(b[10] * b[10] + b[11] * b[11] + b[12] * b[12]) * bound * dt;
+	const double *w = b + cube_layout::SPIN;
+	return std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]) * bound * dt;
 }
 double sweepReach(const double *b, double dt) {
-	return std::sqrt(b[7] * b[7] + b[8] * b[8] + b[9] * b[9]) * dt;
+	const double *v = b + cube_layout::VELOCITY;
+	return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * dt;
 }
 double pairSpeculation(const double *pa, const double *pb, double dx, double dy, double dz, double bound, double dt) {
 	const double len = std::sqrt(dx * dx + dy * dy + dz * dz);
 	double closing = 0;
 	if (len > 1e-9)
-		closing = -((pb[7] - pa[7]) * dx + (pb[8] - pa[8]) * dy + (pb[9] - pa[9]) * dz) / len;
+		closing = -((pb[cube_layout::VELOCITY] - pa[cube_layout::VELOCITY]) * dx
+				+ (pb[cube_layout::VELOCITY + 1] - pa[cube_layout::VELOCITY + 1]) * dy
+				+ (pb[cube_layout::VELOCITY + 2] - pa[cube_layout::VELOCITY + 2]) * dz) / len;
 	return (closing > 0 ? closing * dt : 0) + spinReach(pa, bound, dt) + spinReach(pb, bound, dt);
 }
 // A cube over the floor (below it, -y): its downward speed, its spin, and the predictive BVH's acceleration term
 // a dt^2 / 2 for gravity, which a pair of cubes shares and so cancels.
 double floorSpeculation(const double *b, double bound, double dt, double gravity) {
-	return (b[8] < 0 ? -b[8] * dt : 0) + 0.5 * std::fabs(gravity) * dt * dt + spinReach(b, bound, dt);
+	const double down = b[cube_layout::VELOCITY + 1];
+	return (down < 0 ? -down * dt : 0) + 0.5 * std::fabs(gravity) * dt * dt + spinReach(b, bound, dt);
 }
 Grow<int32_t> range, sizes, oldFloorEmpty;
 Grow<float> floorIn, pairIn, poly;
@@ -111,9 +115,10 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 		pairIn.ptr[r * 4 + 3] = float(pairSpeculation(d + a * BODY, d + b * BODY, delta[0], delta[1], delta[2], bound, dt)
 			+ (shove.ptr[a] > shove.ptr[b] ? shove.ptr[a] : shove.ptr[b]));
 	}
-	rotation.resize((count + 1) * 4);
+	// Each body's rotation, the 6D basis's columns c0 and c1.
+	rotation.resize((count + 1) * 6);
 	for (size_t i = 0; i <= count; i++)
-		for (int j = 0; j < 4; j++) rotation.ptr[i * 4 + j] = float(d[i * BODY + 3 + j]);
+		for (int j = 0; j < 6; j++) rotation.ptr[i * 6 + j] = float(d[i * BODY + cube_layout::ROTATION + j]);
 	// Per cube: its position less the floor's (a small difference, so float holds it) and its height over the floor's
 	// top, which lies the floor's half thickness (params[9]) above its centre.
 	const double *fl = d + count * BODY;
@@ -166,7 +171,7 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	for (size_t i = 0; i < count; i++)
 		speculate.ptr[i] = float(floorSpeculation(d + i * BODY, p[7], p[10], p[11]) + shove.ptr[i]);
 	ContactsGlobalParams_0 g{{request.ptr, request.n}, {range.ptr, range.n},
-		{reinterpret_cast<Vector<float, 4> *>(rotation.ptr), count + 1}, {old, oldContacts * CONTACT}, {out, most * CONTACT},
+		{rotation.ptr, (count + 1) * 6}, {old, oldContacts * CONTACT}, {out, most * CONTACT},
 		{sizes.ptr, sizes.n}, {params.ptr, params.n}, {reinterpret_cast<Vector<float, 4> *>(floorIn.ptr), count},
 		{const_cast<int32_t *>(oldF), count * 2}, {reinterpret_cast<int32_t *>(lean_sarray_cptr(floors)), count * 2},
 		{pairIds.ptr, pairIds.n}, {reinterpret_cast<Vector<float, 4> *>(pairIn.ptr), npairs + 1},
@@ -268,7 +273,8 @@ extern "C" uint64_t cube_digest(b_lean_obj_arg state, size_t count, size_t strid
 	uint64_t hash = 0x9e3779b97f4a7c15ull;
 	for (size_t i = 0; i < count; i++)
 	{
-		for (size_t k = 0; k < 13; k++) {
+		// Position, rotation basis, velocity and spin: the whole moving state of the body.
+		for (size_t k = 0; k < cube_layout::SPIN + 3; k++) {
 			uint64_t bits;
 			memcpy(&bits, d + i * stride + k, 8);
 			hash = cube_mix(hash, bits);
@@ -284,6 +290,31 @@ extern "C" uint64_t cube_digest(b_lean_obj_arg state, size_t count, size_t strid
 	return hash;
 }
 
+// The ABI's unit quaternion {w, x, y, z} (w >= 0) of a rotation given as the 6D basis's columns c0 and c1 (Shepperd):
+// netphysd's pose record carries a quaternion; the engine holds none.
+static void basisToQuaternion(const double *c0, const double *c1, double *q) {
+	const double c2[3] = {c0[1] * c1[2] - c0[2] * c1[1], c0[2] * c1[0] - c0[0] * c1[2], c0[0] * c1[1] - c0[1] * c1[0]};
+	const double m00 = c0[0], m10 = c0[1], m20 = c0[2], m01 = c1[0], m11 = c1[1], m21 = c1[2];
+	const double m02 = c2[0], m12 = c2[1], m22 = c2[2];
+	const double trace = m00 + m11 + m22;
+	double w, x, y, z;
+	if (trace > 0) {
+		const double s = 2.0 * std::sqrt(trace + 1.0);
+		w = 0.25 * s; x = (m21 - m12) / s; y = (m02 - m20) / s; z = (m10 - m01) / s;
+	} else if (m00 > m11 && m00 > m22) {
+		const double s = 2.0 * std::sqrt(1.0 + m00 - m11 - m22);
+		w = (m21 - m12) / s; x = 0.25 * s; y = (m01 + m10) / s; z = (m02 + m20) / s;
+	} else if (m11 > m22) {
+		const double s = 2.0 * std::sqrt(1.0 + m11 - m00 - m22);
+		w = (m02 - m20) / s; x = (m01 + m10) / s; y = 0.25 * s; z = (m12 + m21) / s;
+	} else {
+		const double s = 2.0 * std::sqrt(1.0 + m22 - m00 - m11);
+		w = (m10 - m01) / s; x = (m02 + m20) / s; y = (m12 + m21) / s; z = 0.25 * s;
+	}
+	const double scale = (w < 0 ? -1.0 : 1.0) / std::sqrt(w * w + x * x + y * y + z * z);
+	q[0] = w * scale; q[1] = x * scale; q[2] = y * scale; q[3] = z * scale;
+}
+
 extern "C" lean_obj_res cube_emit_bodies(lean_obj_arg bytes, b_lean_obj_arg state, size_t count, size_t stride,
 		b_lean_obj_arg flags) {
 	size_t n = lean_sarray_size(bytes), m = n + 64 * count;
@@ -294,9 +325,8 @@ extern "C" lean_obj_res cube_emit_bodies(lean_obj_arg bytes, b_lean_obj_arg stat
 	const double *d = lean_float_array_cptr(state);
 	for (size_t i = 0; i < count; i++) {
 		const double *b = d + i * stride;
-		double w = b[3], x = b[4], y = b[5], z = b[6];
-		double inv = 1.0 / sqrt(w * w + x * x + y * y + z * z);
-		double rec[7] = {b[CELL] + b[0], b[CELL + 1] + b[1], b[CELL + 2] + b[2], w * inv, x * inv, y * inv, z * inv};
+		double rec[7] = {b[CELL] + b[0], b[CELL + 1] + b[1], b[CELL + 2] + b[2]};
+		basisToQuaternion(b + cube_layout::ROTATION, b + cube_layout::ROTATION + 3, rec + 3);
 		uint32_t tail[2] = {uint32_t(i + 1), lean_unbox_uint32(lean_array_get_core(flags, i))};
 		memcpy(t + n + 64 * i, rec, 56);
 		memcpy(t + n + 64 * i + 56, tail, 8);
@@ -493,8 +523,31 @@ static uint32_t read_u32_le(const uint8_t *p_bytes) {
 	return uint32_t(p_bytes[0]) | uint32_t(p_bytes[1]) << 8 | uint32_t(p_bytes[2]) << 16 | uint32_t(p_bytes[3]) << 24;
 }
 
-// Applies the tick's ops to the hand tracks and returns 8 doubles per cube: 1 when tracked, then the hand's
-// position (metres) and rotation {w, x, y, z}. Called once per tick, before the ops are applied.
+// v turned about the unit axis k by the angle with this cosine and sine (Rodrigues).
+static void rodrigues(const double *k, const double *v, double c, double s, double *out) {
+	const double kv = k[0] * v[0] + k[1] * v[1] + k[2] * v[2];
+	const double cross[3] = {k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0]};
+	for (int axis = 0; axis < 3; axis++) out[axis] = v[axis] * c + cross[axis] * s + k[axis] * kv * (1.0 - c);
+}
+
+// The packet's three rotation codes (netphys_rotation_codes.h) as the 6D basis's columns c0 and c1: the twist about
+// +Y first, then the swing, the rotation vector (x, 0, z).
+static void rotationCodesToBasis(const int16_t *codes, double *c0, double *c1) {
+	const double swingX = codes[0] / NETPHYS_SWING_CODES_PER_RADIAN, swingZ = codes[1] / NETPHYS_SWING_CODES_PER_RADIAN;
+	const double twist = codes[2] / NETPHYS_TWIST_CODES_PER_RADIAN;
+	const double twisted0[3] = {std::cos(twist), 0.0, -std::sin(twist)}, twisted1[3] = {0.0, 1.0, 0.0};
+	const double angle = std::sqrt(swingX * swingX + swingZ * swingZ);
+	if (angle < 1e-12) {
+		for (int axis = 0; axis < 3; axis++) { c0[axis] = twisted0[axis]; c1[axis] = twisted1[axis]; }
+		return;
+	}
+	const double k[3] = {swingX / angle, 0.0, swingZ / angle};
+	rodrigues(k, twisted0, std::cos(angle), std::sin(angle), c0);
+	rodrigues(k, twisted1, std::cos(angle), std::sin(angle), c1);
+}
+
+// Applies the tick's ops to the hand tracks and returns TARGET doubles per cube: 1 when tracked, then the hand's
+// position (metres) and rotation (the basis's columns c0, c1). Called once per tick, before the ops are applied.
 extern "C" lean_obj_res cube_hold_targets(b_lean_obj_arg p_input, size_t p_count) {
 	size_t count = p_count < 256 ? p_count : 256;
 	for (size_t i = 0; i < count; i++)
@@ -544,25 +597,26 @@ extern "C" lean_obj_res cube_hold_targets(b_lean_obj_arg p_input, size_t p_count
 			}
 		}
 	}
-	// 8 per cube (tracked flag, position, rotation), then each hand's speed in m/s (holdPoses drives no faster).
-	lean_object *result = lean_alloc_sarray(sizeof(double), p_count * 9, p_count * 9);
+	// TARGET per cube (tracked flag, position, rotation), then each hand's speed in m/s (holdPoses drives no faster).
+	constexpr size_t TARGET = cube_layout::TARGET;
+	lean_object *result = lean_alloc_sarray(sizeof(double), p_count * (TARGET + 1), p_count * (TARGET + 1));
 	double *targets = lean_float_array_cptr(result);
-	memset(targets, 0, p_count * 9 * sizeof(double));
+	memset(targets, 0, p_count * (TARGET + 1) * sizeof(double));
 	for (size_t i = 0; i < count; i++) {
 		if (!g_hand_tracked[i])
 			continue;
 		NetphysMotionSample hand;
 		netphys_hand_track_predict(&g_hand_tracks[i], &hand);
-		targets[i * 8] = 1.0;
+		targets[i * TARGET] = 1.0;
 		for (int axis = 0; axis < 3; axis++)
-			targets[i * 8 + 1 + axis] = double(hand.positionMicrometres[axis]) / 1e6;
-		netphys_rotation_codes_to_quaternion(hand.rotationCodes, targets + i * 8 + 4);
+			targets[i * TARGET + 1 + axis] = double(hand.positionMicrometres[axis]) / 1e6;
+		rotationCodesToBasis(hand.rotationCodes, targets + i * TARGET + 4, targets + i * TARGET + 7);
 		double squared = 0.0;
 		for (int axis = 0; axis < 3; axis++) {
 			const double metresPerSecond = netphys_velocity_um_per_tick_from_code(hand.velocityCodes[axis]) * 1e-6 * 64.0;
 			squared += metresPerSecond * metresPerSecond;
 		}
-		targets[p_count * 8 + i] = std::sqrt(squared);
+		targets[p_count * TARGET + i] = std::sqrt(squared);
 	}
 	return result;
 }
@@ -712,8 +766,10 @@ extern "C" lean_obj_res cube_sleep_scatter(lean_obj_arg state, b_lean_obj_arg co
 		memcpy(d + size_t(map.toGlobal[i]) * BODY, c + i * BODY, BODY * sizeof(double));
 	// A sleeper is at rest: no velocity now or last step, so it wakes without a remembered fall.
 	for (size_t i = 0; i < count; i++)
-		if (map.toCompact[i] < 0)
-			for (size_t j : {7, 8, 9, 10, 11, 12, 27, 28, 29}) d[i * BODY + j] = 0.0;
+		if (map.toCompact[i] < 0) {
+			for (size_t j = 0; j < 6; j++) d[i * BODY + cube_layout::VELOCITY + j] = 0.0;
+			for (size_t j = 0; j < 3; j++) d[i * BODY + cube_layout::PREVIOUS_VELOCITY + j] = 0.0;
+		}
 	Buf<float> out;
 	Buf<int32_t> recordMap;
 	const size_t n = lean_sarray_size(records) / (CONTACT * sizeof(float));

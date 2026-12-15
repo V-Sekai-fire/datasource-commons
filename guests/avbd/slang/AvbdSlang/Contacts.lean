@@ -11,7 +11,7 @@ Jacobian rows. The host passes only small differences (each world point minus it
 two positions' difference), so float holds them.
 
 Buffers: `request` 16 floats per contact (a, b, normal from b to a, xA − pa, xB − pb, pa − pb, 0), `oldRange`
-(first, count) of last step's contacts per request, `rotation` a float4 (w, x, y, z) per body, `old` and `out`
+(first, count) of last step's contacts per request, `rotation` 6 floats per body (the 6D basis's columns c0 and c1), `old` and `out`
 46-float contact records, `params` (margin, penalty min, penalty max, alpha, gamma, friction, squared match radius,
 cube bound, half extent, the floor's top less its centre). `sizes` holds the pair requests and the cube count; the
 floor pass appends its requests and leaves the total in sizes[0].
@@ -22,14 +22,16 @@ open LeanSlang
 
 def cross (a b : E) : E := call "cross" [a, b]
 
-/-- Rotates v by the unit quaternion q (w in x): v + 2w(u × v) + u × (2 u × v), u the vector part. -/
+/-- R p (or Rᵀ p) for body `body`'s rotation, the 6D basis's columns c0 and c1 in `rotation`; c2 = c0 × c1. -/
 def rotateFn (name : String) (inverse : Bool) : SlangFunctionDecl :=
-  { retType := F3, name, params := [{ name := "q", type := F4 }, { name := "p", type := F3 }]
+  let column (k : Nat) : E :=
+    call "float3" [.index (v "rotation") (v "body" * u 6 + u (3 * k)), .index (v "rotation") (v "body" * u 6 + u (3 * k + 1)),
+      .index (v "rotation") (v "body" * u 6 + u (3 * k + 2))]
+  { retType := F3, name, params := [{ name := "body", type := U }, { name := "p", type := F3 }]
     body :=
-      [ let1 F3 "uq" (if inverse then -(call "float3" [qx (v "q"), qy (v "q"), qz (v "q")])
-          else call "float3" [qx (v "q"), qy (v "q"), qz (v "q")])
-      , let1 F3 "tq" (cross (v "uq") (v "p") * f 2.0)
-      , .retExpr (v "p" + v "tq" * qw (v "q") + cross (v "uq") (v "tq")) ] }
+      [ let1 F3 "c0" (column 0), let1 F3 "c1" (column 1), let1 F3 "c2" (cross (v "c0") (v "c1"))
+      , .retExpr (if inverse then call "float3" [dot (v "c0") (v "p"), dot (v "c1") (v "p"), dot (v "c2") (v "p")]
+          else v "c0" * mem (v "p") "x" + v "c1" * mem (v "p") "y" + v "c2" * mem (v "p") "z") ] }
 
 /-- A float3 picked by a runtime index 0..2. -/
 def pick3 (k : E) (a0 a1 a2 : E) : E := sel (eq k (u 0)) a0 (sel (eq k (u 1)) a1 a2)
@@ -204,10 +206,9 @@ def pairPass (slotted : Bool := false) : List SlangStmt :=
       , let1 U "b" (call "int" [.index (v "pairIds") (v "pi" * u 2 + u 1)])
       , let1 F3 "d" (mem (.index (v "pairIn") (v "pi")) "xyz")
       , let1 F "dm" (pv 0 + mem (.index (v "pairIn") (v "pi")) "w")
-      , let1 F4 "qa" (.index (v "rotation") (v "a"))
-      , let1 F4 "qb" (.index (v "rotation") (v "b")) ]
-      ++ (List.range 3).map (fun k => let1 F3 s!"ax{k}" (call "rotate" [v "qa", unitAxis k]))
-      ++ (List.range 3).map (fun k => let1 F3 s!"bx{k}" (call "rotate" [v "qb", unitAxis k]))
+      ]
+      ++ (List.range 3).map (fun k => let1 F3 s!"ax{k}" (call "rotate" [v "a", unitAxis k]))
+      ++ (List.range 3).map (fun k => let1 F3 s!"bx{k}" (call "rotate" [v "b", unitAxis k]))
       ++ [ let1 F "faceSep" (f (-1.0e30)), let1 U "faceAxis" (u 0) ]
       ++ (List.range 3).map (fun i => faceAxis "ax" i "bx" (f 0.0) 0)
       ++ (List.range 3).map (fun i => faceAxis "bx" i "ax" (f 0.0005) 3)
@@ -249,14 +250,13 @@ def floorPass : List SlangStmt :=
   , let1 U "ncubes" (call "int" [.index (v "sizes") (u 1)])
   , forI "i" (u 0) (v "ncubes")
       [ let1 F4 "fin" (.index (v "floorIn") (v "i"))
-      , let1 F4 "qc" (.index (v "rotation") (v "i"))
       , let1 U "first" (v "nreq")
       , let1 U "added" (u 0)
       , let1 F "dm" (pv 0 + .index (v "speculate") (v "i"))
       , .ifThen (lt (mem (v "fin") "w" - pv 7) (v "dm"))
           ((List.range 4).map (fun k =>
               let corner := call "float3" [axis (u (k % 2)), axis (u (k / 2 % 2)), axis (u (k / 4))]
-              let1 F3 s!"o{k}" (call "rotate" [v "qc", corner]))
+              let1 F3 s!"o{k}" (call "rotate" [v "i", corner]))
           -- Corner 7 - k is corner k negated, and so is its rotation, exactly (each step is linear, rounding is odd).
           -- The four lowest corners, not the first four: a tumbling cube's sinking corner may come last in order.
           ++ (List.range 8).map (fun k =>
@@ -313,9 +313,8 @@ def record (floor : Bool) : List SlangStmt :=
       , let1 U "a" (call "int" [.index (v "request") ro])
       , let1 U "b" (call "int" [.index (v "request") (ro + u 1)])
       , let1 F3 "n" (if floor then call "float3" [zero, f (-1.0), zero] else ld3 (fun i => .index (v "request") i) (ro + u 2))
-      , let1 F4 "qb" (.index (v "rotation") (v "b"))
       , let1 F3 "rA" (f 0.0)
-      , let1 F3 "rB" (call "rotateInverse" [v "qb", ld3 (fun i => .index (v "request") i) (ro + u 8)])
+      , let1 F3 "rB" (call "rotateInverse" [v "b", ld3 (fun i => .index (v "request") i) (ro + u 8)])
       , let1 F3 "pen" (f 0.0), let1 F3 "lam" (f 0.0), let1 F "stick" (f 0.0)
       , let1 F3 "bAnchor" (v "rB")
       , let1 U "found" (u 0)
@@ -334,7 +333,7 @@ def record (floor : Bool) : List SlangStmt :=
       -- A's anchor in its frame only when no stuck anchor replaces it (the match compares B's alone).
       , .ifThen (gt (v "stick") (f 0.5)) []
           [set (v "rA") (if floor then ld3 (fun i => .index (v "request") i) (ro + u 5)
-            else call "rotateInverse" [.index (v "rotation") (v "a"), ld3 (fun i => .index (v "request") i) (ro + u 5)])]
+            else call "rotateInverse" [v "a", ld3 (fun i => .index (v "request") i) (ro + u 5)])]
     ] ++ (if floor then
       [ let1 F3 "t1" (call "float3" [zero, -zero, f (-1.0)]), let1 F3 "t2" (call "float3" [f 1.0, zero, zero]) ]
     else [
@@ -345,8 +344,8 @@ def record (floor : Bool) : List SlangStmt :=
       , set (v "t1") (v "t1" * (f 1.0 / call "sqrt" [dot (v "t1") (v "t1")]))
       , let1 F3 "t2" (cross (v "n") (v "t1"))
     ]) ++
-    [ let1 F3 "rAw" (if floor then v "rA" else call "rotate" [.index (v "rotation") (v "a"), v "rA"])
-      , let1 F3 "rBw" (call "rotate" [v "qb", v "rB"])
+    [ let1 F3 "rAw" (if floor then v "rA" else call "rotate" [v "a", v "rA"])
+      , let1 F3 "rBw" (call "rotate" [v "b", v "rB"])
       , let1 F3 "d" (ld3 (fun i => .index (v "request") i) (ro + u 11) + v "rAw" - v "rBw")
       , let1 U "w" (v "r" * u 46)
       , set (.index (v "out") (v "w")) (call "float" [v "a"])
@@ -389,7 +388,7 @@ def buildFn : SlangFunctionDecl :=
              , forI "r" (call "max" [call "int" [.index (v "sizes") (u 5)], v "npair"]) (call "int" [.index (v "sizes") (u 6)]) (record true) ] [] ] }
 
 def contactsModule : SlangShaderModule :=
-  { globals := [ bnd 0 "request" (.rwBuf F), bnd 1 "oldRange" (.rwBuf U), bnd 2 "rotation" (.roBuf F4),
+  { globals := [ bnd 0 "request" (.rwBuf F), bnd 1 "oldRange" (.rwBuf U), bnd 2 "rotation" (.roBuf F),
                  bnd 3 "old" (.roBuf F), bnd 4 "out" (.rwBuf F), bnd 5 "sizes" (.rwBuf U), bnd 6 "params" (.roBuf F),
                  bnd 7 "floorIn" (.roBuf F4), bnd 8 "oldFloor" (.roBuf U), bnd 9 "floorOut" (.rwBuf U),
                  bnd 10 "pairIds" (.roBuf U), bnd 11 "pairIn" (.roBuf F4), bnd 12 "oldMan" (.roBuf U),
