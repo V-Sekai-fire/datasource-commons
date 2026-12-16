@@ -8,7 +8,7 @@ find_package(FdbRuntime CONFIG REQUIRED)
 add_executable(tidepool_server
   server/tidepool_server.cpp
   server/world.cpp
-  server/udp.cpp
+  ../udp/udp.cpp
   ../tidecore/core.cpp
   ../tidepool/tidepool.cpp
   ../fdblayer/fdb_layer_memory.cpp
