@@ -7,16 +7,20 @@
 // same row FDB refuses one of them (not_committed): the colouring is checked by
 // FDB itself. Colours commit one after another; the tick's frames go out only
 // after every block has committed.
+//
+// The client is NativeAPI (the Flow C++ client) on the server's own g_network,
+// not the C API: the server is a single-threaded Flow process, so the commit
+// path is awaited (Future), never blocked. Keys are the real FDB Tuple layer
+// (fdbclient/Tuple.h), so another layer -- a Python sibling over the same
+// cluster -- packs the identical ("tidepool", kind, id) key.
 #pragma once
-#include <atomic>
+#include "fdbclient/NativeAPI.h"
+
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
-
-struct FDB_database;
-struct FDB_transaction;
-struct FDB_future;
 
 class FdbLayer;
 
@@ -54,18 +58,19 @@ class BlockTxn {
 	friend class FdbLayer;
 	std::vector<Op> ops_;
 	std::vector<std::pair<std::string, std::string>> ranges_; // read+write conflict ranges
-	FDB_transaction *tr_ = nullptr;
-	FDB_future *f_ = nullptr;
-	int attempts_ = 0;
+	std::shared_ptr<Transaction> tr_;                         // the in-flight transaction (created by start)
+	Future<Void> commit_;                                     // its commit, awaited by finish
+	int64_t rv_ = -1;                                         // the colour read version this block committed at (-1: none)
 };
 
 class FdbLayer {
   public:
-	// Selects the library's own maximum API version, starts the network thread
-	// and opens the cluster file ("" = the default cluster file).
+	// Opens the cluster file ("" = the default cluster file) through NativeAPI.
+	// The server has already called setupNetwork(); this only creates the Database
+	// (a lazy connection), so it is synchronous and needs no network thread of its own.
 	bool open(const std::string &cluster_file, int buggify_pct = 0);
 	// Clear the subspace: each run starts a fresh world at tick 0.
-	bool reset();
+	Future<Void> reset();
 	// Commit a tick-sized load (256 rows) every 50 ms until min_s have passed and
 	// the last `streak` commits each took under max_ms, or until max_s; then
 	// clear it. A fresh cluster's one-off stalls happen here, not in play.
@@ -74,25 +79,26 @@ class FdbLayer {
 		int commits;
 		bool settled;
 	};
-	Warm warm(double min_s, double max_s, int streak, double max_ms);
+	Future<Warm> warm(double min_s, double max_s, int streak, double max_ms);
 	// The snapshot a colour's blocks all read: one read version for the colour
 	// (taken after the previous colour committed). With it, two blocks of one
 	// colour that write the same row always conflict, whatever their timing.
-	int64_t read_version();
+	Future<int64_t> read_version();
 	// The minimum tick every process (0..nproc-1) has committed its barrier marker for (0 if any is missing).
-	uint32_t read_bar_min(const char *kind, int nproc);
+	Future<uint32_t> read_bar_min(const char *kind, int nproc);
 	// The read barrier: a process marks it has read this tick's world, so no process commits the next tick until all have.
-	void set_read_bar(int proc, uint32_t tick);
+	Future<Void> set_read_bar(int proc, uint32_t tick);
 	// Publish this process's live players in one ungated transaction: every ("prow",id) set to its current row, the
 	// departed cleared, and ("bar",proc) = tick. Ungated so the cross-process world is never left stale by the budget.
-	bool commit_prows(int proc, uint32_t tick, const std::vector<std::pair<uint32_t, const uint8_t *>> &rows, const std::vector<uint32_t> &gone);
+	Future<bool> commit_prows(int proc, uint32_t tick, const std::vector<std::pair<uint32_t, const uint8_t *>> &rows, const std::vector<uint32_t> &gone);
 	// Process 0 marks the fresh world ready after reset; the others wait before they read or warm.
-	void mark_ready();
-	bool wait_ready(double secs);
-	// Commit a block at read version rv (callable from the worker that built the
-	// block); finish waits for it, retrying on a retryable error.
+	Future<Void> mark_ready();
+	Future<bool> wait_ready(double secs);
+	// Build and issue a block's commit at read version rv (rv < 0: the client's own
+	// read version). Non-blocking: it stages the mutations and conflict ranges and
+	// kicks off commit(); finish awaits the result.
 	void start(BlockTxn &b, int64_t rv);
-	bool finish(BlockTxn &b); // false: given up after retries
+	Future<bool> finish(BlockTxn &b); // false: conflict-refused or given up after retries
 	std::atomic<uint64_t> commits{0}, failures{0}, rows{0}, colour_conflicts{0};
 	// Fault lanes. retries: errors FDB returned that were retried; gave_up:
 	// commits abandoned after their retries (their rows are lost); timeouts:
@@ -104,25 +110,27 @@ class FdbLayer {
 	bool no_retry = false; // never retry a failed commit
 	int64_t commit_timeout_ms = 40; // a tick's transaction (retries included) must land inside this
 	// RFD66606-6009 latency gate: how long the tick may still block on FDB
-	// (ns). Only blocking counts, not the tick's CPU work. A wait that would
-	// pass it cancels its transaction (counted in timeouts and gave_up); the
-	// block's next commit is the next viable entry. Negative: no gate.
+	// (ns). Negative: no gate. (With the awaited NativeAPI path the tick yields
+	// rather than blocks; the gate is enforced with timeoutError in finish.)
 	int64_t wait_left_ns = -1;
 	// The highest version this layer's commits landed at, and when (steady clock ns): a valid read version for the
 	// next commits (they read nothing another writer wrote after it), with no read-version round trip.
 	int64_t committed_max = -1, committed_at_ns = 0;
-	bool timed_wait(struct FDB_future *f); // false: the gate is spent and f is not ready
 	// Read a block's rows back (all its chunks, in order) at a fresh read
 	// version. false: FDB would not answer, even after retries.
-	bool read_block(uint32_t b, std::string &out);
+	Future<bool> read_block(uint32_t b, std::string &out);
 	// Read every block's rows back (the whole world) at a fresh read version. false: FDB would not answer.
-	int64_t world_read_ms = 10; // step 10a: a one-shot read bounded well under the 40 ms a tick may block; over it, the read fails (a miss), never eating more than its budget
-	bool read_world(std::string &out);
+	int64_t world_read_ms = 10; // step 10a: a one-shot read bounded well under the 40 ms a tick may block
+	Future<bool> read_world(std::string &out);
 	// Read the per-player row space (("tidepool","prow",*)): one 40-byte value a live player, every process's.
-	bool read_prows(std::string &out);
+	Future<bool> read_prows(std::string &out);
 
   private:
-	FDB_database *db_ = nullptr;
+	// Stage a block's mutations and conflict ranges onto its transaction (also on
+	// retry, after onError resets it). Every set key is added as a read-conflict
+	// range too, so two blocks of one colour writing the same key are refused.
+	void applyMutations(BlockTxn &b);
+	Database db_;
 	uint64_t attempts_seen_ = 0;
 };
 

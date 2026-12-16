@@ -95,6 +95,7 @@ void addGrowth(Counter& counter, uint64_t total, uint64_t& previous) {
 Future<Void> runTicks(World* world, Udp* udp, ServerMetrics* metrics) {
 	// The tick length is the core contract's (data/core.json world.tick_hz), not a choice of this server.
 	const int64_t tickNanoseconds = 1'000'000'000LL / (int64_t)core().tick_hz;
+	co_await world->prepareStorage(); // fresh world at tick 0 before the first tick
 	int64_t nextTick = Udp::now_ns();
 	uint64_t previousStateRecords = 0;
 	uint64_t previousDatagrams = 0;
@@ -115,7 +116,7 @@ Future<Void> runTicks(World* world, Udp* udp, ServerMetrics* metrics) {
 		double fanoutBefore = world->fan_ms;
 		uint64_t bytesBefore = world->bytes;
 		int64_t stepStart = Udp::now_ns();
-		world->step();
+		co_await world->step();
 		metrics->tickStep.addMeasurement((double)(Udp::now_ns() - stepStart) / 1e9);
 		metrics->tickSimulate.addMeasurement((world->sim_ms - simulateBefore) / 1e3);
 		metrics->tickFanout.addMeasurement((world->fan_ms - fanoutBefore) / 1e3);
@@ -152,6 +153,7 @@ int main(int argc, char** argv) {
 	std::string dataDirectory = argumentValue(argc, argv, "--data", "data");
 	std::string terrainPath = argumentValue(argc, argv, "--terrain", "terrain.txt");
 	std::string traceDirectory = argumentValue(argc, argv, "--trace-directory", ".");
+	std::string clusterFile = argumentValue(argc, argv, "--cluster-file", ""); // "" = the default cluster file
 	rlimit fileLimit;
 	if (getrlimit(RLIMIT_NOFILE, &fileLimit) == 0 && fileLimit.rlim_cur < fileLimit.rlim_max) {
 		fileLimit.rlim_cur = fileLimit.rlim_max;
@@ -174,6 +176,10 @@ int main(int argc, char** argv) {
 		flushAndExit(1);
 	}
 	FdbLayer fdb;
+	if (!fdb.open(clusterFile)) {
+		TraceEvent(SevError, "TidepoolFdbOpenFailed", serverId).detail("ClusterFile", clusterFile);
+		flushAndExit(1);
+	}
 	Udp udp;
 	if (!udp.start("0.0.0.0", (uint16_t)port, portCount)) {
 		TraceEvent(SevError, "TidepoolUdpBindFailed", serverId).detail("Port", port).detail("Ports", portCount);
@@ -186,7 +192,8 @@ int main(int argc, char** argv) {
 	    .detail("Terrain", terrainPath)
 	    .detail("FreeLayers", map.free)
 	    .detail("HotspotLayers", map.hot)
-	    .detail("World", "Memory");
+	    .detail("World", "Fdb")
+	    .detail("ClusterFile", clusterFile);
 	TickPool inlineLoops(1);
 	World world(seed, std::move(map), udp, fdb, inlineLoops, 16, 0, false);
 	ServerMetrics metrics(serverId, &world);
