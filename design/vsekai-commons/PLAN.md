@@ -11,7 +11,9 @@ authority. The design has two pillars: **in-world building** (primary) and **soc
 (secondary). Pixel Dungeon VR and garrison's `DESIGN.md` supply mechanics — one world, the six verbs
 MOVE/USE/LAYER/**SCULPT (build)**/COMMAND/TRAIN, social roles, POI/strata, and the visibility rule — where
 they serve those pillars; combat is an optional later mode. The world is internally 3D (SO3, int64-µm
-frames); the public face is HTTP to a browser. The repo is a full-stack monorepo — `engine/` (Godot 4.8,
+frames); the single player client is a **web-exported Godot build reached by URL, zero-install**, and the
+north star for feel is **Alyx-grade physical interaction and presence** (grabbing, manipulating, the meshing
+pen) — competing on interaction and social co-presence, not photoreal graphics. The repo is a full-stack monorepo — `engine/` (Godot 4.8,
 read-only), `client/`, `guests/{avbd,lean}`, `hidama-design/`, `tools/cua-driver`, all vendored with
 git-subrepo; CI skips the vendored trees.
 
@@ -45,7 +47,8 @@ FDB Tuple layer, so a running instance is resumable on any node from tuple data 
 re-step** (the netphysd model): each tick reads its state from FDB, advances, writes it back and commits, the
 VM between ticks disposable, so a fresh interpreter on another node continues bit-identically with no
 VM-memory serialization — which is what lets one shared world live-migrate and scale across cores and nodes.
-The capacity target is **linear per-core entity capacity at bounded density** (§4).
+The capacity target is **linear per-core entity capacity at bounded density** (§4). Players enter through the
+one client — a web-exported Godot build, no install (§5).
 
 ## 4. Analysis
 
@@ -88,6 +91,15 @@ extrapolation satisfies the vis-check bit-exactly.
   **interactability — grab/drag, holds, and meshing-pen manipulation**. Every guest ELF the system runs is
   published as a **pinned GitHub release** of its source repo and consumed sha-checked — the drive travels,
   so the release is the durable artifact.
+- **Client (one, web).** The single player client is a **web-exported Godot build** reached by URL, no
+  install, connecting over **WebTransport** — Baseline 2026 (Chrome / Firefox / Safari 26.4) including
+  `serverCertificateHashes`, the pin-only cert netphysd serves at `/cert-hash`, so the shared world is
+  reachable in-browser, not a bet. It renders on WebGL2 Compatibility (single-threaded) as the shipping
+  baseline, with the in-house `godot-4-8-stable@dev/webgpu` fork as the fidelity upgrade; VR is **WebXR on
+  Quest and Vision Pro through the same client**. The transport wrapper (`cube_sandbox_transport.gd`) already
+  abstracts web vs native, so the native/picoquic path stays only as the CUA + desk harness, not a second
+  product. The client imports **only the fork branches that serve a pillar** (WebGPU, platform-web, CSG,
+  speech/spatial-audio, HTTP/3, resource-whitelist); the rest stay in the fork (YAGNI).
 - **GuestRV host surface.** The interpreter (today's FlowRV interpreter, the GuestRV rename pending) exposes
   an ECALL ABI including the Tuple layer. **No Godot runs as a host process**: Godot lives only as
   godot-sandbox guest ELFs on GuestRV and as offline asset authoring (Godot-CSG with the UV/skinning patch —
@@ -126,8 +138,8 @@ nothing the work needs lives only off the travelling `/mnt/fire` drive.
 6. **Looped keyframes on a basis** — the per-entity-cost lever (O(delta) commits and fanout), measured
    per-core on the desk; its extrapolation gated bit-exactly by the vis checker.
 7. **GuestRV ECALL ABI incl. `StoreTuple`** (`getRange`/`clear` on tuple keys), determinism-gated.
-8. **The rest of the garrison loop** (USE/COMMAND/TRAIN, POI, strata locks) and, last, **WebXR plus a
-   headset** — a human playtest, since CUA wears none.
+8. **The rest of the garrison loop** (USE/COMMAND/TRAIN, POI, strata locks) and, last, **VR via WebXR on the
+   one web client** (Quest / Vision Pro) — a human playtest, since CUA wears none.
 
 Each item lands only when the CUA play-through still passes, with its planted no-op control, and — where it
 touches the simulator — BUGGIFY-green. The fork-wide **FlowRV→GuestRV rename** is housekeeping, not a step —
@@ -139,11 +151,12 @@ land it opportunistically, recording each hidama toml's `Unseed` just before so 
   A reports 64 and node B 128 with no `SevError`, and the `NO_RESUME` control fails as planted. To re-run,
   build `fdbserver` via cmake/ninja in the nix devShell, build the guest ELF rv64imac, and run
   `FlowRVStoreGodotMainLoop.toml` twice per seed with `-b on` (the `-control.toml` must fail).
-- **Open — the client.** Whether the player's client is a native Godot app that CUA drives or the browser
-  page is unsettled, and with it the meaning of "no Godot in the running system" for the client side. The
-  `client/` transport wrapper calls a WebTransport API the engine class may not expose, and the QUIC path to
-  a deployed authority is unproven — resolve by a runtime connect, then by rewriting the wrapper to the
-  engine's real API or adding that API to the engine.
+- **The client — resolved: one web client.** The player client is the web-exported Godot build over
+  WebTransport (§5); the native/picoquic path is the CUA + desk harness only. WebTransport +
+  `serverCertificateHashes` is Baseline 2026, so the in-browser QUIC path to the authority is proven, not a
+  bet. The narrower open risks: WebGL2 + single-threaded headroom for the live meshing-pen build (CSG mesh
+  generation is the client's one heavy task), and Godot WebXR multiview roughness on some headsets — with the
+  in-house `dev/webgpu` fork as the fidelity upgrade, both settled by a build + headset test.
 - **Scale — two concerns, kept apart.** The "22,000 bots over UDP" challenge figure and the Rust-harness port
   belong to the separate `tidepool-fire` MMO-challenge entry; V-Sekai Commons owns the **one-shared-world
   per-core entity-capacity** model (§4), measured per-core on the desk. The content HTTP edge and a cheap-VPS
