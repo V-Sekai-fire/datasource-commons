@@ -3,7 +3,7 @@
 // arrive, simulate, grid, commit the tick's rows, then fan out frames.
 #pragma once
 #include "../../tidecore/core.hpp"
-#include "fdb_layer.hpp"
+#include "../../fdblayer/fdb_layer.hpp"
 #include "../../morton/morton_tree.hpp"
 #include "../../tidepool/tidepool.hpp"
 #include "../../tickpool/tick_pool.hpp"
