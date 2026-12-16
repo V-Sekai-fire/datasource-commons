@@ -98,8 +98,8 @@ phase and the FSQ grid are deterministic data.
 > `logic` basis shares this phase: it reuses the `on tick:` tick relation, called each tick with the `[dt, t]`
 > pair, and computes φ from the tick number ([PROTOCOL.md](PROTOCOL.md), spike 5041). Open: the decode's
 > fidelity — the decoder's trained weights, the choice of `L`, and whether the fixed FSQ grid keeps
-> WalkTheDog's cross-body alignment — and, for the `logic` clock, sourcing the committed tick and its place in
-> the op table.
+> WalkTheDog's cross-body alignment — and, for the phase clock, how φ advances so a looped entity keeps
+> playing while quiet and a re-stepped node agrees (spike 5048), plus the tick op's place in the op table.
 
 Point clouds and Gaussian splats add no new primitive. A point cloud is coefficients over a point or impulse
 basis. A splat scene is coefficients over an anisotropic-Gaussian basis. A sum of Gaussians is a smooth
