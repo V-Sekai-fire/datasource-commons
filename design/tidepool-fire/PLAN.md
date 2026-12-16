@@ -1,6 +1,6 @@
 # A3 — tidepool-fire: 22,000 bots on a FoundationDB layer
 
-**Owner:** iFire · **Planned:** 2026-12-15 · **Deadline:** 2026-12-26 · **Format:** Toyota A3
+**Owner:** iFire · **Planned:** 2026-12-15 · **Deadline:** 2026-12-26 · **Format:** A3 one-pager
 
 ## 1. Background
 The MMO server challenge (`arjaythedev/mmo-server-challenge`, rules vendored in
