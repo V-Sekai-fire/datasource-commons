@@ -32,10 +32,10 @@ more islands over more FoundationDB roles. This is a design with one measured da
 
 ## Known unknowns
 
-- [ ] Slice 1 runs end to end against a real cluster, rather than only compiling. → `run_fdb_gate.sh`.
-- [ ] The custom tidepool layer runs correctly on a stock-API FoundationDB cluster with no fork features active (a plain `configure new single memory`, engaging none of FlowRV, hidama, or netphys). This confirms the layer needs nothing fork-specific from the server — a *necessary* condition for sharing a cluster with upstream 8.0.1 (B080, API 800) — but, because it strips the fork features rather than exercising them, it does not by itself demonstrate comingling. → `run_fdb_gate.sh`; planted control: a read of a key the layer does not own returns empty.
+- [x] Slice 1 runs end to end against a real cluster, rather than only compiling: the referee exits 0 with no `SevError`, the browser plays the full loop, and the keyspace is populated. → `run_fdb_gate.sh`. `[verified]` ([2026-12-16 evidence](../evidence/20261216-slice1-end-to-end.md))
+- [x] The custom tidepool layer runs correctly on a stock-API FoundationDB cluster with no fork features active (a plain `configure new single memory`, engaging none of FlowRV, hidama, or netphys). This confirms the layer needs nothing fork-specific from the server — a *necessary* condition for sharing a cluster with upstream 8.0.1 (B080, API 800) — but, because it strips the fork features rather than exercising them, it does not by itself demonstrate comingling. → `run_fdb_gate.sh`; planted control: a read of a key the layer does not own returns empty. `[verified]` ([2026-12-16 evidence](../evidence/20261216-slice1-end-to-end.md))
 - [ ] Comingling, demonstrated rather than inferred: two independent agents share one keyspace coherently and each reads what the other wrote — a standard tool (stock `fdbcli`) alongside the custom layer, and two instances of the custom layer. This is what shows custom layers coexisting through FoundationDB, as distinct from one client on a stock cluster. → the `fdbcli` readback (partial, read-only) and Slice 1b's cross-proc sighting (full).
-- [ ] The real-browser playthrough passes against the FDB-backed server at about 20 TICK_END per second. → the browser leg of the gate.
+- [x] The real-browser playthrough passes against the FDB-backed server at about 20 TICK_END per second. → the browser leg of the gate. `[verified]` ([2026-12-16 evidence](../evidence/20261216-slice1-end-to-end.md))
 - [ ] The 99th- and 99.9th-percentile commit latency on this system, beyond one lightly loaded island. → a commit-latency probe.
 - [ ] The scaling curve, and which subsystem (resolver, transaction log, commit proxy, storage, or ratekeeper) saturates first. → the two-axis sweep over `run_fdb_cluster.sh`, reading `status json`.
 - [ ] The cost of recovery: how long a transaction-system recovery stalls every island, and whether that is within tolerance. → kill an `fdbserver` process mid-run.
@@ -57,7 +57,7 @@ Surprises are most likely on surfaces the current setup cannot show.
 
 ## Next measurements
 
-1. [ ] `run_fdb_gate.sh`: Slice 1 end to end against real FoundationDB (referee, browser, and keyspace readback). The cluster is a plain `configure new single memory`, so a pass also confirms the custom layer needs nothing fork-specific — a necessary condition for comingling with upstream 8.0.1, though not a demonstration of it.
+1. [x] `run_fdb_gate.sh`: Slice 1 end to end against real FoundationDB (referee, browser, and keyspace readback) — passed 2026-12-16 at commit `c813c88fb6` ([evidence](../evidence/20261216-slice1-end-to-end.md)). The cluster is a plain `configure new single memory`, so the pass also confirms the custom layer needs nothing fork-specific — a necessary condition for comingling with upstream 8.0.1, though not a demonstration of it.
 2. [ ] `run_fdb_cluster.sh`: show that roles instance beyond the `single` floor.
 3. [ ] A commit-latency probe: the 99th and 99.9th percentiles against one tick.
 4. [ ] Slice 1b: N instances, with two instances seeing each other.
