@@ -25,6 +25,7 @@ repos:
       exclude: |
           (?x)^(
               (contrib|client|guests|hidama-design|tools|engine)/.*|
+              layers/(hidama|use)/.*|
               flow/include/flow/flow\.h|
               fdbrpc/include/fdbrpc/fdbrpc\.h
           )$
