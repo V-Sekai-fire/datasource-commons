@@ -354,6 +354,7 @@
             ./layers/wire
             ./layers/json
             ./layers/tidecore
+            ./layers/tidepool
             # morton's generated C and header, but not lean/ — the Lean specs regenerate that C (a CI
             # concern), they are not a build input, and lean's .lake build tree must stay out of the source.
             (pkgs.lib.fileset.difference ./layers/morton ./layers/morton/lean)
