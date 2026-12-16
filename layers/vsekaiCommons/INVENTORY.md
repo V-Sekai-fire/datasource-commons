@@ -1,0 +1,61 @@
+# Inventory: the FDB game-authority bet (v1)
+
+**Status:** Living · **As of:** 2026-12-16 · **Contributors:** K. S. Ernest (iFire) Lee; V-Sekai
+
+This document inventories the central bet, that the authoritative game world runs on FoundationDB, to reduce
+unknown unknowns. Each item carries a tag for how it is known: `[verified]` (run or evaluated this session),
+`[measured]` (a number exists), `[repo]` (established in the tree or `AGENTS.md`), and `[design]` (a decision,
+not yet proven). A checked box marks a settled fact. An unchecked box marks an open question, followed by the
+step that resolves it. The theory is in [design/LOCKSTEP.md](design/LOCKSTEP.md), the state contract in
+[design/CORE.md](design/CORE.md), and the wire operations in [design/PROTOCOL.md](design/PROTOCOL.md).
+
+## The claim under test
+
+The authoritative world, meaning state, persistence, and coordination, runs on FoundationDB. The per-client
+frame loop runs in the in-memory GuestRV guest. Inputs committed during tick *t* take effect at tick *t+1*, so
+a commit has a full tick to land and never sits on a frame deadline. The world scales by instancing systems:
+more islands over more FoundationDB roles. This is a design with one measured datum, not a proven result.
+
+## Known knowns
+
+- [x] The FdbLayer was a no-op in-memory stub; the world did not touch FoundationDB before this work. `[repo]`
+- [x] Slice 1 replaces the stub with a NativeAPI backend and compiles and links clean under gcc 16 into the `tidepool_server` binary. `[verified]`
+- [x] Layers compose through the FoundationDB keyspace rather than by linking one another; the seam for instancing the authority as independent copies exists in `fdb_layer.hpp`. `[design]` `[repo]`
+- [x] `fdbserver` and `fdbcli` build from one derivation, and all three package outputs resolve to the same store path. `[verified]`
+- [x] Determinism is enforced as bit-identical re-step, through key-ordered reads and `std::vector` iteration. This is the invariant deterministic lockstep requires. `[repo]`
+- [x] One latency datum exists (netphysd, 2026-12-07): an island steps in 4 to 13 ms and commits in 12 to 14 ms, for about 30 to 40 ticks per second. `[measured]`
+- [x] The FoundationDB tunables are confirmed: the client `TIMEOUT` option is free, the roughly 5 second window is `MAX_READ_TRANSACTION_LIFE_VERSIONS`, role counts are set manually, ratekeeper and data distribution adjust to load at runtime, and FoundationDB ships no benchmark-based auto-sizing of roles. `[verified]`
+- [x] The commit-latency floor is neither a knob nor a scaling axis; no configuration reduces a single durable commit below a few milliseconds on a replicated cluster. `[verified]`
+- [x] The hardware is a Ryzen 7 3800X, with AVX2 as the ceiling and no AVX-512; the build targets `-march=x86-64 -mavx`, free of FMA, so floating point stays bit-identical across machines for the determinism gate. `[verified]`
+- [x] Gate tooling exists (`run_fdb_gate.sh` and `run_fdb_cluster.sh`), and the pre-FDB baseline gate passed in this environment. `[verified]`
+
+## Known unknowns
+
+- [ ] Slice 1 runs end to end against a real cluster, rather than only compiling. → `run_fdb_gate.sh`.
+- [ ] The real-browser playthrough passes against the FDB-backed server at about 20 TICK_END per second. → the browser leg of the gate.
+- [ ] The 99th- and 99.9th-percentile commit latency on this system, beyond one lightly loaded island. → a commit-latency probe.
+- [ ] The scaling curve, and which subsystem (resolver, transaction log, commit proxy, storage, or ratekeeper) saturates first. → the two-axis sweep over `run_fdb_cluster.sh`, reading `status json`.
+- [ ] The cost of recovery: how long a transaction-system recovery stalls every island, and whether that is within tolerance. → kill an `fdbserver` process mid-run.
+- [ ] The per-tick mutation-volume ceiling, before commit size or time breaks the tick budget or the transaction limits (about 10 MB, with a 100 KB value cap). → a density sweep.
+- [ ] Whether `fdbcli` built from the with-hidama tree behaves identically to the former hidama-free build. → the `configure` step of the gate.
+- [ ] Slice 1b: `--proc` and `--nproc` into `World`, then the union-world merge so an instance sees the players of another. → build Slice 1b.
+- [ ] The process model past instanceable copies, and when `tidecaller/` and `vsekaiCommons/` drain to empty. `[design]`
+- [ ] The second port: the client-facing HTTP/3 (QUIC) webserver, versus the current raw-UDP and ws-to-UDP bridge. `[design]`
+
+## Where unknown unknowns hide
+
+Surprises are most likely on surfaces the current setup cannot show.
+
+- Simulation versus a real cluster. Sim2 models commit latency rather than paying it in wall-clock time; a real cluster pays real latency, fsync, and recovery. Running against a real `fdbserver`, even a one-box memory cluster, is the first check that reveals them.
+- One box versus many machines. A loopback cluster cannot show cross-node latency, coordinator failover, or network partitions; those appear only on more than one machine.
+- A short gate versus a soak. Twenty seconds hides storage garbage collection, data-distribution movement, and slow memory growth.
+- Median versus tail, and happy path versus failure. Averages look healthy up to the knee; the deliberately hostile run surfaces the tail and the recovery stall.
+- Light load versus saturation. The one measured island is unsaturated, so behavior near the knee is unknown until the sweep drives the cluster there.
+
+## Next measurements
+
+1. [ ] `run_fdb_gate.sh`: Slice 1 end to end against real FoundationDB (referee, browser, and keyspace readback).
+2. [ ] `run_fdb_cluster.sh`: show that roles instance beyond the `single` floor.
+3. [ ] A commit-latency probe: the 99th and 99.9th percentiles against one tick.
+4. [ ] Slice 1b: N instances, with two instances seeing each other.
+5. [ ] The hostile sweep: ramp islands and roles, kill a process mid-run, and record the tail and the recovery stall. This turns the claim into evidence or refutes it.
