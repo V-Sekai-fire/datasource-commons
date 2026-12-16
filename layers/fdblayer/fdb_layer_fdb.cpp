@@ -34,12 +34,13 @@
 
 namespace {
 
-StringRef sr(const char *s) {
-	return StringRef(reinterpret_cast<const uint8_t *>(s), (int)std::strlen(s));
+StringRef sr(const char* s) {
+	return StringRef(reinterpret_cast<const uint8_t*>(s), (int)std::strlen(s));
 }
 
 int64_t nowNanoseconds() {
-	return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+	    .count();
 }
 
 // The successor of a byte string: the smallest key not under its prefix, for a half-open subspace range.
@@ -51,8 +52,8 @@ std::string nextPrefix(std::string s) {
 	return s;
 }
 
-Key makeKey(const std::string &s) {
-	return Key(StringRef(reinterpret_cast<const uint8_t *>(s.data()), (int)s.size()));
+Key makeKey(const std::string& s) {
+	return Key(StringRef(reinterpret_cast<const uint8_t*>(s.data()), (int)s.size()));
 }
 
 // The whole ("tidepool",) subspace: pack("tidepool") alone, a prefix of every ("tidepool", kind, id) key.
@@ -62,13 +63,13 @@ std::string subspacePrefix() {
 	return tuple.pack().toString();
 }
 
-bool cancelled(const Error &e) {
+bool cancelled(const Error& e) {
 	return e.code() == error_code_actor_cancelled;
 }
 
 } // namespace
 
-std::string tuple_key(const char *kind, int64_t id) {
+std::string tuple_key(const char* kind, int64_t id) {
 	// Text elements are Tuple UTF8 strings (type code 0x02), matching how the Python and other bindings pack a
 	// str, so a sibling layer addressing ("tidepool", kind, id) lands on the same keys. A byte string (0x01)
 	// would sort apart and the layers would silently miss each other. The int64 id element is
@@ -93,70 +94,72 @@ void BlockTxn::clear_block_range(uint32_t lo, uint32_t hi) {
 	ops_.push_back({ true, tuple_key("block", lo), tuple_key("block", hi) });
 }
 void BlockTxn::set_bar(int proc, uint32_t tick) {
-	std::string value((const char *)&tick, 4);
+	std::string value((const char*)&tick, 4);
 	ops_.push_back({ false, tuple_key("bar", proc), std::move(value) });
 }
 void BlockTxn::guard_cells(int, uint32_t lo, uint32_t hi) {
 	ranges_.push_back({ tuple_key("cell", lo), tuple_key("cell", (int64_t)hi + 1) });
 }
-void BlockTxn::set_prow(uint32_t id, const uint8_t *row40) {
-	ops_.push_back({ false, tuple_key("prow", id), std::string((const char *)row40, 40) });
+void BlockTxn::set_prow(uint32_t id, const uint8_t* row40) {
+	ops_.push_back({ false, tuple_key("prow", id), std::string((const char*)row40, 40) });
 }
 void BlockTxn::clear_prow(uint32_t id) {
 	ops_.push_back({ true, tuple_key("prow", id), "" });
 }
-void BlockTxn::set_name(uint32_t id, const std::string &name) {
+void BlockTxn::set_name(uint32_t id, const std::string& name) {
 	ops_.push_back({ false, tuple_key("name", id), name });
 }
 void BlockTxn::clear_name(uint32_t id) {
 	ops_.push_back({ true, tuple_key("name", id), "" });
 }
-void BlockTxn::set_tick(const uint8_t *row, size_t n) {
-	ops_.push_back({ false, tuple_key("tick"), std::string((const char *)row, n) });
+void BlockTxn::set_tick(const uint8_t* row, size_t n) {
+	ops_.push_back({ false, tuple_key("tick"), std::string((const char*)row, n) });
 }
 
 // ---- FdbLayer ----
 
-bool FdbLayer::open(const std::string &cluster_file, int) {
+bool FdbLayer::open(const std::string& cluster_file, int) {
 	try {
 		db_ = Database::createDatabase(cluster_file, ApiVersion::LATEST_VERSION);
 		return true;
-	} catch (Error &) {
+	} catch (Error&) {
 		return false;
 	}
 }
 
-void FdbLayer::applyMutations(BlockTxn &b) {
-	Transaction &transaction = *b.tr_;
-	for (BlockTxn::Op &op : b.ops_) {
-		KeyRef key(reinterpret_cast<const uint8_t *>(op.key.data()), (int)op.key.size());
+void FdbLayer::applyMutations(BlockTxn& b) {
+	Transaction& transaction = *b.tr_;
+	for (BlockTxn::Op& op : b.ops_) {
+		KeyRef key(reinterpret_cast<const uint8_t*>(op.key.data()), (int)op.key.size());
 		if (!op.clear) {
-			transaction.set(key, ValueRef(reinterpret_cast<const uint8_t *>(op.val.data()), (int)op.val.size()));
+			transaction.set(key, ValueRef(reinterpret_cast<const uint8_t*>(op.val.data()), (int)op.val.size()));
 			// The written key as a read-conflict range [key, key\x00): two blocks of one colour that write
 			// it are then refused (read-write conflict), which write-conflict ranges alone would not give.
 			std::string after = op.key;
 			after.push_back('\0');
-			transaction.addReadConflictRange(KeyRangeRef(key, KeyRef(reinterpret_cast<const uint8_t *>(after.data()), (int)after.size())));
+			transaction.addReadConflictRange(
+			    KeyRangeRef(key, KeyRef(reinterpret_cast<const uint8_t*>(after.data()), (int)after.size())));
 		} else if (op.val.empty()) {
 			transaction.clear(key);
 		} else {
-			transaction.clear(KeyRangeRef(key, KeyRef(reinterpret_cast<const uint8_t *>(op.val.data()), (int)op.val.size())));
+			transaction.clear(
+			    KeyRangeRef(key, KeyRef(reinterpret_cast<const uint8_t*>(op.val.data()), (int)op.val.size())));
 		}
 	}
-	for (std::pair<std::string, std::string> &range : b.ranges_) {
-		KeyRangeRef cells(KeyRef(reinterpret_cast<const uint8_t *>(range.first.data()), (int)range.first.size()),
-		                  KeyRef(reinterpret_cast<const uint8_t *>(range.second.data()), (int)range.second.size()));
+	for (std::pair<std::string, std::string>& range : b.ranges_) {
+		KeyRangeRef cells(KeyRef(reinterpret_cast<const uint8_t*>(range.first.data()), (int)range.first.size()),
+		                  KeyRef(reinterpret_cast<const uint8_t*>(range.second.data()), (int)range.second.size()));
 		transaction.addReadConflictRange(cells);
 		transaction.addWriteConflictRange(cells);
 	}
 }
 
-void FdbLayer::start(BlockTxn &b, int64_t rv) {
+void FdbLayer::start(BlockTxn& b, int64_t rv) {
 	b.tr_ = std::make_shared<Transaction>(db_);
 	b.rv_ = rv;
 	if (commit_timeout_ms > 0) {
 		int64_t ms = commit_timeout_ms; // FDB integer options are little-endian bytes
-		b.tr_->setOption(FDBTransactionOptions::TIMEOUT, StringRef(reinterpret_cast<const uint8_t *>(&ms), sizeof ms));
+		b.tr_->setOption(FDBTransactionOptions::TIMEOUT, StringRef(reinterpret_cast<const uint8_t*>(&ms), sizeof ms));
 	}
 	if (rv >= 0)
 		b.tr_->setVersion((Version)rv);
@@ -165,7 +168,7 @@ void FdbLayer::start(BlockTxn &b, int64_t rv) {
 	b.commit_ = b.tr_->commit();
 }
 
-Future<bool> FdbLayer::finish(BlockTxn &b) {
+Future<bool> FdbLayer::finish(BlockTxn& b) {
 	if (!b.tr_)
 		co_return true;
 	int attempt = 0;
@@ -174,7 +177,7 @@ Future<bool> FdbLayer::finish(BlockTxn &b) {
 		bool failed = false;
 		try {
 			co_await b.commit_;
-		} catch (Error &e) {
+		} catch (Error& e) {
 			if (cancelled(e))
 				throw;
 			caught = e;
@@ -207,7 +210,7 @@ Future<bool> FdbLayer::finish(BlockTxn &b) {
 		bool onErrorFailed = false;
 		try {
 			co_await b.tr_->onError(caught);
-		} catch (Error &e) {
+		} catch (Error& e) {
 			if (cancelled(e))
 				throw;
 			onErrorFailed = true;
@@ -236,7 +239,7 @@ Future<Void> FdbLayer::reset() {
 			transaction.clear(KeyRangeRef(begin, end));
 			co_await transaction.commit();
 			co_return;
-		} catch (Error &e) {
+		} catch (Error& e) {
 			if (cancelled(e))
 				throw;
 			caught = e;
@@ -246,7 +249,7 @@ Future<Void> FdbLayer::reset() {
 			bool onErrorFailed = false;
 			try {
 				co_await transaction.onError(caught);
-			} catch (Error &e) {
+			} catch (Error& e) {
 				if (cancelled(e))
 					throw;
 				onErrorFailed = true;
@@ -271,7 +274,7 @@ Future<FdbLayer::Warm> FdbLayer::warm(double min_s, double max_s, int streak, do
 			for (int i = 0; i < 256; i++)
 				transaction.set(makeKey(tuple_key("warm", i)), ValueRef(zero, 32));
 			co_await transaction.commit();
-		} catch (Error &e) {
+		} catch (Error& e) {
 			if (cancelled(e))
 				throw;
 			caught = e;
@@ -280,7 +283,7 @@ Future<FdbLayer::Warm> FdbLayer::warm(double min_s, double max_s, int streak, do
 		if (failed) {
 			try {
 				co_await transaction.onError(caught);
-			} catch (Error &e) {
+			} catch (Error& e) {
 				if (cancelled(e))
 					throw;
 			}
@@ -308,7 +311,7 @@ Future<FdbLayer::Warm> FdbLayer::warm(double min_s, double max_s, int streak, do
 	try {
 		cleanup.clear(KeyRangeRef(begin, end));
 		co_await cleanup.commit();
-	} catch (Error &e) {
+	} catch (Error& e) {
 		if (cancelled(e))
 			throw;
 	}
@@ -318,10 +321,10 @@ Future<FdbLayer::Warm> FdbLayer::warm(double min_s, double max_s, int streak, do
 Future<int64_t> FdbLayer::read_version() {
 	Transaction transaction(db_);
 	Version version = co_await transaction.getReadVersion();
-	co_return (int64_t)version;
+	co_return (int64_t) version;
 }
 
-Future<uint32_t> FdbLayer::read_bar_min(const char *kind, int nproc) {
+Future<uint32_t> FdbLayer::read_bar_min(const char* kind, int nproc) {
 	Transaction transaction(db_);
 	uint32_t minimum = UINT32_MAX;
 	try {
@@ -334,7 +337,7 @@ Future<uint32_t> FdbLayer::read_bar_min(const char *kind, int nproc) {
 			if (tick < minimum)
 				minimum = tick;
 		}
-	} catch (Error &e) {
+	} catch (Error& e) {
 		if (cancelled(e))
 			throw;
 		co_return 0;
@@ -353,7 +356,7 @@ Future<Void> FdbLayer::set_read_bar(int proc, uint32_t tick) {
 			transaction.set(makeKey(tuple_key("rbar", proc)), ValueRef(bytes, 4));
 			co_await transaction.commit();
 			co_return;
-		} catch (Error &e) {
+		} catch (Error& e) {
 			if (cancelled(e))
 				throw;
 			caught = e;
@@ -363,7 +366,7 @@ Future<Void> FdbLayer::set_read_bar(int proc, uint32_t tick) {
 			bool onErrorFailed = false;
 			try {
 				co_await transaction.onError(caught);
-			} catch (Error &e) {
+			} catch (Error& e) {
 				if (cancelled(e))
 					throw;
 				onErrorFailed = true;
@@ -376,8 +379,8 @@ Future<Void> FdbLayer::set_read_bar(int proc, uint32_t tick) {
 
 Future<bool> FdbLayer::commit_prows(int proc,
                                     uint32_t tick,
-                                    const std::vector<std::pair<uint32_t, const uint8_t *>> &rows,
-                                    const std::vector<uint32_t> &gone) {
+                                    const std::vector<std::pair<uint32_t, const uint8_t*>>& rows,
+                                    const std::vector<uint32_t>& gone) {
 	Transaction transaction(db_);
 	uint8_t bar[4];
 	std::memcpy(bar, &tick, 4);
@@ -385,14 +388,14 @@ Future<bool> FdbLayer::commit_prows(int proc,
 		Error caught = success();
 		bool failed = false;
 		try {
-			for (const std::pair<uint32_t, const uint8_t *> &row : rows)
+			for (const std::pair<uint32_t, const uint8_t*>& row : rows)
 				transaction.set(makeKey(tuple_key("prow", row.first)), ValueRef(row.second, 40));
 			for (uint32_t id : gone)
 				transaction.clear(makeKey(tuple_key("prow", id)));
 			transaction.set(makeKey(tuple_key("bar", proc)), ValueRef(bar, 4));
 			co_await transaction.commit();
 			co_return true;
-		} catch (Error &e) {
+		} catch (Error& e) {
 			if (cancelled(e))
 				throw;
 			caught = e;
@@ -402,7 +405,7 @@ Future<bool> FdbLayer::commit_prows(int proc,
 			bool onErrorFailed = false;
 			try {
 				co_await transaction.onError(caught);
-			} catch (Error &e) {
+			} catch (Error& e) {
 				if (cancelled(e))
 					throw;
 				onErrorFailed = true;
@@ -423,7 +426,7 @@ Future<Void> FdbLayer::mark_ready() {
 			transaction.set(makeKey(tuple_key("ready")), ValueRef(&one, 1));
 			co_await transaction.commit();
 			co_return;
-		} catch (Error &e) {
+		} catch (Error& e) {
 			if (cancelled(e))
 				throw;
 			caught = e;
@@ -433,7 +436,7 @@ Future<Void> FdbLayer::mark_ready() {
 			bool onErrorFailed = false;
 			try {
 				co_await transaction.onError(caught);
-			} catch (Error &e) {
+			} catch (Error& e) {
 				if (cancelled(e))
 					throw;
 				onErrorFailed = true;
@@ -452,7 +455,7 @@ Future<bool> FdbLayer::wait_ready(double secs) {
 			Optional<Value> value = co_await transaction.get(makeKey(tuple_key("ready")));
 			if (value.present())
 				co_return true;
-		} catch (Error &e) {
+		} catch (Error& e) {
 			if (cancelled(e))
 				throw;
 		}
@@ -461,14 +464,14 @@ Future<bool> FdbLayer::wait_ready(double secs) {
 	co_return false;
 }
 
-Future<bool> FdbLayer::read_block(uint32_t b, std::string &out) {
+Future<bool> FdbLayer::read_block(uint32_t b, std::string& out) {
 	out.clear();
 	Transaction transaction(db_);
 	Optional<Value> value;
 	bool failed = false;
 	try {
 		value = co_await transaction.get(makeKey(tuple_key("block", b)));
-	} catch (Error &e) {
+	} catch (Error& e) {
 		if (cancelled(e))
 			throw;
 		failed = true;
@@ -476,11 +479,11 @@ Future<bool> FdbLayer::read_block(uint32_t b, std::string &out) {
 	if (failed)
 		co_return false;
 	if (value.present())
-		out.assign((const char *)value.get().begin(), value.get().size());
+		out.assign((const char*)value.get().begin(), value.get().size());
 	co_return true;
 }
 
-Future<bool> FdbLayer::read_world(std::string &out) {
+Future<bool> FdbLayer::read_world(std::string& out) {
 	out.clear();
 	Transaction transaction(db_);
 	Key begin = makeKey(tuple_key("block"));
@@ -489,9 +492,9 @@ Future<bool> FdbLayer::read_world(std::string &out) {
 		// The gate's world is small (16 blocks of tiny values), so one unlimited read returns it whole; the
 		// audit this serves is the only reader, and a production reader of the union world would page on .more.
 		RangeResult result = co_await transaction.getRange(KeyRangeRef(begin, end), GetRangeLimits(), Snapshot::True);
-		for (const KeyValueRef &kv : result)
-			out.append((const char *)kv.value.begin(), kv.value.size());
-	} catch (Error &e) {
+		for (const KeyValueRef& kv : result)
+			out.append((const char*)kv.value.begin(), kv.value.size());
+	} catch (Error& e) {
 		if (cancelled(e))
 			throw;
 		co_return false;
@@ -499,16 +502,16 @@ Future<bool> FdbLayer::read_world(std::string &out) {
 	co_return true;
 }
 
-Future<bool> FdbLayer::read_prows(std::string &out) {
+Future<bool> FdbLayer::read_prows(std::string& out) {
 	out.clear();
 	Transaction transaction(db_);
 	Key begin = makeKey(tuple_key("prow"));
 	Key end = strinc(begin);
 	try {
 		RangeResult result = co_await transaction.getRange(KeyRangeRef(begin, end), GetRangeLimits(), Snapshot::True);
-		for (const KeyValueRef &kv : result)
-			out.append((const char *)kv.value.begin(), kv.value.size());
-	} catch (Error &e) {
+		for (const KeyValueRef& kv : result)
+			out.append((const char*)kv.value.begin(), kv.value.size());
+	} catch (Error& e) {
 		if (cancelled(e))
 			throw;
 		co_return false;

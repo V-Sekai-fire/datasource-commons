@@ -32,7 +32,7 @@ struct Cast {
 };
 
 struct Player {
-	Session *sess;
+	Session* sess;
 	uint64_t cents = 0, use_total = 0;
 	uint8_t boat_level = 0;
 	std::array<double, NUM_STATS> stats{}, eff{};
@@ -43,7 +43,7 @@ struct Player {
 	std::vector<std::tuple<uint16_t, uint32_t, uint64_t>> cooler;
 	uint32_t dex_mask = 0;
 	std::vector<uint32_t> best_wh;
-	std::pair<float, float> dir{0, 0};
+	std::pair<float, float> dir{ 0, 0 };
 	std::optional<Cast> cast;
 	uint32_t chat_ready = 0;
 	std::optional<uint32_t> last_use;
@@ -55,16 +55,16 @@ struct View {
 };
 
 class World : public NetHandler {
-  public:
+public:
 	// blocks: how many spatial blocks a tick's FDB writes split into (the answer
 	// never depends on the core count, only the commit partition does)
 	// reach: how far (in 25-unit cells) one player's tick may write; blocks
 	// closer than that get different colours. plant: every block also writes one
 	// shared row (the planted lane: FDB must refuse same-colour blocks).
-	World(uint64_t seed, TerrainMap map, Udp &udp, FdbLayer &fdb, TickPool &pool, int blocks, int reach, bool plant);
-	void on_open(Session *s) override;
-	bool on_msg(Session *s, const CMsg &m) override;
-	void on_close(Session *s) override;
+	World(uint64_t seed, TerrainMap map, Udp& udp, FdbLayer& fdb, TickPool& pool, int blocks, int reach, bool plant);
+	void on_open(Session* s) override;
+	bool on_msg(Session* s, const CMsg& m) override;
+	void on_close(Session* s) override;
 	// One tick after its messages: simulate, grid, commit rows, fan out. Awaited: the commit is a Future.
 	Future<Void> step();
 	// Prepare FDB before the first tick (proc 0 clears the subspace for a fresh world at tick 0).
@@ -98,18 +98,20 @@ class World : public NetHandler {
 	// survey, which is computed from the last HIST ticks' positions and the survey's band list (members beyond 150).
 	// Other ticks send members of the last survey within 50. tools/sim/history_vis.cpp checks the rule.
 	int history_vis_ = 0; // 1: history surveys; 3: node visibility (round 4 level 3, tools/sim/node_vis.cpp)
-	std::vector<uint32_t> born_;                               // node mode: the tick each slot's player arrived
-	std::vector<uint32_t> nborn_;                              // node mode: the newest arrival in each tree node
+	std::vector<uint32_t> born_; // node mode: the tick each slot's player arrived
+	std::vector<uint32_t> nborn_; // node mode: the newest arrival in each tree node
 	std::vector<std::vector<std::pair<uint32_t, uint32_t>>> nenters_; // node mode: near enters since the survey
 	std::vector<uint32_t> nenters_id_;
-	struct Gone { uint32_t slot, id, tick; };
-	std::vector<Gone> vgone_;                                  // node mode: who left, for HIST ticks
+	struct Gone {
+		uint32_t slot, id, tick;
+	};
+	std::vector<Gone> vgone_; // node mode: who left, for HIST ticks
 	bool was_within(uint32_t s, size_t v, uint32_t vid, uint32_t q, uint32_t id) const;
 	static constexpr uint32_t HIST = 5;
 	struct Snap {
 		uint32_t tick = UINT32_MAX;
-		std::vector<float> x, y;   // by slot
-		std::vector<uint32_t> id;  // by slot, 0 when the slot is free
+		std::vector<float> x, y; // by slot
+		std::vector<uint32_t> id; // by slot, 0 when the slot is free
 		std::vector<uint32_t> items, gid; // Morton order
 		std::vector<float> px, py;
 		MortonTree tree;
@@ -123,7 +125,7 @@ class World : public NetHandler {
 	std::vector<Survey> survey_;
 	std::vector<uint32_t> due1_; // all ones: scan_run2 keeps every player within 155
 	void snapshot();
-	bool member(const Survey &s, uint32_t q, uint32_t id) const;
+	bool member(const Survey& s, uint32_t q, uint32_t id) const;
 	bool fdb_rv_chain_ = false; // FDB tuning (round 4): read versions from our own commit versions
 	bool frames_wait_ = true; // false (RFD66606-6009): send frames without waiting for, or claiming, the commit
 	int fdb_budget_ms_ = 0; // RFD66606-6009: ms a tick may block on FDB in all (0: no gate)
@@ -135,14 +137,15 @@ class World : public NetHandler {
 	// Multi-process (tick-inventory #30): one process a slice of the ports, each its own FDB client, the world
 	// shared through FDB. proc_ owns its players; the others' players are read back from FDB as read-only ghosts.
 	int proc_ = 0, nproc_ = 1;
-	static constexpr uint32_t BLOCK_STRIDE = 1u << 24; // each process's block ids live in [proc*STRIDE, (proc+1)*STRIDE)
+	static constexpr uint32_t BLOCK_STRIDE = 1u
+	                                         << 24; // each process's block ids live in [proc*STRIDE, (proc+1)*STRIDE)
 	uint64_t ghosts = 0, bar_misses = 0, ghost_stale = 0;
 	double union_ms = 0;
 
-  private:
-	Udp &udp_;
-	FdbLayer &fdb_;
-	TickPool &pool_;
+private:
+	Udp& udp_;
+	FdbLayer& fdb_;
+	TickPool& pool_;
 	int blocks_, reach_;
 	int64_t colour_rv_ = -1;
 	std::vector<size_t> in_flight_; // the last colour's blocks, committing during build_views
@@ -175,8 +178,8 @@ class World : public NetHandler {
 		std::vector<std::pair<uint32_t, std::pair<int8_t, int8_t>>> bobs;
 		std::vector<uint32_t> words; // scan_run's output for one viewer
 		std::vector<uint32_t> scan_tmp; // scan_run2's per-candidate words for one run
-		std::vector<uint32_t> words2;   // split scan: the due pass's words
-		std::vector<uint32_t> leaves;               // history mode: ids that leave this tick
+		std::vector<uint32_t> words2; // split scan: the due pass's words
+		std::vector<uint32_t> leaves; // history mode: ids that leave this tick
 		std::vector<std::pair<uint32_t, uint32_t>> band; // history mode: this survey's members beyond 150
 		Tx tx;
 		uint64_t bytes = 0;
@@ -189,12 +192,12 @@ class World : public NetHandler {
 	std::vector<float> dpx_, dpy_;
 	MortonTree dtree_;
 	void build_due_tree();
-	std::vector<uint64_t> sort_seq_;   // encode_and_grid: the radix sort's other buffer
-	std::vector<uint32_t> radix_cnt_;  // encode_and_grid: per-slice bucket counts, then offsets
-	void radix_sort_morton(std::vector<uint64_t> &k, std::vector<uint64_t> &tmp);
-	void build_view_history(size_t v, Scratch &sc);
-	void emit_view(size_t v, Scratch &sc);
-	void build_view_node(size_t v, Scratch &sc);
+	std::vector<uint64_t> sort_seq_; // encode_and_grid: the radix sort's other buffer
+	std::vector<uint32_t> radix_cnt_; // encode_and_grid: per-slice bucket counts, then offsets
+	void radix_sort_morton(std::vector<uint64_t>& k, std::vector<uint64_t>& tmp);
+	void build_view_history(size_t v, Scratch& sc);
+	void emit_view(size_t v, Scratch& sc);
+	void build_view_node(size_t v, Scratch& sc);
 	TerrainMap map_;
 	SplitMix64 rng_;
 	// hot per-slot arrays
@@ -206,7 +209,8 @@ class World : public NetHandler {
 	std::vector<std::string> names_;
 	std::vector<std::pair<float, float>> dirs_;
 	std::vector<std::array<uint8_t, STATE_RECORD>> recs_;
-	std::vector<std::array<uint8_t, STATE_RECORD>> srec_; // this tick's wire rows in Morton order (index k): runs copy whole
+	std::vector<std::array<uint8_t, STATE_RECORD>>
+	    srec_; // this tick's wire rows in Morton order (index k): runs copy whole
 	std::vector<bool> changed_;
 	std::vector<std::optional<Player>> players_;
 	std::vector<View> views_;
@@ -215,12 +219,12 @@ class World : public NetHandler {
 	std::vector<size_t> free_;
 	uint32_t next_id_ = 1;
 	std::unordered_map<uint32_t, size_t> conn_slot_;
-	std::unordered_map<uint32_t, std::pair<Session *, uint32_t>> pending_;
-	std::unordered_set<uint32_t> owned_ids_;             // ids of our own players (skipped in the union read)
-	std::unordered_map<uint32_t, size_t> ghost_slot_;    // other processes' players by id -> slot
-	std::vector<uint32_t> ghost_tick_;                   // per slot: the tick a ghost was last materialised
-	std::vector<uint32_t> prow_gone_;                    // departed ids whose per-player row must be cleared
-	std::vector<std::pair<uint32_t, const uint8_t *>> prow_rows_; // this tick's owned rows to publish
+	std::unordered_map<uint32_t, std::pair<Session*, uint32_t>> pending_;
+	std::unordered_set<uint32_t> owned_ids_; // ids of our own players (skipped in the union read)
+	std::unordered_map<uint32_t, size_t> ghost_slot_; // other processes' players by id -> slot
+	std::vector<uint32_t> ghost_tick_; // per slot: the tick a ghost was last materialised
+	std::vector<uint32_t> prow_gone_; // departed ids whose per-player row must be cleared
+	std::vector<std::pair<uint32_t, const uint8_t*>> prow_rows_; // this tick's owned rows to publish
 	// grid
 	std::vector<uint32_t> start_, items_, gid_, chatters_;
 	std::vector<uint32_t> qx_, qy_, due_; // the sorted players in 1/64 units and due this tick, for scan_run
@@ -241,14 +245,16 @@ class World : public NetHandler {
 	Buf bcast_, last_world_;
 	bool world_dirty_ = true;
 
-	void add_player(Session *s, const std::string &name);
+	void add_player(Session* s, const std::string& name);
 	void remove_player(size_t slot);
-	void handle(size_t slot, const CMsg &m);
+	void handle(size_t slot, const CMsg& m);
 	void reject(size_t slot, uint8_t opc, uint8_t r);
-	template <class F> void fish_event(size_t slot, F f);
-	template <class F> void send_wallet(size_t slot, uint8_t kind, F extra);
+	template <class F>
+	void fish_event(size_t slot, F f);
+	template <class F>
+	void send_wallet(size_t slot, uint8_t kind, F extra);
 	void send_wallet(size_t slot, uint8_t kind) {
-		send_wallet(slot, kind, [](Buf &) {});
+		send_wallet(slot, kind, [](Buf&) {});
 	}
 	void feed(uint8_t typ, size_t slot, uint16_t species, uint32_t wh, uint8_t band, uint8_t extra);
 	void set_activity(size_t slot, uint8_t act);
@@ -263,15 +269,15 @@ class World : public NetHandler {
 	void on_cast(size_t slot, float x, float y);
 	bool in_frenzy(uint8_t zone, float x, float y) const;
 	void on_hook(size_t slot);
-	void on_fight_end(size_t slot, const std::vector<uint16_t> &toggles);
-	void record_catch(size_t slot, const Cast &c, bool flagged);
+	void on_fight_end(size_t slot, const std::vector<uint16_t>& toggles);
+	void record_catch(size_t slot, const Cast& c, bool flagged);
 	bool at_town(size_t slot) const;
 	std::optional<std::pair<uint16_t, uint64_t>> sell_all(size_t slot);
 	void on_sell(size_t slot);
 	void on_buy_boat(size_t slot, uint8_t level);
 	void on_open_box(size_t slot, uint8_t tier);
 	void on_pick(size_t slot, uint8_t index);
-	void on_chat(size_t slot, const std::string &text);
+	void on_chat(size_t slot, const std::string& text);
 	void simulate();
 	size_t alloc_ghost_slot(uint32_t id);
 	void colour_blocks();
@@ -281,5 +287,5 @@ class World : public NetHandler {
 	Future<bool> commit_finish();
 	void build_views();
 	void send_views();
-	void build_view(size_t v, Scratch &sc);
+	void build_view(size_t v, Scratch& sc);
 };

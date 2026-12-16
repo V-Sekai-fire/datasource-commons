@@ -38,15 +38,16 @@ struct Core {
 	double step() const { return speed / (double)tick_hz; }
 	uint32_t total_weight() const {
 		uint32_t t = 0;
-		for (auto &o : outcomes) t += o.weight;
+		for (auto& o : outcomes)
+			t += o.weight;
 		return t;
 	}
 	size_t roll(double u) const;
 };
 
 // Loaded once at start from data/core.json.
-const Core &core();
-void load_core(const std::string &path);
+const Core& core();
+void load_core(const std::string& path);
 
 constexpr uint8_t MAX_LAYERS = 4;
 
@@ -57,7 +58,7 @@ struct TerrainMap {
 	bool open = true;
 
 	static TerrainMap open_map();
-	static TerrainMap load(const std::string &path); // throws on a bad file
+	static TerrainMap load(const std::string& path); // throws on a bad file
 	static size_t cell_of(float x, float y);
 	bool is_free(uint8_t layer) const { return layer < MAX_LAYERS && ((free >> layer) & 1); }
 	bool is_hot(size_t cell) const { return (cells[cell] & hot) != 0; }
@@ -68,16 +69,17 @@ struct TerrainMap {
 };
 
 std::pair<float, float> step_pos(float x, float y, float dx, float dy);
-std::pair<float, float> step_terrain(const TerrainMap &m, float x, float y, float dx, float dy, uint8_t layer);
+std::pair<float, float> step_terrain(const TerrainMap& m, float x, float y, float dx, float dy, uint8_t layer);
 std::pair<float, float> unit_dir(float dx, float dy);
 
 struct HotspotPath {
 	SplitMix64 rng;
 	uint64_t k = 0;
 	double x = 0, y = 0;
-	HotspotPath(uint64_t seed, const TerrainMap &m);
-	void advance(const TerrainMap &m);
-	void seek(uint64_t k2, const TerrainMap &m) {
-		while (k < k2) advance(m);
+	HotspotPath(uint64_t seed, const TerrainMap& m);
+	void advance(const TerrainMap& m);
+	void seek(uint64_t k2, const TerrainMap& m) {
+		while (k < k2)
+			advance(m);
 	}
 };

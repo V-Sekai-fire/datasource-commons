@@ -17,14 +17,16 @@ struct Value {
 	std::vector<Value> a;
 	std::vector<std::pair<std::string, Value>> o;
 
-	const Value &operator[](const std::string &k) const {
-		for (auto &kv : o)
-			if (kv.first == k) return kv.second;
+	const Value& operator[](const std::string& k) const {
+		for (auto& kv : o)
+			if (kv.first == k)
+				return kv.second;
 		throw std::runtime_error("json: no key " + k);
 	}
-	const Value *get(const std::string &k) const {
-		for (auto &kv : o)
-			if (kv.first == k) return &kv.second;
+	const Value* get(const std::string& k) const {
+		for (auto& kv : o)
+			if (kv.first == k)
+				return &kv.second;
 		return nullptr;
 	}
 	bool is_null() const { return kind == Null; }
@@ -36,29 +38,40 @@ struct Value {
 struct Parser {
 	const char *p, *e;
 	void ws() {
-		while (p < e && (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t')) p++;
+		while (p < e && (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t'))
+			p++;
 	}
-	[[noreturn]] void fail(const char *w) { throw std::runtime_error(std::string("json: ") + w); }
+	[[noreturn]] void fail(const char* w) { throw std::runtime_error(std::string("json: ") + w); }
 	Value parse() {
 		ws();
-		if (p >= e) fail("end of input");
+		if (p >= e)
+			fail("end of input");
 		Value v;
 		char c = *p;
 		if (c == '{') {
 			v.kind = Value::Obj;
 			p++;
 			ws();
-			if (*p == '}') { p++; return v; }
+			if (*p == '}') {
+				p++;
+				return v;
+			}
 			for (;;) {
 				ws();
 				Value k = parse();
-				if (k.kind != Value::Str) fail("object key");
+				if (k.kind != Value::Str)
+					fail("object key");
 				ws();
-				if (*p++ != ':') fail("expected :");
+				if (*p++ != ':')
+					fail("expected :");
 				v.o.emplace_back(k.s, parse());
 				ws();
-				if (*p == ',') { p++; continue; }
-				if (*p++ != '}') fail("expected }");
+				if (*p == ',') {
+					p++;
+					continue;
+				}
+				if (*p++ != '}')
+					fail("expected }");
 				return v;
 			}
 		}
@@ -66,12 +79,19 @@ struct Parser {
 			v.kind = Value::Arr;
 			p++;
 			ws();
-			if (*p == ']') { p++; return v; }
+			if (*p == ']') {
+				p++;
+				return v;
+			}
 			for (;;) {
 				v.a.push_back(parse());
 				ws();
-				if (*p == ',') { p++; continue; }
-				if (*p++ != ']') fail("expected ]");
+				if (*p == ',') {
+					p++;
+					continue;
+				}
+				if (*p++ != ']')
+					fail("expected ]");
 				return v;
 			}
 		}
@@ -83,22 +103,41 @@ struct Parser {
 					p++;
 					char x = *p++;
 					switch (x) {
-					case 'n': v.s += '\n'; break;
-					case 't': v.s += '\t'; break;
-					case 'r': v.s += '\r'; break;
-					case 'b': v.s += '\b'; break;
-					case 'f': v.s += '\f'; break;
+					case 'n':
+						v.s += '\n';
+						break;
+					case 't':
+						v.s += '\t';
+						break;
+					case 'r':
+						v.s += '\r';
+						break;
+					case 'b':
+						v.s += '\b';
+						break;
+					case 'f':
+						v.s += '\f';
+						break;
 					case 'u': {
 						unsigned cp = std::strtoul(std::string(p, p + 4).c_str(), nullptr, 16);
 						p += 4;
-						if (cp < 0x80) v.s += (char)cp;
-						else if (cp < 0x800) { v.s += (char)(0xC0 | cp >> 6); v.s += (char)(0x80 | (cp & 0x3F)); }
-						else { v.s += (char)(0xE0 | cp >> 12); v.s += (char)(0x80 | ((cp >> 6) & 0x3F)); v.s += (char)(0x80 | (cp & 0x3F)); }
+						if (cp < 0x80)
+							v.s += (char)cp;
+						else if (cp < 0x800) {
+							v.s += (char)(0xC0 | cp >> 6);
+							v.s += (char)(0x80 | (cp & 0x3F));
+						} else {
+							v.s += (char)(0xE0 | cp >> 12);
+							v.s += (char)(0x80 | ((cp >> 6) & 0x3F));
+							v.s += (char)(0x80 | (cp & 0x3F));
+						}
 						break;
 					}
-					default: v.s += x;
+					default:
+						v.s += x;
 					}
-				} else v.s += *p++;
+				} else
+					v.s += *p++;
 			}
 			p++;
 			return v;
@@ -113,17 +152,18 @@ struct Parser {
 			p += 4;
 			return v;
 		}
-		char *end;
+		char* end;
 		v.kind = Value::Num;
 		v.n = std::strtod(p, &end);
-		if (end == p) fail("bad value");
+		if (end == p)
+			fail("bad value");
 		p = end;
 		return v;
 	}
 };
 
-inline Value parse(const std::string &text) {
-	Parser ps{text.data(), text.data() + text.size()};
+inline Value parse(const std::string& text) {
+	Parser ps{ text.data(), text.data() + text.size() };
 	return ps.parse();
 }
 

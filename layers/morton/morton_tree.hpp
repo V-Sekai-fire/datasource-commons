@@ -16,7 +16,9 @@
 extern "C" {
 #include "morton2d_gen.h"
 }
-inline void morton2d_inverse(uint32_t m, uint32_t &x, uint32_t &y) { x = morton2d_x(m), y = morton2d_y(m); }
+inline void morton2d_inverse(uint32_t m, uint32_t& x, uint32_t& y) {
+	x = morton2d_x(m), y = morton2d_y(m);
+}
 
 struct MortonTree {
 	struct Node {
@@ -30,20 +32,21 @@ struct MortonTree {
 
 	// code(j): the Morton cell code of sorted player j (non-decreasing in j); x[j], y[j]: its position.
 	template <typename Code>
-	void build(uint32_t n, Code code, const float *x, const float *y) {
+	void build(uint32_t n, Code code, const float* x, const float* y) {
 		nodes.clear();
-		if (n == 0) return;
+		if (n == 0)
+			return;
 		struct Frame {
 			uint32_t lo, hi, node;
 			bool done;
 		};
 		std::vector<Frame> st;
-		st.push_back({0, n, 0, false});
+		st.push_back({ 0, n, 0, false });
 		while (!st.empty()) {
 			Frame f = st.back();
 			st.pop_back();
 			if (f.done) { // post-order: the box from the children (pre-order: they follow this node)
-				Node &nd = nodes[f.node];
+				Node& nd = nodes[f.node];
 				if (!nd.leaf) {
 					const Node &l = nodes[f.node + 1], &r = nodes[l.skip];
 					nd.x0 = std::min(l.x0, r.x0), nd.y0 = std::min(l.y0, r.y0);
@@ -53,10 +56,10 @@ struct MortonTree {
 				continue;
 			}
 			uint32_t id = (uint32_t)nodes.size();
-			nodes.push_back({0, 0, 0, 0, f.lo, f.hi - f.lo, 0, 0});
+			nodes.push_back({ 0, 0, 0, 0, f.lo, f.hi - f.lo, 0, 0 });
 			uint32_t a = code(f.lo), b = code(f.hi - 1);
 			if (a == b || f.hi - f.lo <= LEAF) {
-				Node &nd = nodes[id];
+				Node& nd = nodes[id];
 				nd.leaf = 1;
 				nd.x0 = nd.x1 = x[f.lo], nd.y0 = nd.y1 = y[f.lo];
 				for (uint32_t j = f.lo + 1; j < f.hi; j++) {
@@ -71,12 +74,14 @@ struct MortonTree {
 			uint32_t lo = f.lo, hi = f.hi - 1; // first index with the bit set, by binary search
 			while (lo < hi) {
 				uint32_t mid = lo + (hi - lo) / 2;
-				if ((code(mid) >> bit) & 1u) hi = mid;
-				else lo = mid + 1;
+				if ((code(mid) >> bit) & 1u)
+					hi = mid;
+				else
+					lo = mid + 1;
 			}
-			st.push_back({f.lo, f.hi, id, true}); // after both children
-			st.push_back({lo, f.hi, 0, false}); // right, built second
-			st.push_back({f.lo, lo, 0, false}); // left, built first: it follows this node in pre-order
+			st.push_back({ f.lo, f.hi, id, true }); // after both children
+			st.push_back({ lo, f.hi, 0, false }); // right, built second
+			st.push_back({ f.lo, lo, 0, false }); // left, built first: it follows this node in pre-order
 		}
 	}
 
@@ -87,14 +92,16 @@ struct MortonTree {
 		uint32_t i = 0, end = (uint32_t)nodes.size();
 		uint32_t ra = 0, rb = 0; // the pending run
 		auto take = [&](uint32_t a, uint32_t b) {
-			if (rb == a && rb > ra) rb = b;
+			if (rb == a && rb > ra)
+				rb = b;
 			else {
-				if (rb > ra) emit(ra, rb);
+				if (rb > ra)
+					emit(ra, rb);
 				ra = a, rb = b;
 			}
 		};
 		while (i < end) {
-			const Node &nd = nodes[i];
+			const Node& nd = nodes[i];
 			if (nd.x1 < x0 || nd.x0 > x1 || nd.y1 < y0 || nd.y0 > y1) { // disjoint: skip the subtree
 				i = nd.skip;
 				continue;
@@ -106,6 +113,7 @@ struct MortonTree {
 			}
 			i++; // split: descend into the children (pre-order)
 		}
-		if (rb > ra) emit(ra, rb);
+		if (rb > ra)
+			emit(ra, rb);
 	}
 };
