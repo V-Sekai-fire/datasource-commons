@@ -18,7 +18,6 @@
  * limitations under the License.
  */
 
-
 // The Tidepool game server as one single-threaded Flow process: Tidepool's core and extensions on UDP ports
 // PORT..PORT+15, one tick each 1/tick_hz s. Receive never blocks the Flow loop: the sockets are drained between short
 // delays, so FoundationDB futures in flight keep moving while the process waits for the next tick. It reports the way
@@ -82,7 +81,8 @@ struct ServerMetrics {
 	    tickFanout("TidepoolTickFanout", id, LATENCY_METRICS_LOGGING_INTERVAL, LATENCY_SKETCH_ACCURACY) {
 		specialCounter(counters, "Online", [world]() { return (int64_t)world->online; });
 		specialCounter(counters, "Tick", [world]() { return (int64_t)world->tick; });
-		counterLogger = counters.traceCounters("TidepoolServerMetrics", id, WORKER_LOGGING_INTERVAL, "TidepoolServerMetrics");
+		counterLogger =
+		    counters.traceCounters("TidepoolServerMetrics", id, WORKER_LOGGING_INTERVAL, "TidepoolServerMetrics");
 	}
 };
 

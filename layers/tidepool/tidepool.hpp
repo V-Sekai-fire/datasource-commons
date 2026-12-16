@@ -61,8 +61,8 @@ struct Game {
 	std::vector<GStructure> structures;
 };
 
-const Game &game();
-void load_game(const std::string &path);
+const Game& game();
+void load_game(const std::string& path);
 
 // rules.rs
 namespace rules {
@@ -76,26 +76,28 @@ struct FightParams {
 	uint16_t max_ticks;
 };
 
-std::array<double, NUM_STATS> stat_effs(const std::array<double, NUM_STATS> &totals);
-double fight_difficulty(const GSpecies &s, double weight_lb);
-FightParams fight_params(const GSpecies &s, double difficulty, double rod, double reel, double line);
-uint32_t hook_window_ms(const GSpecies &s);
+std::array<double, NUM_STATS> stat_effs(const std::array<double, NUM_STATS>& totals);
+double fight_difficulty(const GSpecies& s, double weight_lb);
+FightParams fight_params(const GSpecies& s, double difficulty, double rod, double reel, double line);
+uint32_t hook_window_ms(const GSpecies& s);
 double bite_delay_s(double u, double bite_eff, double stock, bool frenzy, bool structure);
 bool on_structure(double x, double y);
-double species_weight(const GSpecies &s, double luck, bool frenzy);
-std::pair<uint32_t, uint8_t> roll_weight(const GSpecies &s, double luck, double u, double a, double b);
-uint64_t fish_value_cents(const GSpecies &s, uint32_t weight_h, double market_eff);
-uint64_t bounty_cents(const GSpecies &s, uint32_t weight_h);
-uint64_t box_price_cents(const GBox &b, uint32_t bought);
-std::array<double, 4> box_odds(const GBox &b, uint32_t since_epic, uint32_t since_legendary);
-uint8_t tier_from_u(const std::array<double, 4> &odds, double u);
+double species_weight(const GSpecies& s, double luck, bool frenzy);
+std::pair<uint32_t, uint8_t> roll_weight(const GSpecies& s, double luck, double u, double a, double b);
+uint64_t fish_value_cents(const GSpecies& s, uint32_t weight_h, double market_eff);
+uint64_t bounty_cents(const GSpecies& s, uint32_t weight_h);
+uint64_t box_price_cents(const GBox& b, uint32_t bought);
+std::array<double, 4> box_odds(const GBox& b, uint32_t since_epic, uint32_t since_legendary);
+uint8_t tier_from_u(const std::array<double, 4>& odds, double u);
 double boost_amount(uint8_t rarity, double u);
 bool looks_inhuman(size_t toggles, uint32_t ticks);
 int fight_time_ok(uint32_t sim_ticks, double elapsed_s); // -1 ok, else an ESC_ reason
 } // namespace rules
 
 // sim.rs: returns (landed, ticks)
-std::pair<bool, uint32_t> fight_replay(uint32_t seed, const rules::FightParams &p, const std::vector<uint16_t> &toggles);
+std::pair<bool, uint32_t> fight_replay(uint32_t seed,
+                                       const rules::FightParams& p,
+                                       const std::vector<uint16_t>& toggles);
 
 // terrain.rs: Tidepool's coastline, towns, piers and docks
 namespace coast {
@@ -108,13 +110,19 @@ bool in_bounds(double x, double y);
 uint8_t zone_at(double x, double y);
 bool is_open_water(double x, double y);
 bool near_building(double x, double y, double radius);
-inline uint8_t boat_layer(uint8_t level) { return LAYER_SKIFF + level; }
+inline uint8_t boat_layer(uint8_t level) {
+	return LAYER_SKIFF + level;
+}
 inline uint8_t vessel_of_layer(uint8_t layer) {
 	switch (layer) {
-	case LAYER_SKIFF: return VESSEL_SKIFF;
-	case LAYER_BAY: return VESSEL_BAY;
-	case LAYER_OFFSHORE: return VESSEL_OFFSHORE;
-	default: return VESSEL_FOOT;
+	case LAYER_SKIFF:
+		return VESSEL_SKIFF;
+	case LAYER_BAY:
+		return VESSEL_BAY;
+	case LAYER_OFFSHORE:
+		return VESSEL_OFFSHORE;
+	default:
+		return VESSEL_FOOT;
 	}
 }
 } // namespace coast

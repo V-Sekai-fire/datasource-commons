@@ -18,7 +18,6 @@
  * limitations under the License.
  */
 
-
 // The local referee: N bots that play Tidepool's core over the real UDP transport and check what the challenge's
 // tide-bot checks (docs/CORE.md, "What the bots do" and "Pass marks"). Every bot knows every bot's true position
 // (from its own TICK_END), so visibility is checked exactly. Results are trace events (TidepoolBotCheck, one per
@@ -192,9 +191,7 @@ struct Referee {
 		bot.lastHandshakeAt = now;
 	}
 
-	void queueFrame(Bot& bot, Buf frame) {
-		bot.outgoing.push_back({ bot.nextSequence++, std::move(frame), 0 });
-	}
+	void queueFrame(Bot& bot, Buf frame) { bot.outgoing.push_back({ bot.nextSequence++, std::move(frame), 0 }); }
 
 	// One DATA datagram: the ack, and every reliable message not yet sent or due for a resend.
 	void flushData(Bot& bot, int64_t now) {
@@ -342,12 +339,14 @@ struct Referee {
 			jitterMilliseconds.push_back(std::fabs(interval - 1000.0 / (double)core().tick_hz));
 			if (tick == bot.lastTick + 1) {
 				std::pair<float, float> direction = { 0.0f, 0.0f };
-				std::map<uint32_t, std::pair<float, float>>::iterator move = bot.moveDirections.upper_bound(lastMoveSequence);
+				std::map<uint32_t, std::pair<float, float>>::iterator move =
+				    bot.moveDirections.upper_bound(lastMoveSequence);
 				if (move != bot.moveDirections.begin()) {
 					--move;
 					direction = unit_dir(move->second.first, move->second.second);
 				}
-				std::pair<float, float> expected = step_terrain(map, bot.x, bot.y, direction.first, direction.second, layer);
+				std::pair<float, float> expected =
+				    step_terrain(map, bot.x, bot.y, direction.first, direction.second, layer);
 				movement.record(std::fabs(expected.first - reportedX) <= POSITION_TOLERANCE &&
 				                std::fabs(expected.second - reportedY) <= POSITION_TOLERANCE);
 			}
@@ -631,7 +630,8 @@ struct Referee {
 		double jitter95 = percentile(jitter, 0.95), jitter99 = percentile(jitter, 0.99);
 		double latency95 = percentile(latency, 0.95), latency99 = percentile(latency, 0.99);
 		bool jitterOk = !jitter.empty() && jitter95 < JITTER_P95_MILLISECONDS && jitter99 < JITTER_P99_MILLISECONDS;
-		bool latencyOk = !latency.empty() && latency95 < LATENCY_P95_MILLISECONDS && latency99 < LATENCY_P99_MILLISECONDS;
+		bool latencyOk =
+		    !latency.empty() && latency95 < LATENCY_P95_MILLISECONDS && latency99 < LATENCY_P99_MILLISECONDS;
 		double missedShare = ticksReceived == 0 ? 1.0 : (double)ticksMissed / (double)(ticksReceived + ticksMissed);
 		TraceEvent(jitterOk ? SevInfo : SevWarnAlways, "TidepoolBotTiming")
 		    .detail("JitterP95Milliseconds", jitter95)
@@ -642,8 +642,10 @@ struct Referee {
 		    .detail("TicksMissed", ticksMissed)
 		    .detail("Verdict", jitterOk && latencyOk ? "Pass" : "Fail");
 		all &= jitterOk && latencyOk && missedShare < COVERAGE_MAXIMUM_MISSED;
-		all &= report(welcomed, "Welcomed", welcomed.total() >= (uint64_t)((double)target * WELCOMED_MINIMUM) &&
-		                                        (double)welcomed.passed >= (double)target * WELCOMED_MINIMUM);
+		all &= report(welcomed,
+		              "Welcomed",
+		              welcomed.total() >= (uint64_t)((double)target * WELCOMED_MINIMUM) &&
+		                  (double)welcomed.passed >= (double)target * WELCOMED_MINIMUM);
 		all &= report(movement, "PositionsExact", movement.failedShare() <= EXACT_MAXIMUM_WRONG);
 		all &= report(moveAcks, "MovesAcknowledged", moveAcks.failed == 0);
 		all &= report(hotspot, "Hotspot", hotspot.failedShare() <= EXACT_MAXIMUM_WRONG);
@@ -679,7 +681,8 @@ struct Referee {
 	}
 };
 
-Future<Void> runBots(Referee* referee, std::string host, int port, int portCount, size_t count, double seconds, bool* passed) {
+Future<Void>
+runBots(Referee* referee, std::string host, int port, int portCount, size_t count, double seconds, bool* passed) {
 	int64_t start = monotonicNanoseconds();
 	std::uniform_real_distribution<double> unit(0.0, 1.0);
 	referee->bots.resize(count);

@@ -23,9 +23,9 @@ using Shared = std::shared_ptr<const Buf>;
 struct RelOut {
 	uint32_t seq;
 	Shared shared; // a broadcast chunk, or
-	Buf own;       // this player's frames
+	Buf own; // this player's frames
 	uint32_t sent_tick;
-	const Buf &bytes() const { return shared ? *shared : own; }
+	const Buf& bytes() const { return shared ? *shared : own; }
 };
 
 struct Session {
@@ -45,18 +45,19 @@ struct Session {
 };
 
 struct NetHandler {
-	virtual void on_open(Session *s) = 0;
-	virtual bool on_msg(Session *s, const CMsg &m) = 0; // false = drop the client
-	virtual void on_close(Session *s) = 0;
+	virtual void on_open(Session* s) = 0;
+	virtual bool on_msg(Session* s, const CMsg& m) = 0; // false = drop the client
+	virtual void on_close(Session* s) = 0;
 	virtual ~NetHandler() = default;
 };
 
 struct NetStats {
-	std::atomic<uint64_t> bytes_in{0}, bytes_out{0}, accepted{0}, closed{0}, slow_kicks{0}, tx_drops{0};
+	std::atomic<uint64_t> bytes_in{ 0 }, bytes_out{ 0 }, accepted{ 0 }, closed{ 0 }, slow_kicks{ 0 }, tx_drops{ 0 };
 	// STATE records packed for sending (13 bytes each): the tick inventory's unit, a record delivered
-	std::atomic<uint64_t> state_records{0};
-	// datagrams sent (a GSO message counts its segments): bytes_out less 13 a record, over this, is a datagram's other bytes
-	std::atomic<uint64_t> dgrams_out{0};
+	std::atomic<uint64_t> state_records{ 0 };
+	// datagrams sent (a GSO message counts its segments): bytes_out less 13 a record, over this, is a datagram's other
+	// bytes
+	std::atomic<uint64_t> dgrams_out{ 0 };
 };
 
 // One fan-out thread's send queues (sendmmsg batches per socket) and buffers.
@@ -72,41 +73,47 @@ struct Tx {
 };
 
 class Udp {
-  public:
-	bool start(const char *bind, uint16_t port, int nports);
+public:
+	bool start(const char* bind, uint16_t port, int nports);
 	// Receive and handle datagrams until the monotonic clock reaches deadline_ns.
-	void poll_until(int64_t deadline_ns, NetHandler &h);
+	void poll_until(int64_t deadline_ns, NetHandler& h);
 	// One tick's send to one session: queue events, broadcast chunks and rel
 	// frames on the reliable lane, then pack resends + unrel into datagrams.
 	// Safe from several threads at once for different sessions, each with its own Tx.
-	uint64_t send_tick(Tx &tx, Session *s, const Buf &events, const std::vector<Shared> &bcast, const Buf &rel,
-	                   const Buf &unrel, uint32_t tick);
-	void flush(Tx &tx);
+	uint64_t send_tick(Tx& tx,
+	                   Session* s,
+	                   const Buf& events,
+	                   const std::vector<Shared>& bcast,
+	                   const Buf& rel,
+	                   const Buf& unrel,
+	                   uint32_t tick);
+	void flush(Tx& tx);
 	void tick_flush(); // per-tick rate counters
-	void sweep(NetHandler &h); // idle timeouts and killed sessions
+	void sweep(NetHandler& h); // idle timeouts and killed sessions
 	NetStats stats;
-	static std::vector<Shared> chunk_broadcast(const Buf &b);
+	static std::vector<Shared> chunk_broadcast(const Buf& b);
 	static int64_t now_ns();
 
-  private:
+private:
 	std::vector<int> socks_;
 	int ep_ = -1;
 	uint64_t secret_[2];
 	int64_t t0_;
 	uint32_t next_conn_ = 1;
 	std::unordered_map<uint64_t, std::unique_ptr<Session>> sessions_;
-	std::atomic<bool> gso_{true};
+	std::atomic<bool> gso_{ true };
 	int64_t last_sweep_ = 0;
-	uint64_t flush_gen_ = 1; // tick_flush's generation: a session's per-tick counters are reset when first used in a new one
+	uint64_t flush_gen_ =
+	    1; // tick_flush's generation: a session's per-tick counters are reset when first used in a new one
 
-	uint64_t cookie(const sockaddr_in6 &a, uint64_t nonce, uint64_t epoch) const;
+	uint64_t cookie(const sockaddr_in6& a, uint64_t nonce, uint64_t epoch) const;
 	uint64_t epoch() const { return (uint64_t)((now_ns() - t0_) / 1000000000LL / 10); }
-	void on_datagram(int si, const uint8_t *d, size_t n, const sockaddr_in6 &from, NetHandler &h);
-	void close(uint64_t key, bool bye, NetHandler &h);
-	void reply(int si, const sockaddr_in6 &to, const uint8_t *d, size_t n);
-	bool deliver(Session *s, const uint8_t *body, size_t n, NetHandler &h);
-	void push(Tx &tx, Out &&o);
-	void flush_one(Tx &tx, size_t si);
-	void send_batch(size_t si, std::vector<Out> &q);
-	static Buf take_buf(Tx &tx);
+	void on_datagram(int si, const uint8_t* d, size_t n, const sockaddr_in6& from, NetHandler& h);
+	void close(uint64_t key, bool bye, NetHandler& h);
+	void reply(int si, const sockaddr_in6& to, const uint8_t* d, size_t n);
+	bool deliver(Session* s, const uint8_t* body, size_t n, NetHandler& h);
+	void push(Tx& tx, Out&& o);
+	void flush_one(Tx& tx, size_t si);
+	void send_batch(size_t si, std::vector<Out>& q);
+	static Buf take_buf(Tx& tx);
 };
