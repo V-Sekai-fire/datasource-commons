@@ -79,14 +79,14 @@
           # Vendored subrepo trees + folded-in deploy config: no build step reads them, so keeping them
           # out of src holds every derivation hash (and its Cachix entry) steady against the base repo —
           # the monorepo's fdbserver/libfdb_c keep substituting instead of recompiling 300 MB+ of engine.
-          ./engine
+          # The vendored Godot engine and the freestanding guests now live under ./guest; the former
+          # ./tools, ./hidama-design and ./tidepool-fire (and the FDB-layer siblings) now live under
+          # ./layers, including ./layers/tidecaller, which builds apart from the tree against .#fdb-runtime.
+          # No step of the library or fdbserver build reads either tree.
+          ./guest
           ./client
-          ./guests
-          ./hidama-design
-          ./tools
+          ./layers
           ./packaging/fly
-          # tidepool-fire builds apart from the tree, against .#fdb-runtime.
-          ./tidepool-fire
         ]
       );
       fdbSource = pkgs.lib.fileset.toSource {
@@ -340,11 +340,12 @@
       };
 
       # .#tidepool-fire — the MMO server challenge's game (Tidepool) as a FoundationDB layer of single-threaded Flow
-      # processes (design/tidepool-fire/PLAN.md), built apart from the tree against .#fdb-runtime.
+      # processes, built apart from the tree against .#fdb-runtime. Source now lives at ./layers/tidecaller;
+      # this path tracks the tidecaller tree as its sources are lifted into sibling FDB layers.
       tidepoolFire = pkgs.stdenv.mkDerivation {
         pname = "tidepool-fire";
         version = "0.1.0";
-        src = ./tidepool-fire;
+        src = ./layers/tidecaller;
         nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
         buildInputs = [ self.packages.${system}.fdb-runtime ];
       };
