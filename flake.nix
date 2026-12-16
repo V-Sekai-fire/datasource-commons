@@ -904,6 +904,19 @@ EOF
         ];
       };
 
+      # nix develop .#morton-lean — elan (Lean toolchain, pinned by layers/morton/lean/lean-toolchain) and
+      # git for lake's dependency fetch. .github/workflows/morton-regen.yml runs the Morton Lean specs
+      # through it to regenerate the committed C (morton2d_gen/scan_run_gen/row_gen) and fails on drift from
+      # the spec. elan and lake download the toolchain and the mathlib/TrustLean closure at run time; CI
+      # caches ~/.elan and the lake build across runs, so a warm run downloads nothing.
+      mortonLeanShell = pkgs.mkShell {
+        name = "morton-lean";
+        packages = [
+          pkgs.elan
+          pkgs.git
+        ];
+      };
+
       # clang-tidy's job (.github/workflows/tidy.yml): configures the tree with clang 21 for a compile database
       # and runs clang-tidy 21 on the changed files. gRPC/protobuf and a JDK let configure generate the .pb.h
       # headers and the Java binding targets that the database refers to.
@@ -1069,6 +1082,7 @@ EOF
         default = devShell;
         format = formatShell;
         tidy = tidyShell;
+        morton-lean = mortonLeanShell;
       };
 
       # hidamaPaths as paths relative to the root, for .github/scripts/check_library_leaves_out_hidama.py.
