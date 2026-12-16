@@ -52,4 +52,4 @@ timeout 120 python3 web/browser_gate.py "$SHOT"; GRC=$?
 echo "BROWSER: rc=$GRC stats=$(curl -s http://127.0.0.1:8787/stats 2>/dev/null)"
 kill $BR $SRV2 2>/dev/null; pkill -9 -f tidepool_server 2>/dev/null; wait 2>/dev/null
 
-if [ "$BOTRC" = 0 ] && [ -z "$SEV" ] && [ "$GRC" = 0 ]; then echo "LIFT_GATE_PASS"; else echo "LIFT_GATE_FAIL"; fi
+if [ "$BOTRC" = 0 ] && [ -z "$SEV" ] && [ "$GRC" = 0 ]; then echo "LIFT_GATE_PASS"; else echo "LIFT_GATE_FAIL"; exit 1; fi
