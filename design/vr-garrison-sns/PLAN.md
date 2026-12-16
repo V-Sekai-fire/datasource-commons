@@ -1,19 +1,26 @@
-# A3 — VR Garrison SNS: a co-op dungeon crawl whose engine runs inside FoundationDB
+# A3 — VR Garrison SNS: a 3D VR world you build in together, on FoundationDB
 
 **Owner:** iFire · **Planned:** 2026-12-15 · **Format:** A3 one-pager
 
 ## 1. Background
 
-VR Garrison SNS is a co-op physics-melee dungeon crawler built on this repo — the V-Sekai FoundationDB
-8.0 fork, whose additive "layers" are RISC-V guests and engines driven as FDB workloads and as the
-**netphysd** cube authority. The game design follows a strict priority — **Pixel Dungeon VR > garrison >
-VR Garrison SNS**, the earlier winning on conflict: Pixel Dungeon VR's physics-melee co-op gameplay is
-primary; garrison's `DESIGN.md` supplies the architecture (one world, the six primitives
-MOVE/USE/LAYER/SCULPT/COMMAND/TRAIN, a server-AI Host, POI/roles/strata, and the visibility rule) where it
-does not contradict; VR Garrison SNS adds the name and the specifics. The world is internally 3D (SO3,
-int64-µm frames); the public face is HTTP to a browser. The repo is a full-stack monorepo — `engine/`
-(Godot 4.8, read-only), `client/`, `guests/{avbd,lean}`, `hidama-design/`, `tools/cua-driver`, all vendored
-with git-subrepo; CI skips the vendored trees.
+VR Garrison SNS is a **3D VR social play-space on netphysd/GuestRV where players build in one shared,
+persistent world and share what they make** — built on this repo, the V-Sekai FoundationDB 8.0 fork, whose
+additive "layers" are RISC-V guests and engines driven as FDB workloads and as the **netphysd** cube
+authority. The design has two pillars: **in-world building** (primary) and **social co-presence**
+(secondary). Pixel Dungeon VR and garrison's `DESIGN.md` supply mechanics — one world, the six verbs
+MOVE/USE/LAYER/**SCULPT (build)**/COMMAND/TRAIN, social roles, POI/strata, and the visibility rule — where
+they serve those pillars; combat is an optional later mode. The world is internally 3D (SO3, int64-µm
+frames); the public face is HTTP to a browser. The repo is a full-stack monorepo — `engine/` (Godot 4.8,
+read-only), `client/`, `guests/{avbd,lean}`, `hidama-design/`, `tools/cua-driver`, all vendored with
+git-subrepo; CI skips the vendored trees.
+
+**Design ethos (RISC-V).** One chance to build it, so **minimize primitives, maximize use-cases**: every
+mechanic composes from a small orthogonal set, never a new subsystem. The set — the GuestRV ECALL ABI (a few
+ops), the six garrison verbs (SCULPT central), **one content primitive** (OCI/casync content-addressing for
+assets, the engine image and motion loops alike), and **one motion primitive** (looped keyframes on a basis).
+Building and social presence are the use-cases; combat composes from physics and the verbs, not a bespoke
+system.
 
 ## 2. Current condition
 
@@ -31,13 +38,14 @@ with git-subrepo; CI skips the vendored trees.
 
 ## 3. Target
 
-The Godot engine runs **as a GuestRV guest**, not a host process: its entire working state lives in the FDB
-Tuple layer, so a running instance is resumable on any node from tuple data alone. The point is **live
-migration** — moving a running guest between nodes — not save-games. The mechanism is **stateless re-step**
-(the netphysd model): each tick reads its state from FDB, advances, writes it back and commits, and the VM
-between ticks is disposable, so a fresh interpreter on another node continues bit-identically with no
-VM-memory serialization. The end is a playable co-op dungeon crawl a human — and, in a flat window,
-CUA-driver — plays in a browser.
+A **3D VR world many people share**: what a player builds with the meshing pen is committed to the **one
+world — single-shard, nothing localized — and seen by everyone**, saved and shared. The enabling mechanism is
+the Godot engine running **as a GuestRV guest** rather than a host process, its entire working state in the
+FDB Tuple layer, so a running instance is resumable on any node from tuple data alone. That is **stateless
+re-step** (the netphysd model): each tick reads its state from FDB, advances, writes it back and commits, the
+VM between ticks disposable, so a fresh interpreter on another node continues bit-identically with no
+VM-memory serialization — which is what lets one shared world live-migrate and scale across cores and nodes.
+The capacity target is **linear per-core entity capacity at bounded density** (§4).
 
 ## 4. Analysis
 
@@ -63,29 +71,48 @@ The Tuple keys reuse FDB's byte format in-guest (byte-identical to `FlowRVStore.
 op 30/31 already carry arbitrary Tuple byte keys, so a dedicated `StoreTuple` ECALL is a later nicety, not a
 blocker.
 
+**Scaling (per core, one shared world).** A tick costs `step(owned) + AOI(owned × neighbours-in-radius) +
+halo-read(the AOI-width shell of neighbouring tiles) + commit(changed owned)`. At fixed density δ and AOI
+radius r the neighbours in radius ≈ δ·(4/3)πr³ (3D) are constant, so cost ≈ `owned × c(δ)`: **linear in owned
+entities, and linear in cores when cores are added with world** (tile side L and density fixed) — the scrappy
+single-machine regime. Where it stops being linear, say so: subdividing a _fixed_ world grows the halo as a
+surface term ≈ 6r/L (sub-linear as tiles shrink); rising density makes c(δ) ∝ δr³ (super-linear in N); a
+hotspot pins one tile to one core; the cross-core per-tick barrier lets the slowest core gate the rest. The
+levers are big tiles relative to r, bounded per-tile density, and a cheap per-entity cost — the last being
+**looped keyframes on a basis**: motion as coefficients over a fixed temporal basis plus looped segments, so
+a quiet entity (idle, drift, a built static object) commits **nothing** per tick (server and viewers
+extrapolate from its last keyframe) and a keyframe commits only on a **delta**. That turns per-tick work from
+O(entities) into **O(delta)** — the temporal analog of casync (a motion loop is a content blob on the same
+OCI/casync face), a generalization of netphysd's silent-island digest-only tick — and ships only if its
+extrapolation satisfies the vis-check bit-exactly.
+
 ## 5. Countermeasures (locked decisions)
 
 - **Platform.** The base is this repo's **netphysd** (Morton order, leases, zones; `fz` is the internal
   transport); the glue is FDB **Flow** (C++20 coroutines). Game-logic guests are **Lean4 MicroC** (proved in
-  Lean, emitted to C, no Lean runtime); the physics guest is **AVBD** (`interactor-avbd-guest`, rv64gc).
-  Every guest ELF the system runs is published as a **pinned GitHub release** of its source repo and
-  consumed sha-checked — the drive travels, so the release is the durable artifact.
+  Lean, emitted to C, no Lean runtime); the physics guest is **AVBD** (`interactor-avbd-guest`, rv64gc) for
+  **interactability — grab/drag, holds, and meshing-pen manipulation**. Every guest ELF the system runs is
+  published as a **pinned GitHub release** of its source repo and consumed sha-checked — the drive travels,
+  so the release is the durable artifact.
 - **GuestRV host surface.** The interpreter (today's FlowRV interpreter, the GuestRV rename pending) exposes
   an ECALL ABI including the Tuple layer. **No Godot runs as a host process**: Godot lives only as
-  godot-sandbox guest ELFs on GuestRV and as offline asset authoring (Godot-CSG with the UV/skinning patch,
-  `garment-dress`, `poseswap`), never on the runtime host. VRM assets keep **MToon** (no PBR bake); colours
-  are validated in **OKLab** through a runnable checker, not by eye.
-- **Order of work (Gall's Law).** Evolve from the running seed, one small change at a time, with
-  **CUA-driver playing the vertical slice** as the acceptance at every step. Scope to one core mechanic plus
-  one hook; cut under pressure.
-- **Gates.** The **BUGGIFY determinism gate** (two same-seed runs, bit-identical `Unseed`, no `SevError`)
-  guards every simulator change; a **vis-check differential** (host AOI against a reference oracle, 150
-  enter / 155 leave hysteresis, under-layer peers included, with planted controls that must fail) guards the
-  who-sees-whom rule that the cube demo got wrong. The nix devShell is the build gate; CI runs format, tidy
-  and netphys over the non-vendored tree.
-- **Content face.** Content and assets ride the engine-guest envelope: heroes, weapons and scenes are
-  **OCI/ORAS artifacts** whose blobs are **casync content-addressed chunks** (the in-tree `FdbChunkStore`),
-  served over HTTP/3 — the same packaging and block-level dedup the engine guest uses, not a separate stack.
+  godot-sandbox guest ELFs on GuestRV and as offline asset authoring (Godot-CSG with the UV/skinning patch —
+  the meshing-pen tech — plus `garment-dress`, `poseswap`), never on the runtime host. VRM assets keep
+  **MToon** (no PBR bake); colours are validated in **OKLab** through a runnable checker, not by eye.
+- **Social co-presence.** The secondary pillar: avatar presence in the shared world, voice, emotes, social
+  roles (garrison's roles/strata), and teleport-to-friends — being with people and doing things together,
+  not a mode.
+- **Gates.** The **vis checker is first-class** — who-sees-whom is the correctness property of a social world
+  and the "nothing localized" promise. It is the host AOI against a reference oracle (150 enter / 155 leave
+  hysteresis, under-layer peers included), modelled on tidepool-fire's exhaustive GOLD
+  every-player-sees-every-required-player check with planted controls that must fail, and it also gates the
+  motion basis (looped-keyframe extrapolation ships only if the vis-check passes bit-exactly). The **BUGGIFY
+  determinism gate** (two same-seed runs, bit-identical `Unseed`, no `SevError`) guards every simulator
+  change; the nix devShell is the build gate; CI runs format, tidy and netphys over the non-vendored tree.
+- **Content, save & share.** Assets and player creations ride the engine-guest envelope: a hero, a scene, a
+  built structure is an **OCI/ORAS artifact** whose blobs are **casync content-addressed chunks** (the
+  in-tree `FdbChunkStore`), served over HTTP/3 — the same packaging and block-level dedup the engine guest
+  and the motion loops use, not a separate stack. Saving and sharing a creation is publishing its artifact.
 
 **Standing constraints.** Commit, push and attribution rules follow the root `AGENTS.md` (push straight to
 `main`; author and committer `K. S. Ernest (iFire) Lee <fire@users.noreply.github.com>`; no AI attribution).
@@ -96,21 +123,21 @@ nothing the work needs lives only off the travelling `/mnt/fire` drive.
 ## 6. Plan (standard work: one change to the running game, re-played by CUA)
 
 1. **The main-loop slice** (done): the migratable tick kernel above, BUGGIFY-gated.
-2. **Avatar MOVE** reads as a player move — the seed's cube becomes a built VRM/MToon hero (Godot-CSG +
-   `garment-dress`/`poseswap`, authored offline), flat 3D.
-3. **One server-AI Host unit** appears and advances — and the **vis-check differential lands here**, early,
-   since visibility is the thing the cube demo got wrong.
-4. **One physics-melee hit** (hit/block/strike) via the AVBD per-tick guest.
-5. **GuestRV ECALL ABI incl. `StoreTuple`** (`getRange`/`clear` on tuple keys), determinism-gated, and the
+2. **Build in world with the meshing pen** — place and mesh a Godot-CSG primitive committed to the one shared
+   world (SCULPT). The core mechanic, flat 3D.
+3. **What you build is seen by everyone** — the vis-check differential plus the shared-world read path, so no
+   item is localized; the first-class vis checker lands here, early.
+4. **Save & share a creation** — publish a build as an OCI/casync artifact and load another player's.
+5. **Social co-presence** — avatar presence, voice and emotes, social roles, and teleport-to-friends.
+6. **Looped keyframes on a basis** — the per-entity-cost lever (O(delta) commits and fanout), measured
+   per-core on the desk; its extrapolation gated bit-exactly by the vis checker.
+7. **GuestRV ECALL ABI incl. `StoreTuple`** (`getRange`/`clear` on tuple keys), determinism-gated, and the
    **FlowRV→GuestRV rename** across the fork — each hidama toml's `Unseed` recorded just before, so the
    rename is proven bit-identical.
-6. **AVBD as the resident physics guest** (bodies, joints, holds) driving combat.
-7. **Keyframe-interpolation scaling** on netphysd (O(delta) commits, lightcone halo, commit/step overlap) —
-   the measured-not-live scaling number over the HTTP edge.
-8. **Content layer:** heroes/weapons/scenes built from the art allowlist as OCI/ORAS artifacts over casync
-   blocks (`FdbChunkStore`, `contrib/fz`), driven into FDB by GuestRV guest ELFs.
-9. **The rest of the garrison loop** (USE/SCULPT/COMMAND/TRAIN, roles, POI, strata locks) and, last,
-   **WebXR plus a headset** — a human playtest, since CUA wears none.
+8. **Optional combat mode** — physics-melee via the AVBD guest, with any AI-Host / horde / squad content, as
+   one activity among many rather than the spine.
+9. **The rest of the garrison loop** (USE/COMMAND/TRAIN, POI, strata locks) and, last, **WebXR plus a
+   headset** — a human playtest, since CUA wears none.
 
 Each item lands only when the CUA play-through still passes, with its planted no-op control, and — where it
 touches the simulator — BUGGIFY-green.
@@ -126,9 +153,10 @@ touches the simulator — BUGGIFY-green.
   `client/` transport wrapper calls a WebTransport API the engine class may not expose, and the QUIC path to
   a deployed authority is unproven — resolve by a runtime connect, then by rewriting the wrapper to the
   engine's real API or adding that API to the engine.
-- **Open — scale and cost.** The "22,000 players" figure and the Rust-harness port live in
-  [`design/tidepool-fire`](../tidepool-fire/PLAN.md); the content HTTP edge and a cheap-VPS scaling
-  measurement are backlog, cost-incurring and confirmed at the point of use.
+- **Scale — two concerns, kept apart.** The "22,000 bots over UDP" challenge figure and the Rust-harness port
+  live in [`design/tidepool-fire`](../tidepool-fire/PLAN.md); VR Garrison SNS owns the **one-shared-world
+  per-core entity-capacity** model (§4), measured per-core on the desk. The content HTTP edge and a cheap-VPS
+  run are backlog, cost-incurring and confirmed at the point of use.
 - **Honest scope.** The near-term goal is one running slice the operator can watch played; the backlog is
-  multi-PR; any scaling number is a desk-loopback measurement plus a modelled projection, not a live cloud
-  run. XR/VR is last and needs a human, not CUA.
+  multi-PR; any capacity number is a desk measurement plus a modelled projection, not a live cloud run.
+  XR/VR is last and needs a human, not CUA.
