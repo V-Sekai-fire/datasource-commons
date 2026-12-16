@@ -1,5 +1,5 @@
 #include "core.hpp"
-#include "json.hpp"
+#include "../../json/json.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
