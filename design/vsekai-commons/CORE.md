@@ -23,8 +23,8 @@ This is my chance to build it, so the ethos is **minimize primitives, maximize u
 mechanic composes from a small orthogonal set, never a new subsystem. A fixed core is also the only thing the
 gate can judge — the gate can tell "correct" from "wrong" only where "correct" is pinned, and runs are only
 comparable when every build does the same base amount of work. So the core fixes exactly the things that make
-this hard — one un-split world, who-sees-whom, a fair committed action, deterministic re-step — and nothing
-else. The set, closed and append-only:
+this hard — one un-split world, a moving crowd, who-sees-whom, a fair committed action, deterministic re-step
+— and nothing else. The set, closed and append-only:
 
 - **One computational IR — RISC-V** (`rv64imac`), reached through the GuestRV ECALL ABI. Behaviour authored in
   C, in Lean4 MicroC, or as a glTF **`KHR_interactivity`** graph **decoded into RISC-V** all lower to this one
@@ -39,6 +39,13 @@ else. The set, closed and append-only:
 
 Building and social presence are the use-cases; combat composes from the physics guest and the verbs, not a
 bespoke system.
+
+**The party** is the one mechanic the core itself schedules: a seeded point that converges the crowd,
+moving on a fixed cadence so the hot island changes through a session. The product decides what it means — a
+concert, a premiere, a build jam — but crowding it is what makes the problem hard, and the seeded path
+([`core.json`](core.json) `event`) is what lets CUA converge on it and the gate stay deterministic. It is
+announced as a `command` (packet class 128), not a new primitive. This is the moving crowd the concentric
+halos and the migration path exist to survive ([Capacity and passing](#capacity-and-passing)).
 
 ## The world
 
@@ -182,8 +189,8 @@ entities), so reach to the ±61 AU frame edge is a bounded additive term, not a 
 [What every player sees](#what-every-player-sees)).
 
 **Where it stops being linear**, honestly: subdividing a _fixed_ world grows the halo as a surface term
-≈ 6r/L (sub-linear as tiles shrink); rising density makes c(δ) ∝ δr³ (super-linear in N); a hotspot pins one
-tile to one core; the cross-core per-tick barrier lets the slowest core gate the rest. The levers are **big
+≈ 6r/L (sub-linear as tiles shrink); rising density makes c(δ) ∝ δr³ (super-linear in N); the party ([Why there's a core at all](#why-theres-a-core-at-all))
+pins one tile to one core; the cross-core per-tick barrier lets the slowest core gate the rest. The levers are **big
 tiles relative to r, bounded per-tile density, and a cheap per-entity cost** — the last being the one
 `loop × keyframes × basis` primitive ([looped keyframes](#design-notes)), which drops a quiet entity's
 per-tick work to `O(delta)`.
