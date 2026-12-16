@@ -1,10 +1,10 @@
-# A3 — VR Garrison SNS: a 3D VR world you build in together, on FoundationDB
+# A3 — V-Sekai Commons: a 3D VR world you build in together, on FoundationDB
 
 **Owner:** iFire · **Planned:** 2026-12-15 · **Format:** A3 one-pager
 
 ## 1. Background
 
-VR Garrison SNS is a **3D VR social play-space on netphysd/GuestRV where players build in one shared,
+V-Sekai Commons is a **3D VR social play-space on netphysd/GuestRV where players build in one shared,
 persistent world and share what they make** — built on this repo, the V-Sekai FoundationDB 8.0 fork, whose
 additive "layers" are RISC-V guests and engines driven as FDB workloads and as the **netphysd** cube
 authority. The design has two pillars: **in-world building** (primary) and **social co-presence**
@@ -116,7 +116,7 @@ extrapolation satisfies the vis-check bit-exactly.
 
 **Standing constraints.** Commit, push and attribution rules follow the root `AGENTS.md` (push straight to
 `main`; author and committer `K. S. Ernest (iFire) Lee <fire@users.noreply.github.com>`; no AI attribution).
-VR-Garrison-specific: work lands in the monorepo root tree, never inside `engine/` (the read-only vendored
+Commons-specific: work lands in the monorepo root tree, never inside `engine/` (the read-only vendored
 Godot — never `git subrepo push` to it); a preflight failure under agent supervision stops for the operator;
 nothing the work needs lives only off the travelling `/mnt/fire` drive.
 
@@ -154,7 +154,7 @@ touches the simulator — BUGGIFY-green.
   a deployed authority is unproven — resolve by a runtime connect, then by rewriting the wrapper to the
   engine's real API or adding that API to the engine.
 - **Scale — two concerns, kept apart.** The "22,000 bots over UDP" challenge figure and the Rust-harness port
-  belong to the separate `tidepool-fire` MMO-challenge entry; VR Garrison SNS owns the **one-shared-world
+  belong to the separate `tidepool-fire` MMO-challenge entry; V-Sekai Commons owns the **one-shared-world
   per-core entity-capacity** model (§4), measured per-core on the desk. The content HTTP edge and a cheap-VPS
   run are backlog, cost-incurring and confirmed at the point of use.
 - **Honest scope.** The near-term goal is one running slice the operator can watch played; the backlog is
