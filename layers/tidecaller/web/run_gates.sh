@@ -29,8 +29,11 @@ fi
 
 cd "$TC" || exit 2
 
+# The server now speaks to a real FDB cluster; GATE_CLUSTER_FILE names it (unset -> server default).
+CF=(); [ -n "${GATE_CLUSTER_FILE:-}" ] && CF=(--cluster-file "$GATE_CLUSTER_FILE")
+
 # referee gate
-"$BUILD/tidepool_server" --port 7000 --ports 16 --seed 1 --data data --terrain terrain.txt --trace-directory "$TR/g/srv" >"$TR/g/srv.log" 2>&1 &
+"$BUILD/tidepool_server" "${CF[@]}" --port 7000 --ports 16 --seed 1 --data data --terrain terrain.txt --trace-directory "$TR/g/srv" >"$TR/g/srv.log" 2>&1 &
 SRV=$!; sleep 3
 kill -0 $SRV 2>/dev/null || { echo "REFEREE: server died"; tail "$TR/g/srv.log"; echo "LIFT_GATE_FAIL"; exit 1; }
 timeout 60 "$BUILD/tidepool_bot" --host 127.0.0.1 --port 7000 --ports 16 --count 100 --secs 20 --seed 1 --data data --terrain terrain.txt --trace-directory "$TR/g/bot" >"$TR/g/bot.log" 2>&1
@@ -40,7 +43,7 @@ SEV=$(grep -lE 'Severity="40"' "$TR"/g/bot/trace.*.xml "$TR"/g/srv/trace.*.xml 2
 echo "REFEREE: exit=$BOTRC sev_error=${SEV:-none}"
 
 # real-browser gate
-"$BUILD/tidepool_server" --port 7000 --ports 16 --seed 1 --data data --terrain terrain.txt --trace-directory "$TR/g/srv2" >"$TR/g/srv2.log" 2>&1 &
+"$BUILD/tidepool_server" "${CF[@]}" --port 7000 --ports 16 --seed 1 --data data --terrain terrain.txt --trace-directory "$TR/g/srv2" >"$TR/g/srv2.log" 2>&1 &
 SRV2=$!; sleep 3
 kill -0 $SRV2 2>/dev/null || { echo "BROWSER: server died"; echo "LIFT_GATE_FAIL"; exit 1; }
 python3 web/serve.py --http-port 8787 --udp-port 7000 >"$TR/g/serve.log" 2>&1 &
