@@ -2,7 +2,7 @@
 // rows kept in FoundationDB (fdb_layer.hpp). One tick: handle messages as they
 // arrive, simulate, grid, commit the tick's rows, then fan out frames.
 #pragma once
-#include "core.hpp"
+#include "../../tidecore/core.hpp"
 #include "fdb_layer.hpp"
 #include "../../morton/morton_tree.hpp"
 #include "tidepool.hpp"
