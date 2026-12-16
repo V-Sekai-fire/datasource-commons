@@ -64,6 +64,26 @@ the clock, like all state, lives in FDB.
   number after re-step.
 - Small: the value is an integer committed in the tick-commit transaction that already exists.
 
+## 5048 — the phase clock under extrapolation, sleep, and late ticks
+
+Surfaced by re-reading CORE.md and PROTOCOL.md against 5041 and 5047. CORE.md makes a looped entity quiet: the
+authority commits nothing per tick, and viewers extrapolate the loop from its last keyframe, bit-exactly
+against the vis-check. PROTOCOL.md says a silent island ticks once a second and a late tick is never made up.
+So φ cannot be the count of executed or committed ticks: that count stalls when the island sleeps or falls
+behind, and the viewer's loop would drift from the authority's, breaking the bit-exact extrapolation and the
+"a loop is quiet" optimization. φ has to advance so that a looped entity keeps playing while quiet, a late or
+skipped tick is not double-counted, and a re-stepped node recomputes the same φ — which the step count alone
+does not give. This reframes 5041 and 5047: the committed value is a phase anchor (the keyframe's tick), and φ
+advances by nominal elapsed 64 Hz ticks from it, computed identically by the viewer and the authority.
+
+- Determinism of the anchor-plus-elapsed computation reuses 5040's fixed-point discipline; if the elapsed
+  count derives from a wall-clock base (the HLC), the HLC-to-tick conversion must be the same fixed-point rule
+  on both sides, which is the determinism hazard 5040 measures.
+- Planted control: a φ computed from the executed or committed tick count must drift from the viewer's
+  extrapolation when the island sleeps or a tick runs late.
+- Feeds 5043 (the resume proof needs the settled clock) and narrows 5047 to the anchor, not a free-running
+  counter.
+
 ---
 
 ## Settled, no spike needed
@@ -74,8 +94,13 @@ the clock, like all state, lives in FDB.
 
 ## Fixed point
 
-Expanding each spike's own follow-ups reaches a fixed point: 5043 depends on 5044 and 5047; 5044 is a decision
-over an op the FlowRV interpreter already implements; 5045 and 5047 are self-contained; 5046 spawns only a
-conditional alignment follow-up. 5047 is the one spike this expansion added, and it spawns nothing further. A
-further pass adds no spike, so this backlog is closed, and a new entry appears only when a spike's result opens
-something the design did not foresee.
+The first expansion claimed closure at 5047. A second reading of the commit model against 5041 reopened it and
+added 5048, the phase clock under extrapolation, sleep, and late ticks. 5048 reframes 5041 and 5047 and feeds
+5043, and its determinism reuses 5040's discipline rather than spawning a new determinism spike, so this pass
+adds only 5048 and then restabilizes: 5043 depends on 5044, 5047, and 5048; 5044 is a decision over an op the
+FlowRV interpreter already implements; 5045 is self-contained; 5046 spawns only a conditional alignment
+follow-up.
+
+This "fixed point" is a design-review judgment, not a proof: it holds only as far as the review saw. 5048 was
+exactly the kind of reopening the design did not foresee, and a spike's result may surface another. The
+honest claim is that nothing further is visible from here, not that nothing remains.

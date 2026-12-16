@@ -170,8 +170,10 @@ of its own: it rides the same primitive, the same commit (op 32), and the same c
 `[dt, t]`, where `t` is seconds since start and `dt = 1/64`. The phase clock is the monotone tick number, the
 step count, not the HLC, whose stamp difference is not a tick count; the guest recovers the tick number and
 computes φ = `frac(tick / period_ticks + p)` in fixed-point ([GEOMETRY.md](GEOMETRY.md)). Two items are open:
-the host must source the step count from the committed tick so a re-stepped guest recomputes the same φ, and
-the resident tick hypercall is not yet in the op table above. The closed-world discipline holds.
+how the phase clock advances so a looped entity keeps playing while quiet, a late or skipped tick is not
+double-counted, and a re-stepped guest recomputes the same φ — the executed-tick count alone does not do this
+(spike 5048) — and the resident tick hypercall is not yet in the op table above. The closed-world discipline
+holds.
 
 ---
 
