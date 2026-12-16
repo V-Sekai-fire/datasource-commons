@@ -196,18 +196,6 @@
         postPatch = old.postPatch + withoutHidamaPostPatch;
       });
 
-      # .#fdbcli: the same build over the hidama-free source, to the `fdbcli` binary that sidecar checks run.
-      fdbcliDrv = fdb.overrideAttrs (old: {
-        pname = "foundationdb-vsekai-fdbcli";
-        ninjaFlags = [ "fdbcli" ];
-        installPhase = ''
-          runHook preInstall
-          mkdir -p "$out/bin"
-          cp "$(find . -name fdbcli -type f -executable | head -1)" "$out/bin/fdbcli"
-          runHook postInstall
-        '';
-      });
-
       # The simulation server: the same from-scratch 8.0 derivation, but built to the `fdbserver` binary
       # (which compiles the FlowRVStore/RelEngine/HidamaWt/fz workloads) so the BUGGIFY determinism gate
       # can run `fdbserver -r simulation -b on`. ROCKSDB stays off — simulation uses the memory/ssd
@@ -219,6 +207,24 @@
           runHook preInstall
           mkdir -p "$out/bin"
           cp "$(find . -name fdbserver -type f -executable | head -1)" "$out/bin/fdbserver"
+          runHook postInstall
+        '';
+      });
+
+      # The shipped server and CLI together, from one compile of the tree. fdbserver and fdbcli share flow,
+      # fdbrpc and fdbclient byte-for-byte (hidama only touches fdbserver/workloads and contrib/fz, which the
+      # fdbcli target never compiles), so building them as two derivations recompiled that ~1000-TU tree
+      # twice. One ninja invocation builds both. fdbserver still compiles the FlowRV/hidama workloads for the
+      # determinism gate; fdbcli links none of that, so its binary matches a hidama-free build -- it only now
+      # shares this source, so a hidama edit rebuilds it too (fdbcli is not on libfdb_c's cache-stable path).
+      fdbToolsDrv = fdbTree.overrideAttrs (old: {
+        pname = "foundationdb-vsekai-fdbtools";
+        ninjaFlags = [ "fdbserver" "fdbcli" ];
+        installPhase = ''
+          runHook preInstall
+          mkdir -p "$out/bin"
+          cp "$(find . -name fdbserver -type f -executable | head -1)" "$out/bin/fdbserver"
+          cp "$(find . -name fdbcli -type f -executable | head -1)" "$out/bin/fdbcli"
           runHook postInstall
         '';
       });
@@ -1029,8 +1035,11 @@ EOF
         default = fdb;
         foundationdb = fdb;
         libfdb_c = fdb;
-        fdbserver = fdbserverDrv;
-        fdbcli = fdbcliDrv;
+        # Both come from the single combined build (bin/fdbserver + bin/fdbcli), so asking for the pair
+        # compiles the shared tree once.
+        fdb-tools = fdbToolsDrv;
+        fdbserver = fdbToolsDrv;
+        fdbcli = fdbToolsDrv;
         fdb-runtime = fdbRuntime;
         fdb-runtime-asan = fdbRuntimeAsan;
         fdb-runtime-probe = fdbRuntimeProbe;
@@ -1072,7 +1081,7 @@ EOF
         # the fdbserver primitive.
         sealNetphysd = pkgs.runCommand "seal-netphysd" { } ''
           if ${pkgs.nix}/bin/nix --extra-experimental-features nix-command why-depends \
-               ${netphysdDrv} ${fdbserverDrv} 2>/dev/null | grep -q .; then
+               ${netphysdDrv} ${fdbToolsDrv} 2>/dev/null | grep -q .; then
             echo "SEAL BROKEN: netphysd depends on fdbserver"; exit 1
           fi
           # The .#netphysd / .#libnetphys closures must exclude flow / fdbclient internals.
