@@ -1,0 +1,106 @@
+cff-version: 1.2.0
+message: "If you cite the V-Sekai Commons design, please use this metadata."
+title: "V-Sekai Commons"
+abstract: >-
+  A build-and-share social world on a closed core: one shared, un-split 3D
+  world on a FoundationDB authority, with a closed computational IR (RISC-V
+  via the GuestRV ECALL ABI) and a closed geometric IR (CSG / SDF / Slug plus
+  the one factored primitive loop x keyframes x basis). The 100-byte entity
+  packet is the wire, the party is the seeded swarm event, and a
+  demand-validated content lifecycle (the Like as its give-only signal) funds
+  it. Design docs mirroring the tidepool-fire file set, plus a geometric IR.
+type: software
+version: "1.0.0-draft"
+date-released: 2026-12-15
+authors:
+  - family-names: Lee
+    given-names: "K. S. Ernest"
+    alias: iFire
+    email: fire@users.noreply.github.com
+  - name: V-Sekai
+license: Apache-2.0
+repository-code: "https://github.com/V-Sekai-fire/datasource-foundationdb-layers"
+url: "https://github.com/V-Sekai-fire/datasource-foundationdb-layers/tree/main/design/vsekai-commons"
+keywords:
+  - metaverse
+  - FoundationDB
+  - RISC-V
+  - glTF
+  - deterministic-simulation
+  - content-addressing
+references:
+  - type: software
+    title: contract-entity-packet
+    abstract: "The Lean 4 source of truth for the 100-byte entity packet (EntityPacket/Codec.lean), golden-tested; its emitted C header is vendored into the fork."
+    authors:
+      - name: V-Sekai
+    repository-code: "https://github.com/V-Sekai-fire/contract-entity-packet"
+    license: MIT
+  - type: software
+    title: "Slug algorithm"
+    abstract: "Direct GPU rendering of signed Bezier outlines, used for V-Sekai Commons' resolution-independent 2D geometry; patent US 10,373,352 dedicated to the public domain."
+    authors:
+      - family-names: Lengyel
+        given-names: Eric
+    url: "https://sluglibrary.com/"
+notes: |-
+  Sources and verification (this file replaces the former PROVENANCE.md).
+
+  These are first-party V-Sekai design docs, written here, not a byte-for-byte
+  vendored upstream like the sibling tidepool-fire's competition rules. There is
+  no committed oracle to drift from: the authority is the running gate, not a
+  pinned text. The one external dependency is the wire, cited above
+  (contract-entity-packet, MIT); the docs summarise that contract and cite it
+  for byte-exactness rather than restating it.
+
+  Sources:
+  - The hidama design, specs and spikes: V-Sekai-fire/hidama-netphysd under
+    hidama-fdb/ (the archived V-Sekai-fire/hidama-fdb predates it); RFD serials
+    in hidama-fdb/docs/rfd/SERIALS.md.
+  - The engine code is this fork: the FlowRV/GuestRV interpreter and the hidama
+    engine (fdbserver/workloads/FlowRVStore.cpp, RelEngine.{h,cpp}), and netphysd
+    (fdbserver/netphys/), the cube authority these docs build on.
+  - The cube sandbox page: V-Sekai-fire/hidama-cube-sandbox.
+  - The wire contract: V-Sekai-fire/contract-entity-packet (the 100-byte entity
+    packet, EntityPacket/Codec.lean, golden-tested; its emitted
+    xr_grid_entity_packet.h is vendored into the fork).
+  Keep these docs in step with the engine when the ABI or the relational model
+  changes, and with contract-entity-packet when the wire changes (AGENTS.md).
+
+  Files (each holds a description, not a byte oracle; the set mirrors
+  tidepool-fire section-for-section, plus GEOMETRY.md, which has no counterpart):
+  - CORE.md     - the core contract: the one shared world, the vis-check, the
+                  ECALL ABI, SCULPT, the party, the migration path, the rules.
+  - PRD.md      - the product: the build-and-share world, the machine and
+                  platform, the gate, how it wins, the content lifecycle.
+  - PROTOCOL.md - the three closed wire contracts: the GuestRV ECALL ABI, the
+                  entity packet, and the content face.
+  - GEOMETRY.md - the geometric IR: CSG/SDF/Slug + loop x keyframes x basis, as
+                  the glTF extension VSEKAI_geometry_csg_sdf.
+  - core.json   - the numbers CORE.md fixes, that the gate / CUA / netphys check.
+  - CITATION.cff - this file.
+
+  Licence: first-party V-Sekai docs under design/, under the FoundationDB fork's
+  Apache-2.0 convention, edited freely as the design moves. The wire contract
+  they cite is the exception: contract-entity-packet and its emitted header are
+  MIT (a vendored third-party licence).
+
+  Re-verify: there is nothing to re-copy; "re-verify" means re-run the gate,
+  which is what makes the docs' claims true. The gate passes at commit 7605721:
+  across seeds the two same-seed runs give a bit-identical Unseed, node A reports
+  64 and node B 128 with no SevError, and the NO_RESUME control fails as planted.
+
+    # in the nix devShell
+    cmake -G Ninja -S . -B build && ninja -C build fdbserver   # long gcc-16 compile; run as a systemd oneshot
+    clang --target=riscv64 -march=rv64imac -mabi=lp64 -nostdlib -nostartfiles -static \
+      -fuse-ld=lld -O2 guests/godot_mainloop_guest.c -o godot_mainloop_guest.elf
+    # pass = fork-free + bit-identical Unseed across two same-seed runs, no SevError
+    build/bin/fdbserver -r simulation -f fdbserver/workloads/FlowRVStoreGodotMainLoop.toml -s <seed> -b on
+    build/bin/fdbserver -r simulation -f fdbserver/workloads/FlowRVStoreGodotMainLoop.toml -s <seed> -b on
+    # the planted control MUST fail in the same run
+    build/bin/fdbserver -r simulation -f fdbserver/workloads/FlowRVStoreGodotMainLoop-control.toml -s <seed> -b on
+
+  The wire is re-verified separately by its own contract: contract-entity-packet
+  runs lake exe golden_check against packet_golden*.csv, and VERIFY.md keeps the
+  C, Python and engine codecs in agreement. A wire change lands there first, then
+  the emitted header is re-vendored here.
