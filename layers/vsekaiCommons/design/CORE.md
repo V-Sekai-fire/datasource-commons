@@ -63,8 +63,10 @@ halos and the migration path exist to survive ([Capacity and passing](#capacity-
   ticks is disposable. A fresh interpreter on another node continues bit-identically with no VM-memory
   serialization, which is what lets the one world live-migrate and scale across cores and nodes (see
   [The migration path](#the-migration-path)).
-- The world runs at 64 ticks a second. The tick budget is 15.6 ms, and the FDB commit dominates it
-  ([PROTOCOL.md → Ticks](PROTOCOL.md#ticks)).
+- The world targets 64 ticks a second, a 15.6 ms budget. The FDB commit dominates that budget, so the running
+  reference rate is 20 ticks a second (the server's `data/core.json`) and a physics island measures 30 to 40;
+  64 Hz is the target the commit-latency work aims at, and [`core.json`](core.json) here holds that target
+  ([PROTOCOL.md → Ticks](PROTOCOL.md#ticks), [LOCKSTEP.md](LOCKSTEP.md)).
 
 ## Strata and layers
 

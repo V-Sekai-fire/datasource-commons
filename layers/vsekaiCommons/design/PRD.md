@@ -215,7 +215,8 @@ closed contracts (an unlisted op, class, or kind is invalid, and numbering is ap
 
 ## 5. Visibility and tick rules
 
-- Tick rate is 64 Hz, a 15.6 ms budget, with the FDB commit dominating it. There is one counter for the world;
+- Tick rate targets 64 Hz, a 15.6 ms budget; the FDB commit dominates it, so the running rate is 20 Hz and a
+  physics island measures 30 to 40 ([LOCKSTEP.md](LOCKSTEP.md)). There is one counter for the world;
   a tick commits under the owner-key lease and is never made up if late; and a silent world ticks cheaply (a
   digest-only lease renewal about once a second).
 - Visibility is concentric tile-halos (rings of Morton tiles around the viewer, graded on rate and
@@ -311,7 +312,8 @@ combines distinctive craft with frictionless reach:
 
 The authority, how it holds players, is built as if competing, on the fork's netphysd:
 
-- One tick loop at 64 Hz / 15.6 ms, with the FDB commit dominating the budget. Each island (zone) steps its
+- One tick loop targeting 64 Hz / 15.6 ms (running at 20, 30 to 40 measured), the FDB commit dominating the
+  budget. Each island (zone) steps its
   guest, commits changed owned state under its lease, and the next island ticks; a late tick is not made up.
 - Work is split by Morton tiles and islands, not by players. Cores own slices, and each island migrates by
   stateless re-step under its lease ([CORE.md → The migration path](CORE.md#the-migration-path)). Players

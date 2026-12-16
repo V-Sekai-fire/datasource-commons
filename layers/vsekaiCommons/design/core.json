@@ -19,7 +19,7 @@
     "hysteresis": "keep-buffer at each ring boundary, as halo0_keep_m is to halo0_m"
   },
   "event": {
-    "_comment": "The party: the seeded, moving crowd-magnet (CORE.md -> Overview; PRD.md section 2.4). One at a time, in the reachable default stratum. A session-start seed drives splitmix64; every every_ticks the point jumps max_jump_m, reflected margin_m off the region edge, radius radius_m. Deterministic, and announced as a class-128 command. It is the worst case the vis budget and the migration path must survive.",
+    "_comment": "The party: the seeded, moving crowd-magnet (CORE.md -> Overview; PRD.md section 2.4). One at a time, in the reachable default stratum. A session-start seed drives splitmix64; every every_ticks ticks the point jumps max_jump_m, reflected margin_m off the region edge, radius radius_m. Deterministic, and announced as a class-128 command. It is the worst case the vis budget and the migration path must survive.",
     "seed": "revealed at session start",
     "generator": "splitmix64",
     "every_ticks": 3840,
