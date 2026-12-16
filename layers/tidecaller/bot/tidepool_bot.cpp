@@ -24,7 +24,7 @@
 // (from its own TICK_END), so visibility is checked exactly. Results are trace events (TidepoolBotCheck, one per
 // check, and TidepoolBotVerdict); the exit code is 0 when every check passes.
 #include "../server/core.hpp"
-#include "../server/proto.hpp"
+#include "../../wire/proto.hpp"
 
 #include "fdbclient/NativeAPI.h"
 #include "flow/Platform.h"
