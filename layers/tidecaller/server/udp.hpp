@@ -4,7 +4,7 @@
 // segments padded for UDP GSO. A port of Tidepool's crates/server/src/udp.rs,
 // on one thread with epoll over the 16 sockets.
 #pragma once
-#include "proto.hpp"
+#include "../../wire/proto.hpp"
 #include <atomic>
 #include <cstdint>
 #include <deque>

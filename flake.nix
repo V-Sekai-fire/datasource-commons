@@ -345,7 +345,16 @@
       tidepoolFire = pkgs.stdenv.mkDerivation {
         pname = "tidepool-fire";
         version = "0.1.0";
-        src = ./layers/tidecaller;
+        # tidecaller plus the sibling layers its sources now reach into (wire holds proto.hpp, which
+        # server/udp.hpp includes as ../../wire/proto.hpp). Each lift adds the layer it creates here.
+        src = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [
+            ./layers/tidecaller
+            ./layers/wire
+          ];
+        };
+        cmakeDir = "../layers/tidecaller";
         nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
         buildInputs = [ self.packages.${system}.fdb-runtime ];
       };
