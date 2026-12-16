@@ -58,7 +58,7 @@ Key makeKey(const std::string &s) {
 // The whole ("tidepool",) subspace: pack("tidepool") alone, a prefix of every ("tidepool", kind, id) key.
 std::string subspacePrefix() {
 	Tuple tuple;
-	tuple.append(sr("tidepool"));
+	tuple.append(sr("tidepool"), /*utf8=*/true);
 	return tuple.pack().toString();
 }
 
@@ -69,9 +69,13 @@ bool cancelled(const Error &e) {
 } // namespace
 
 std::string tuple_key(const char *kind, int64_t id) {
+	// Text elements are Tuple UTF8 strings (type code 0x02), matching how the Python and other bindings pack a
+	// str, so a sibling layer addressing ("tidepool", kind, id) lands on the same keys. A byte string (0x01)
+	// would sort apart and the layers would silently miss each other. The int64 id element is
+	// binding-independent.
 	Tuple tuple;
-	tuple.append(sr("tidepool"));
-	tuple.append(StringRef(reinterpret_cast<const uint8_t *>(kind), (int)std::strlen(kind)));
+	tuple.append(sr("tidepool"), /*utf8=*/true);
+	tuple.append(StringRef(reinterpret_cast<const uint8_t*>(kind), (int)std::strlen(kind)), /*utf8=*/true);
 	if (id >= 0)
 		tuple.append((int64_t)id);
 	return tuple.pack().toString();
