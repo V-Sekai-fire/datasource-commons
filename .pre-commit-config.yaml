@@ -26,6 +26,7 @@ repos:
           (?x)^(
               (contrib|client|guests|hidama-design|tools|engine)/.*|
               layers/(hidama|use)/.*|
+              layers/morton/.*_gen\.(c|h)|
               flow/include/flow/flow\.h|
               fdbrpc/include/fdbrpc/fdbrpc\.h
           )$
