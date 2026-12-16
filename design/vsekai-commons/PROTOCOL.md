@@ -165,8 +165,13 @@ so a fresh interpreter on another node decodes identical bytes and continues bit
 Behaviour is the `logic` basis of the one `loop × keyframes × basis` primitive ([GEOMETRY.md](GEOMETRY.md)).
 Its keyframes carry a guest that this ABI runs. The front-ends — a glTF `KHR_interactivity` node-graph, C,
 Lean4-MicroC — lower to this one computational IR, not a second behaviour VM. Behaviour is not a content type
-of its own: it rides the same primitive, the same commit (op 32), and the same content face as geometry. The
-closed-world discipline holds.
+of its own: it rides the same primitive, the same commit (op 32), and the same content face as geometry. A
+`logic` guest reuses the logic language's `on tick:` tick relation: each tick the host calls it with the pair
+`[dt, t]`, where `t` is seconds since start and `dt = 1/64`. The phase clock is the monotone tick number, the
+step count, not the HLC, whose stamp difference is not a tick count; the guest recovers the tick number and
+computes φ = `frac(tick / period_ticks + p)` in fixed-point ([GEOMETRY.md](GEOMETRY.md)). Two items are open:
+the host must source the step count from the committed tick so a re-stepped guest recomputes the same φ, and
+the resident tick hypercall is not yet in the op table above. The closed-world discipline holds.
 
 ---
 
@@ -193,8 +198,9 @@ Behaviour is not a kind of its own. It is a `logic`-basis term ([GEOMETRY.md](GE
 or `motion`, carried like any other blob and pinned by content hash. Player-authored logic needs no
 source-repo release.
 
-> Note: One thing is still open — whether the guest is pushed as its own ORAS artifact, the term then holding
-> its digest, or inlined in the build's chunks.
+The guest is an inline content-addressed blob in the `build` or `motion` artifact, and the `logic` term holds
+its SHA-512/256 digest. No `guest` kind is added, since the closed-kinds rule forbids it, and casync
+deduplicates a guest shared across builds regardless of packaging.
 
 ### Fetching and dedup
 

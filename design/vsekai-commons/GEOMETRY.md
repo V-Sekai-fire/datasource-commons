@@ -85,14 +85,21 @@ The loop is a phase, after WalkTheDog. `loop` is a cyclic phase φ, not a frame 
 ([Li, Starke, Ye, and Sorkine-Hornung, SIGGRAPH 2024](https://github.com/PeizhuoLi/walk-the-dog/), building
 on DeepPhase, SIGGRAPH 2022) gives each phase channel a frequency `f` and a start phase `p`. Its angle at tick
 `t` is `2π(f·t + p)`, and the channel reads as `Ψ(A, φ) = A⁰ sin(2πφ) + A¹ cos(2πφ)`. The amplitude
-`A = (A⁰, A¹)` is vector-quantized against a shared codebook. That shared codebook is how WalkTheDog aligns
-motion across different bodies, with no paired data. In the integer world the phase wraps on `[0, 1)` and the
-tick clock drives it: `period_ticks` is the integer period, `p` the start offset, and
-φ = `frac(tick / period_ticks + p)`. The phase and the quantized amplitude codebook are deterministic data.
+`A = (A⁰, A¹)` is quantized with Finite Scalar Quantization (FSQ): each scalar rounds to one of `L` fixed
+levels, so the shared codebook is the implicit `L`-grid, identical on every node and not learned. In the
+integer world the phase wraps on `[0, 1)` and the tick number drives it, the 64 Hz step count, not the HLC:
+`period_ticks` is the integer period, `p` the start offset, and φ = `frac(tick / period_ticks + p)`. The
+phase and the FSQ grid are deterministic data.
 
-> Note: Two things are not yet settled. WalkTheDog reconstructs the pose from the manifold with a learned
-> decoder, so a deterministic decode is open. And how `f`, `p`, and `A` split across this IR's `loop` and
-> `keyframes` is open. The `logic` basis shares this same phase, so what a guest does with φ is open too.
+> Note: The decode is deterministic (spike 5040): FSQ of `A`, then the linear basis signal `Ψ(φ)`, then
+> WalkTheDog's learned decoder `deconvs` (a `Conv1d` and ELU stack) frozen to fixed-point integer, with
+> forward kinematics and skinning as a downstream body stage (`sinew-mocap/solve`, kept as a reference, not
+> the decoder). The `loop` carries `period_ticks` and `p`, and the `keyframes` carry the FSQ codes of `A`. The
+> `logic` basis shares this phase: it reuses the `on tick:` tick relation, called each tick with the `[dt, t]`
+> pair, and computes φ from the tick number ([PROTOCOL.md](PROTOCOL.md), spike 5041). Open: the decode's
+> fidelity — the decoder's trained weights, the choice of `L`, and whether the fixed FSQ grid keeps
+> WalkTheDog's cross-body alignment — and, for the `logic` clock, sourcing the committed tick and its place in
+> the op table.
 
 Point clouds and Gaussian splats add no new primitive. A point cloud is coefficients over a point or impulse
 basis. A splat scene is coefficients over an anisotropic-Gaussian basis. A sum of Gaussians is a smooth
@@ -156,8 +163,9 @@ evaluators and bakers (`adaptive-manifold-sdf-solver`, `taubin-sdf-normalization
 - [`core.json`](core.json) `geometry` — the machine-readable pointer.
 - The loop and phase follow [WalkTheDog](https://github.com/PeizhuoLi/walk-the-dog/) (Li, Starke, Ye, and
   Sorkine-Hornung, SIGGRAPH 2024) and DeepPhase (SIGGRAPH 2022), the periodic phase manifolds. V-Sekai Commons
-  adopts the phase representation: frequency, start phase, and a vector-quantized amplitude codebook. A
-  deterministic decode of pose from the manifold is still open, since WalkTheDog's decoder is learned.
+  adopts the phase representation: frequency, start phase, and a Finite-Scalar-Quantization (FSQ) amplitude
+  grid in place of a learned codebook. The decode is deterministic (spike 5040); fitting it to reproduce
+  trained motion is the remaining open item.
 
 ## Appendix: op/basis codes
 
@@ -220,8 +228,8 @@ A `0x40` node carries `basis`, a `loop` descriptor, and `keyframes` (the coeffic
 
 Transforms are int64 micrometre and swing-twist, matching the wire frame. The `loop` is a cyclic phase
 (WalkTheDog, above). `period_ticks` 0 means no loop, a static expansion; otherwise φ = `frac(tick /
-period_ticks + phase)`, where `phase` is the start offset `p`. The tables and schema are versioned by this
-document's changelog, and codes never change meaning once assigned.
+period_ticks + phase)`, where `tick` is the 64 Hz step count and `phase` is the start offset `p`. The tables
+and schema are versioned by this document's changelog, and codes never change meaning once assigned.
 
 ## Changelog
 
@@ -229,4 +237,5 @@ document's changelog, and codes never change meaning once assigned.
   (`loop × keyframes × basis`) over a closed basis enumeration; point clouds and Gaussian splats as bases;
   glTF 2.0 the bake target; behaviour as the `logic` basis (`KHR_interactivity` / C / Lean4-MicroC lower to
   the one RISC-V IR); the `loop` is a cyclic phase after WalkTheDog / DeepPhase (`Ψ(A, φ) = A⁰ sin(2πφ) +
-  A¹ cos(2πφ)`, amplitude A vector-quantized), with a deterministic decode left open.
+  A¹ cos(2πφ)`, amplitude A quantized with FSQ); the decode is deterministic in-build (spike 5040), with
+  fidelity and the `logic` clock source left open.

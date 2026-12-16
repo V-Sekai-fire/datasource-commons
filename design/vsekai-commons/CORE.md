@@ -218,10 +218,10 @@ emitted, and the workload's own assertion holds, and when the planted control ru
   and there is no `unordered_map` iteration or other seed-independent ordering. One such ordering breaks
   `Unseed` and fails the gate.
 - Every guest is content-addressed and sha-checked. The pin is a content hash: a first-party guest pins a
-  release of its source repo, and player-authored logic is pinned by the digest of the OCI/ORAS artifact it is
-  published as ([the content artifact format](PROTOCOL.md#the-content-artifact-format)). Either way, the guest
-  the system runs is the durable, sha-checked artifact, and because the drive travels, the artifact travels
-  with it.
+  release of its source repo, and player-authored logic is pinned by its content digest, a blob carried in
+  the `build` or `motion` artifact it ships with
+  ([the content artifact format](PROTOCOL.md#the-content-artifact-format)). Either way, the guest the system
+  runs is the durable, sha-checked artifact, and because the drive travels, the artifact travels with it.
 - No engine on the runtime host. The engine runs only as guest ELFs on GuestRV, never as a host process on the
   authority.
 
