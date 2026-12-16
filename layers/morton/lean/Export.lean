@@ -2,14 +2,14 @@ import GarrisonMorton
 import GarrisonScan
 import GarrisonRow
 
-/-! Writes `server/src/morton2d_gen.{h,c}` (`GarrisonMorton.funcs`) and `server/src/scan_run_gen.{h,c}`
+/-! Writes the morton layer's `morton2d_gen.{h,c}` (`GarrisonMorton.funcs`) and `scan_run_gen.{h,c}`
 (`GarrisonScan.scanRun`, `GarrisonScan.scanRun2`), printed by
 Trust-Lean's proved printer (`emitFile`). CI runs it and fails on any difference from the committed files.
 
-    lake env lean --run Export.lean [out-dir]   (default ../src) -/
+    lake env lean --run Export.lean [out-dir]   (default .., the morton layer root beside this lean/) -/
 
 def main (args : List String) : IO Unit := do
-  let dir := args.headD "../src"
+  let dir := args.headD ".."
   let (h, c) := TrustLean.emitFile "morton2d_gen" "V-Sekai-fire/trust-lean 39a6c26" GarrisonMorton.funcs
   IO.FS.writeFile (dir ++ "/morton2d_gen.h") h
   IO.FS.writeFile (dir ++ "/morton2d_gen.c") c
