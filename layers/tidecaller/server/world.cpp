@@ -1,11 +1,11 @@
 #include <unordered_map>
 #include "world.hpp"
-#include "morton_tree.hpp"
+#include "../../morton/morton_tree.hpp"
 // scan_run_gen.h is C11 (uint32_t *restrict buffers); C++ spells restrict __restrict.
 #define restrict __restrict
 extern "C" {
-#include "scan_run_gen.h"
-#include "row_gen.h"
+#include "../../morton/scan_run_gen.h"
+#include "../../morton/row_gen.h"
 }
 #undef restrict
 #include <algorithm>

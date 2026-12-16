@@ -12,9 +12,9 @@ add_executable(tidepool_server
   server/core.cpp
   server/tidepool.cpp
   server/fdb_layer_memory.cpp
-  server/morton2d_gen.c
-  server/row_gen.c
-  server/scan_run_gen.c)
+  ../morton/morton2d_gen.c
+  ../morton/row_gen.c
+  ../morton/scan_run_gen.c)
 target_compile_features(tidepool_server PRIVATE cxx_std_20)
 target_compile_options(tidepool_server PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-O2 -mavx2>)
 target_link_libraries(tidepool_server PRIVATE fdb::client)
