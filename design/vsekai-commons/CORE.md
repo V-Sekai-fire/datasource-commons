@@ -7,24 +7,24 @@ complete set of primitives: rich enough for any game, with nothing outside it.**
 
 This is a **closed-world** contract, the deliberate inverse of an open platform that hands you an extension
 range to fill. The theme, art, avatars, the things people build and the social life of the place are all
-yours — the creativity is unbounded in _what_ you make — but the primitives you make it from are fixed:
-everything composes from this set, nothing extends it. What is fixed is a small layer underneath all of it:
-one shared 3D world, players seeing each other, and one committed action that the authority decides. The
-GuestRV interpreter runs that layer; everything else is a guest ELF or a piece of content on top of it. The
-core **enumerates exactly what is valid; anything not listed is invalid**, and its numbers are **append-only**
-— never reused or renumbered.
+yours; the creativity is unbounded in _what_ you make. But the primitives you make it from are fixed:
+everything composes from this set, and nothing extends it. What is fixed is a small layer underneath all of
+it: one shared 3D world, players seeing each other, and one committed action that the authority decides. The
+GuestRV interpreter runs that layer, and everything else is a guest ELF or a piece of content on top of it.
+The core **enumerates exactly what is valid; anything not listed is invalid**. Its numbers are
+**append-only**, never reused or renumbered.
 
 The **build-and-share world** in [PRD.md](PRD.md) is the reference use-case: a complete product built on the
 core, with its building, co-presence and content sent on top.
 
 ## Why there's a core at all
 
-This is my chance to build it, so the ethos is **minimize primitives, maximize use-cases**: every
-mechanic composes from a small orthogonal set, never a new subsystem. A fixed core is also the only thing the
-gate can judge — the gate can tell "correct" from "wrong" only where "correct" is pinned, and runs are only
-comparable when every build does the same base amount of work. So the core fixes exactly the things that make
-this hard — one un-split world, a moving crowd, who-sees-whom, a fair committed action, deterministic re-step
-— and nothing else. The set, closed and append-only:
+This is my chance to build it, so the ethos is **minimize primitives, maximize use-cases**: every mechanic
+composes from a small orthogonal set, never a new subsystem. A fixed core is also the only thing the gate can
+judge. The gate can tell "correct" from "wrong" only where "correct" is pinned, and runs are only comparable
+when every build does the same base amount of work. So the core fixes exactly the things that make this hard:
+one un-split world, a moving crowd, who-sees-whom, a fair committed action, deterministic re-step. Nothing
+else. The set, closed and append-only:
 
 - **One computational IR — RISC-V** (`rv64imac`), reached through the GuestRV ECALL ABI; it evaluates the
   `logic` basis of the factored primitive below. Behaviour authored in C, in Lean4 MicroC, or as a glTF
@@ -41,19 +41,19 @@ this hard — one un-split world, a moving crowd, who-sees-whom, a fair committe
 Building and social presence are the use-cases; combat composes from the physics guest and the verbs, not a
 bespoke system.
 
-**The party** is the one mechanic the core itself schedules: a seeded point that converges the crowd,
-moving on a fixed cadence so the hot island changes through a session. The product decides what it means — a
-concert, a premiere, a build jam — but crowding it is what makes the problem hard, and the seeded path
+**The party** is the one mechanic the core itself schedules: a seeded point that converges the crowd, moving
+on a fixed cadence so the hot island changes through a session. The product decides what it means — a concert,
+a premiere, a build jam. But crowding it is what makes the problem hard, and the seeded path
 ([`core.json`](core.json) `event`) is what lets CUA converge on it and the gate stay deterministic. It is
 announced as a `command` (packet class 128), not a new primitive. This is the moving crowd the concentric
 halos and the migration path exist to survive ([Capacity and passing](#capacity-and-passing)).
 
 ## The world
 
-- One shared **3D world** — orientation in `SO3`, positions in **int64 micrometre** frames (distances are
-  quoted here in metres). Integer, not float: the frame holds **uniform micrometre precision across a ±61 AU
-  cube**, so a hair strand resolves the same next to the origin or out past Neptune — no precision drift far
-  from centre, which a float frame cannot promise. Everyone is in it at the same time.
+- One shared **3D world.** Orientation is `SO3`, positions are **int64 micrometre** (distances are quoted here
+  in metres). Integer, not float: the frame holds **uniform micrometre precision across a ±61 AU cube**, so a
+  hair strand resolves the same next to the origin or out past Neptune. A float frame cannot promise that; it
+  drifts far from centre. Everyone is in it at the same time.
 - **Nothing localized.** Single-shard: no shards, instances or copies. Two players next to each other always
   see each other, wherever and whenever they joined. (The gate checks this, so a split world fails the
   vis-check on its own.)
@@ -142,15 +142,15 @@ deterministic re-step.
 ## SCULPT: the committed action
 
 Every world has actions whose outcome only the authority decides. **SCULPT** — build — is the one the core
-fixes, and the central one of the six verbs (`MOVE / USE / LAYER / SCULPT / COMMAND / TRAIN`). When a player
-SCULPTs, the authority meshes the build — a term of the geometric IR, a CSG/SDF/Slug op tree or a
-`loop × keyframes × basis` expansion ([GEOMETRY.md](GEOMETRY.md)) — and **commits it to the one world under an
-owner-key lease** (ABI op 32), and from that commit it is **seen by everyone** and saved. The commit is the
-authority's decision and is guarded by the lease, so two nodes cannot both claim the same owner key. What a
-build looks like is the product's; that it is committed, shared and durable is the core's.
+fixes, and the central of the six verbs (`MOVE / USE / LAYER / SCULPT / COMMAND / TRAIN`). When a player
+SCULPTs, the authority meshes the build: a term of the geometric IR, a CSG/SDF/Slug op tree or a
+`loop × keyframes × basis` expansion ([GEOMETRY.md](GEOMETRY.md)). It **commits that to the one world under an
+owner-key lease** (ABI op 32), and from the commit the build is **seen by everyone** and saved. The commit is
+the authority's decision and is guarded by the lease, so two nodes cannot both claim the same owner key. What
+a build looks like is the product's; that it is committed, shared and durable is the core's.
 
-Unlike a random loot roll, **SCULPT is deterministic** — the gate checks that a change replays to a
-bit-identical `Unseed`, not that an outcome distribution holds — so the committed action has no weighted
+Unlike a random loot roll, **SCULPT is deterministic.** The gate checks that a change replays to a
+bit-identical `Unseed`, not that an outcome distribution holds, so the committed action has no weighted
 outcomes table ([`core.json`](core.json) `sculpt`). A random cosmetic or marketplace pull, if there is one,
 is a product-layer mechanic ([PRD.md §8](PRD.md)), never part of this core.
 
@@ -180,13 +180,13 @@ Two judges stand in for players and for correctness.
 
 ## Capacity and passing
 
-There is no player-count leaderboard here; the capacity claim is a **model plus a desk measurement**. A tick
+There is no player-count leaderboard here. The capacity claim is a **model plus a desk measurement**. A tick
 costs `step(owned) + AOI(owned × neighbours-in-halo-0) + halo-read(the concentric tile-halos) +
 commit(changed owned)`. At fixed density δ and halo-0 radius r the neighbours in the bubble ≈ δ·(4/3)πr³ are
-constant, so the interactive cost ≈ `owned × c(δ)`: **linear in owned entities, and linear in cores when cores
-are added with world** (tile side L and density fixed) — the scrappy single-machine regime. The outer halos
-add only their **bounded per-ring budget** (each aggregated to a fixed representation count, not its r³ of
-entities), so reach to the ±61 AU frame edge is a bounded additive term, not a blow-up (see
+constant, so the interactive cost ≈ `owned × c(δ)`. That is **linear in owned entities, and linear in cores
+when cores are added with world** (tile side L and density fixed): the scrappy single-machine regime. The
+outer halos add only their **bounded per-ring budget**, each aggregated to a fixed representation count, not
+its r³ of entities. So reach to the ±61 AU frame edge is a bounded additive term, not a blow-up (see
 [What every player sees](#what-every-player-sees)).
 
 **Where it stops being linear**, honestly: subdividing a _fixed_ world grows the halo as a surface term
@@ -238,10 +238,10 @@ how the product wins with it, are in [PRD.md](PRD.md).
   same OCI/casync content-addressed artifact — not separate stacks (see [PROTOCOL.md → The content artifact
   format](PROTOCOL.md#the-content-artifact-format)).
 - **One factored primitive, geometry, motion and behaviour alike.** `loop × keyframes × basis`
-  ([GEOMETRY.md](GEOMETRY.md)) is one primitive; the **basis** picks the use-case — temporal basis is motion,
-  geometric basis is animated
-  or sampled geometry (point clouds and Gaussian splats are bases, not new primitives), and the `logic` basis
-  is behaviour (run on the one RISC-V IR). Motion is the temporal-basis case, not a primitive of its own.
+  ([GEOMETRY.md](GEOMETRY.md)) is one primitive. The **basis** picks the use-case: temporal basis is motion,
+  geometric basis is animated or sampled geometry (point clouds and Gaussian splats are bases, not new
+  primitives), and the `logic` basis is behaviour (run on the one RISC-V IR). Motion is the temporal-basis
+  case, not a primitive of its own.
 - **Combat is not a subsystem.** It composes from the physics guest and the six verbs, like everything else;
   it is an optional later mode, never a bespoke system.
 - **Looped keyframes are temporal casync.** A quiet entity commits nothing per tick (viewers extrapolate from

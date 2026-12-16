@@ -13,15 +13,15 @@ and **social co-presence** (secondary).
 - **Backlog:** the rest of the verbs, social presence, the per-entity-cost lever, and VR as a mode —
   multi-PR, each landed only behind the gate.
 
-**Design principle:** everything speaks a small, fixed **core contract** ([CORE.md](CORE.md)) — one shared
-3D world, players seeing each other (the vis-check), and one committed action (SCULPT) over the GuestRV ECALL
-ABI. The gate referees that core, which is what makes a change's correctness checkable. **Everything else
-composes** from a small, **closed and complete** set: this is my chance to build this, so **minimize primitives,
-maximize use-cases** — never a new subsystem per feature, and no open extension space (make any game, as long
-as it is V-Sekai Commons). The set is one computational IR (RISC-V, via the ECALL ABI), one geometric IR
-(CSG/SDF/Slug + one `loop × keyframes × basis` primitive, [GEOMETRY.md](GEOMETRY.md)), one content primitive,
-and the six verbs. Building and social presence are the use-cases; combat composes from physics and the
-verbs, an optional later mode, not a bespoke system.
+**Design principle:** everything speaks a small, fixed **core contract** ([CORE.md](CORE.md)): one shared 3D
+world, players seeing each other (the vis-check), and one committed action (SCULPT) over the GuestRV ECALL
+ABI. The gate referees that core, and that is what makes a change's correctness checkable. **Everything else
+composes** from a small, **closed and complete** set. This is my chance to build it, so the ethos is
+**minimize primitives, maximize use-cases**: never a new subsystem per feature, and no open extension space.
+Make any game, as long as it is V-Sekai Commons. The set is one computational IR (RISC-V, via the ECALL ABI),
+one geometric IR (CSG/SDF/Slug plus one `loop × keyframes × basis` primitive, [GEOMETRY.md](GEOMETRY.md)), one
+content primitive, and the six verbs. Building and social presence are the use-cases. Combat composes from
+physics and the verbs, an optional later mode, not a bespoke system.
 
 **The reference use-case is the build-and-share world**, §2 — described as a full product on the core;
 nothing in it is a rule the core imposes.
@@ -37,11 +37,11 @@ and garrison's `DESIGN.md` supply mechanics where they serve the two pillars.
 
 ### 2.1 The world
 
-One shared **3D world**, persistent and single-shard — orientation `SO3`, positions **int64 micrometre** at
-uniform precision across a **±61 AU** frame ([CORE.md → The world](CORE.md#the-world)). There is no map file:
-the world is whatever has been **built and committed** into it, so its "terrain" is the committed FDB tuple
-state, byte-identical on every node — the analogue of a shared pure terrain function, and the reason two players
-next to each other always agree on what is there.
+One shared **3D world**, persistent and single-shard. Orientation is `SO3`, positions are **int64 micrometre**
+at uniform precision across a **±61 AU** frame ([CORE.md → The world](CORE.md#the-world)). There is no map
+file: the world is whatever has been **built and committed** into it. So its "terrain" is the committed FDB
+tuple state, byte-identical on every node. That is the analogue of a shared pure terrain function, and the
+reason two players next to each other always agree on what is there.
 
 - **Strata.** The world is organised into **strata** — points of interest and layers a player occupies one at
   a time ([CORE.md → Strata and layers](CORE.md#strata-and-layers)), mapped to garrison's social roles and
@@ -90,10 +90,10 @@ SCULPT (meshing pen + logic basis) → COMMIT to the one world (op 32) → SEEN 
      land — the owner's stratum, not another island's.
    - The op tree is integer / quantised (int64-µm transforms), so the same build bakes bit-identically on
      every node.
-   - A build may carry **behaviour** as well as shape: the `logic` basis of the same `loop × keyframes × basis`
-     primitive ([GEOMETRY.md](GEOMETRY.md)), its keyframes a guest **lowered to the one RISC-V IR** — authored
-     as a glTF `KHR_interactivity` graph, C, or Lean4-MicroC. It is part of SCULPT, not a seventh verb; the
-     host runs no game logic, only the guest the build ships.
+   - A build may carry **behaviour** as well as shape. That is the `logic` basis of the same
+     `loop × keyframes × basis` primitive ([GEOMETRY.md](GEOMETRY.md)): its keyframes are a guest **lowered to
+     the one RISC-V IR**, authored as a glTF `KHR_interactivity` graph, C, or Lean4-MicroC. It is part of
+     SCULPT, not a seventh verb. The host runs no game logic, only the guest the build ships.
 2. **Commit.** The authority meshes the op tree and commits it to the one world under an **owner-key lease**
    (ABI op 32), the same fence netphysd islands migrate under, in the same tick
    ([`core.json`](core.json) `sculpt.confirm = same-tick`). Two nodes cannot both claim the same owner key.
@@ -113,9 +113,9 @@ SCULPT (meshing pen + logic basis) → COMMIT to the one world (op 32) → SEEN 
 artifact. The shape vocabulary and limits are in [GEOMETRY.md](GEOMETRY.md); the ABI op and lease in
 [`core.json`](core.json) (`abi`, `sculpt`).
 
-**The origination tier.** This loop is the free bottom of the content lifecycle (§8): anyone publishes a
-build for nothing, and SAVE & SHARE hands others an artifact they can **adapt and build on cheaply** (casync
-dedup → cheap derivation — the adaptation tier). The Like (§2.5) is how a creation earns the next, bigger
+**The origination tier.** This loop is the free bottom of the content lifecycle (§8): anyone publishes a build
+for nothing. SAVE & SHARE hands others an artifact they can **adapt and build on cheaply**, because casync
+dedup makes derivation cheap (the adaptation tier). The Like (§2.5) is how a creation earns the next, bigger
 production, up to the party (§2.4).
 
 ### 2.4 The party (the swarm event)
