@@ -861,6 +861,7 @@ void World::run_block(size_t b) {
 	};
 	static_assert(sizeof(Row) == 32);
 	BlockTxn &t = txns_[b];
+	t.clear(); // the block's txn is reused every tick; stage only this tick's mutations, not the whole history
 	std::string packed;
 	packed.reserve((block_start_[b + 1] - block_start_[b] + held_[b].size()) * 40);
 	for (size_t j = block_start_[b]; j < block_start_[b + 1]; j++) {
@@ -926,6 +927,7 @@ Future<Void> World::commit_start() {
 	fdb_.wait_left_ns = fdb_budget_ms_ > 0 ? (int64_t)fdb_budget_ms_ * 1000000 : -1; // RFD66606-6009 gate
 	colour_blocks();
 	BlockTxn &w = txns_[(size_t)blocks_total_];
+	w.clear(); // reused every tick like the block txns: drop the prior tick's staged ops before staging this one's
 	for (uint32_t id : gone_) w.clear_name(id);
 	w.clear_block_range((uint32_t)(proc_ * BLOCK_STRIDE + blocks_total_), (uint32_t)((proc_ + 1) * BLOCK_STRIDE)); // only our own stale blocks
 	gone_.clear();
