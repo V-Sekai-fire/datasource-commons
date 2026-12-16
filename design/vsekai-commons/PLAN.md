@@ -8,12 +8,13 @@ V-Sekai Commons is a **3D VR social play-space on netphysd/GuestRV where players
 persistent world and share what they make** — built on this repo, the V-Sekai FoundationDB 8.0 fork, whose
 additive "layers" are RISC-V guests and engines driven as FDB workloads and as the **netphysd** cube
 authority. The design has two pillars: **in-world building** (primary) and **social co-presence**
-(secondary). Pixel Dungeon VR and garrison's `DESIGN.md` supply mechanics — one world, the six verbs
+(secondary). A VR roguelike-dungeon reference and garrison's `DESIGN.md` supply mechanics — one world, the six verbs
 MOVE/USE/LAYER/**SCULPT (build)**/COMMAND/TRAIN, social roles, POI/strata, and the visibility rule — where
 they serve those pillars; combat is an optional later mode. The world is internally 3D (SO3, int64-µm
-frames); the single player client is a **web-exported Godot build reached by URL, zero-install**, and the
-north star for feel is **Alyx-grade physical interaction and presence** (grabbing, manipulating, the meshing
-pen) — competing on interaction and social co-presence, not photoreal graphics. The repo is a full-stack monorepo — `engine/` (Godot 4.8,
+frames); the client is **flat-first and cross-platform — a zero-install desktop/web build is the front door,
+with a high-fidelity VR mode in the same shared world**, and the north star for feel is **flagship-grade
+physical interaction and presence** (grabbing, manipulating, the meshing pen) — competing on interaction and
+social co-presence, not photoreal graphics. The repo is a full-stack monorepo — `engine/` (Godot 4.8,
 read-only), `client/`, `guests/{avbd,lean}`, `hidama-design/`, `tools/cua-driver`, all vendored with
 git-subrepo; CI skips the vendored trees.
 
@@ -48,7 +49,7 @@ re-step** (the netphysd model): each tick reads its state from FDB, advances, wr
 VM between ticks disposable, so a fresh interpreter on another node continues bit-identically with no
 VM-memory serialization — which is what lets one shared world live-migrate and scale across cores and nodes.
 The capacity target is **linear per-core entity capacity at bounded density** (§4). Players enter through the
-one client — a web-exported Godot build, no install (§5).
+flat client — a zero-install desktop/web build — with VR an optional high-fidelity mode (§5).
 
 ## 4. Analysis
 
@@ -91,20 +92,31 @@ extrapolation satisfies the vis-check bit-exactly.
   **interactability — grab/drag, holds, and meshing-pen manipulation**. Every guest ELF the system runs is
   published as a **pinned GitHub release** of its source repo and consumed sha-checked — the drive travels,
   so the release is the durable artifact.
-- **Client (one, web).** The single player client is a **web-exported Godot build** reached by URL, no
-  install, connecting over **WebTransport** — Baseline 2026 (Chrome / Firefox / Safari 26.4) including
-  `serverCertificateHashes`, the pin-only cert netphysd serves at `/cert-hash`, so the shared world is
-  reachable in-browser, not a bet. It renders on WebGL2 Compatibility (single-threaded) as the shipping
-  baseline, with the in-house `godot-4-8-stable@dev/webgpu` fork as the fidelity upgrade; VR is **WebXR on
-  Quest and Vision Pro through the same client**. The transport wrapper (`cube_sandbox_transport.gd`) already
-  abstracts web vs native, so the native/picoquic path stays only as the CUA + desk harness, not a second
-  product. The client imports **only the fork branches that serve a pillar** (WebGPU, platform-web, CSG,
-  speech/spatial-audio, HTTP/3, resource-whitelist); the rest stay in the fork (YAGNI).
+- **Client (flat-first, one codebase).** The front door is a **zero-install flat client** — a desktop/web
+  Godot build reached by URL over **WebTransport** (Baseline 2026 including `serverCertificateHashes`, the
+  pin-only cert netphysd serves at `/cert-hash`), so the shared world is reachable with no install, not a
+  bet. The **same client runs a high-fidelity VR mode (OpenXR)** on desktop and standalone headsets: access
+  is **never gated behind a headset**, and the VR mode must deliver the VR-intrinsic hook — hands-on building
+  that only works in VR — not a worse flat game. The transport wrapper (`cube_sandbox_transport.gd`) already
+  branches web (WebTransport) vs native (picoquic), so both ship from one codebase. Rendering is a **high-end
+  stylized look — PBR-capable cel shading with volumetric GI lighting** (the SCSS approach: cel plus PBR
+  lighting, lit by a volumetric-GI solution), scaling per platform — WebGL2 on the flat/web tier, native
+  Forward+/Vulkan on the desktop/VR tier — so the distinctive look survives the frictionless front door. The client imports **only the fork
+  branches that serve a pillar** (web platform, WebGPU, XR, CSG, physics, speech/spatial-audio, HTTP/3,
+  resource-whitelist); the rest stay in the fork (YAGNI).
+- **Positioning (distinctive hook, free & frictionless).** The pull is the moat — build in one shared,
+  persistent, un-localized world with physical interaction, on an FDB authority — not a reach-vs-reach
+  platform fight. Access is free, frictionless and cross-platform; **monetization is update-based content
+  release** — serialized drops (seasons / chapters / packs) are the payment event, each release validating
+  and funding the next, over an always-on cosmetic / UGC-marketplace layer and extensible to physical merch
+  (figures and kits of popular avatars and builds). You pay for the content cadence, not for the door.
 - **GuestRV host surface.** The interpreter (today's FlowRV interpreter, the GuestRV rename pending) exposes
   an ECALL ABI including the Tuple layer. **No Godot runs as a host process**: Godot lives only as
   godot-sandbox guest ELFs on GuestRV and as offline asset authoring (Godot-CSG with the UV/skinning patch —
-  the meshing-pen tech — plus `garment-dress`, `poseswap`), never on the runtime host. VRM assets keep
-  **MToon** (no PBR bake); colours are validated in **OKLab** through a runnable checker, not by eye.
+  the meshing-pen tech — plus `garment-dress`, `poseswap`), never on the runtime host. VRM avatars render
+  through a **PBR-capable cel shader (the SCSS approach — cel plus PBR lighting)** with a **volumetric-GI**
+  lighting solution, not a flat toon bake — user-uploaded, with per-platform shader and performance tiers;
+  colours are validated in **OKLab** through a runnable checker, not by eye.
 - **Social co-presence.** The secondary pillar: avatar presence in the shared world, voice, emotes, social
   roles (garrison's roles/strata), and teleport-to-friends — being with people and doing things together,
   not a mode.
@@ -119,6 +131,10 @@ extrapolation satisfies the vis-check bit-exactly.
   built structure is an **OCI/ORAS artifact** whose blobs are **casync content-addressed chunks** (the
   in-tree `FdbChunkStore`), served over HTTP/3 — the same packaging and block-level dedup the engine guest
   and the motion loops use, not a separate stack. Saving and sharing a creation is publishing its artifact.
+  Content escalates as a **risk-laddered media-mix on the one primitive**: cheap UGC origination →
+  demand-validated escalation of the popular creations → **update-based content releases** (the paid cadence)
+  over a cosmetic / UGC-marketplace layer, extensible to physical merch — each tier gated on demand like the
+  §6 slice plan, the recurring layer the durable revenue.
 
 **Standing constraints.** Commit, push and attribution rules follow the root `AGENTS.md` (push straight to
 `main`; author and committer `K. S. Ernest (iFire) Lee <fire@users.noreply.github.com>`; no AI attribution).
@@ -138,8 +154,11 @@ nothing the work needs lives only off the travelling `/mnt/fire` drive.
 6. **Looped keyframes on a basis** — the per-entity-cost lever (O(delta) commits and fanout), measured
    per-core on the desk; its extrapolation gated bit-exactly by the vis checker.
 7. **GuestRV ECALL ABI incl. `StoreTuple`** (`getRange`/`clear` on tuple keys), determinism-gated.
-8. **The rest of the garrison loop** (USE/COMMAND/TRAIN, POI, strata locks) and, last, **VR via WebXR on the
-   one web client** (Quest / Vision Pro) — a human playtest, since CUA wears none.
+8. **The rest of the garrison loop** (USE/COMMAND/TRAIN, POI, strata locks) and **VR via OpenXR as a mode**
+   (desktop / standalone headsets) — a human playtest, since CUA wears none; flat slices build first (CUA
+   drives the flat client).
+9. **The native on-ramp** (optional) — a small self-updating launcher: login/accounts, casync-patch the
+   installed desktop/VR build, launch. The web path needs none; this serves only the installed path.
 
 Each item lands only when the CUA play-through still passes, with its planted no-op control, and — where it
 touches the simulator — BUGGIFY-green. The fork-wide **FlowRV→GuestRV rename** is housekeeping, not a step —
@@ -151,12 +170,14 @@ land it opportunistically, recording each hidama toml's `Unseed` just before so 
   A reports 64 and node B 128 with no `SevError`, and the `NO_RESUME` control fails as planted. To re-run,
   build `fdbserver` via cmake/ninja in the nix devShell, build the guest ELF rv64imac, and run
   `FlowRVStoreGodotMainLoop.toml` twice per seed with `-b on` (the `-control.toml` must fail).
-- **The client — resolved: one web client.** The player client is the web-exported Godot build over
-  WebTransport (§5); the native/picoquic path is the CUA + desk harness only. WebTransport +
-  `serverCertificateHashes` is Baseline 2026, so the in-browser QUIC path to the authority is proven, not a
-  bet. The narrower open risks: WebGL2 + single-threaded headroom for the live meshing-pen build (CSG mesh
-  generation is the client's one heavy task), and Godot WebXR multiview roughness on some headsets — with the
-  in-house `dev/webgpu` fork as the fidelity upgrade, both settled by a build + headset test.
+- **The client — resolved: flat-first with a VR mode.** The front door is the zero-install flat (desktop/web)
+  client over WebTransport; the **same codebase runs a high-fidelity VR mode (OpenXR)** on desktop and
+  standalone headsets, so reach is **kept, not traded** — VR adds depth for those who have it, and no access
+  is gated behind a headset. The open risks: WebGL2 + single-threaded headroom for the live meshing-pen build
+  on the flat tier (CSG mesh generation is the client's one heavy task); the PBR-capable cel shading and
+  volumetric GI holding across both render tiers (the WebGL2 flat/web tier especially); and OpenXR
+  interaction feel — all settled by a build + headset test. **Accounts/identity**
+  (the launcher login) is the one new subsystem, kept minimal.
 - **Scale — two concerns, kept apart.** The "22,000 bots over UDP" challenge figure and the Rust-harness port
   belong to the separate `tidepool-fire` MMO-challenge entry; V-Sekai Commons owns the **one-shared-world
   per-core entity-capacity** model (§4), measured per-core on the desk. The content HTTP edge and a cheap-VPS
