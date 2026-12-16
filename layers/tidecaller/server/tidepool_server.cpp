@@ -92,10 +92,26 @@ void addGrowth(Counter& counter, uint64_t total, uint64_t& previous) {
 	previous = total;
 }
 
-Future<Void> runTicks(World* world, Udp* udp, ServerMetrics* metrics) {
+Future<Void> runTicks(World* world,
+                      Udp* udp,
+                      ServerMetrics* metrics,
+                      FdbLayer* fdb,
+                      std::string clusterFile,
+                      UID serverId) {
+	// A Flow coroutine runs eagerly up to its first co_await on the caller's (main) thread. Yield once so
+	// everything below resumes on the network thread, which createDatabase (inside fdb->open) asserts it is on.
+	co_await delay(0);
 	// The tick length is the core contract's (data/core.json world.tick_hz), not a choice of this server.
 	const int64_t tickNanoseconds = 1'000'000'000LL / (int64_t)core().tick_hz;
+	// Open FDB here rather than in main: createDatabase requires the network thread, established only once
+	// runNetwork() is pumping this coroutine.
+	if (!fdb->open(clusterFile)) {
+		TraceEvent(SevError, "TidepoolFdbOpenFailed", serverId).detail("ClusterFile", clusterFile);
+		flushAndExit(1);
+	}
+	TraceEvent("TidepoolFdbOpened", serverId).detail("ClusterFile", clusterFile);
 	co_await world->prepareStorage(); // fresh world at tick 0 before the first tick
+	TraceEvent("TidepoolTickLoopStart", serverId);
 	int64_t nextTick = Udp::now_ns();
 	uint64_t previousStateRecords = 0;
 	uint64_t previousDatagrams = 0;
@@ -175,11 +191,7 @@ int main(int argc, char** argv) {
 		    .detail("Reason", error.what());
 		flushAndExit(1);
 	}
-	FdbLayer fdb;
-	if (!fdb.open(clusterFile)) {
-		TraceEvent(SevError, "TidepoolFdbOpenFailed", serverId).detail("ClusterFile", clusterFile);
-		flushAndExit(1);
-	}
+	FdbLayer fdb; // opened inside runTicks, on the network thread (createDatabase requires it)
 	Udp udp;
 	if (!udp.start("0.0.0.0", (uint16_t)port, portCount)) {
 		TraceEvent(SevError, "TidepoolUdpBindFailed", serverId).detail("Port", port).detail("Ports", portCount);
@@ -197,7 +209,7 @@ int main(int argc, char** argv) {
 	TickPool inlineLoops(1);
 	World world(seed, std::move(map), udp, fdb, inlineLoops, 16, 0, false);
 	ServerMetrics metrics(serverId, &world);
-	Future<Void> ticks = runTicks(&world, &udp, &metrics);
+	Future<Void> ticks = runTicks(&world, &udp, &metrics, &fdb, clusterFile, serverId);
 	runNetwork();
 	return 0;
 }
