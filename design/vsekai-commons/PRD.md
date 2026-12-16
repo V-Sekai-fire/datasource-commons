@@ -37,17 +37,45 @@ and garrison's `DESIGN.md` supply mechanics where they serve the two pillars.
 
 ### 2.1 The world
 
-One shared **3D world** — orientation `SO3`, positions int64 micrometre — single-shard, nothing localized,
-persistent. It has strata: points of interest and layers a player is on one at a time ([CORE.md → Strata and
-layers](CORE.md#strata-and-layers)), mapped to garrison's social roles and POIs. What a player builds is
-committed to this one world and seen by everyone; there is no instance, copy or per-player shard.
+One shared **3D world**, persistent and single-shard — orientation `SO3`, positions **int64 micrometre** at
+uniform precision across a **±61 AU** frame ([CORE.md → The world](CORE.md#the-world)). There is no map file:
+the world is whatever has been **built and committed** into it, so its "terrain" is the committed FDB tuple
+state, byte-identical on every node — the analogue of a shared pure terrain function, and the reason two players
+next to each other always agree on what is there.
+
+- **Strata.** The world is organised into **strata** — points of interest and layers a player occupies one at
+  a time ([CORE.md → Strata and layers](CORE.md#strata-and-layers)), mapped to garrison's social roles and
+  POIs. A stratum is whatever the product makes it: a plaza, a stage, a workshop, a role-gated back room.
+- **Start state is data, not code.** A zone's opening world is `scene_place` rows read at reset and applied as
+  PLACE ops into one input buffer (the netphysd scene model), so a fresh or migrated world rebuilds its start
+  state deterministically.
+- **Persistence.** What a player builds (SCULPT) is committed to this one world under an owner-key lease and
+  stays — no instance, copy or per-player shard. Visibility is concentric tile-halos around the viewer (§5),
+  so the world can be arbitrarily large while a viewer still pays only for what is near.
+- **Locked strata** open per player through the product's own verbs and content — a role earned, a place
+  unlocked — never by a core op alone.
 
 ### 2.2 Moving and layers
 
-The six verbs are `MOVE / USE / LAYER / SCULPT / COMMAND / TRAIN`, with **SCULPT (build) central**. MOVE and
-LAYER are core; a player moves through the world and switches strata where the world allows it, and
-teleport-to-friends brings a player to a companion. Locked strata open through the product's own verbs and
-content — a role earned, a place unlocked — never through a core op alone.
+The six verbs are `MOVE / USE / LAYER / SCULPT / COMMAND / TRAIN`, with **SCULPT (build) central**:
+
+| Verb      | What it does                                                                                                                                                                                        |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MOVE`    | The client sends a **direction**, never a position; the authority integrates it under the tick, so a client cannot teleport itself. Speed is capped at the packet's `V_MAX` ≈ 0.5 m/tick (~32 m/s). |
+| `LAYER`   | Switch the stratum you are on, where the world allows it; a locked stratum refuses until unlocked.                                                                                                  |
+| `USE`     | Interact with a prop or fixture — grab, drag, press — through the physics guest.                                                                                                                    |
+| `SCULPT`  | Build: commit a geometric-IR term to the one world (§2.3). The central verb.                                                                                                                        |
+| `COMMAND` | A packet class-128 command (heartbeat, admin, product actions).                                                                                                                                     |
+| `TRAIN`   | Product-layer progression — a role, a skill — gated by content, never by a core op alone.                                                                                                           |
+
+- **Authority movement** makes position cheats impossible: MOVE carries a direction, the authority clamps the
+  step to the world and to `V_MAX`, so no client outruns or teleports past the rules.
+- **Strata are gated layers.** `LAYER` moves you between the strata the world exposes; a role- or
+  content-locked stratum refuses the switch until the product unlocks it — the layer analogue of a wall.
+- **Teleport-to-friends** brings a player to a companion's stratum and position in one authority-decided jump,
+  the social shortcut across a large world.
+- **Spawn spread.** New players enter at spread start points (from `scene_place`), not one pile, so presence
+  distributes instead of stacking a single POI.
 
 ### 2.3 The build loop
 
@@ -55,22 +83,44 @@ content — a role earned, a place unlocked — never through a core op alone.
 SCULPT (meshing pen) → COMMIT to the one world (op 32) → SEEN by everyone → SAVE & SHARE (OCI/casync)
 ```
 
-1. **SCULPT.** A player places and meshes a geometric-IR term with the meshing pen — a Godot-CSG / SDF op
-   tree, or a `loop × keyframes × basis` expansion ([GEOMETRY.md](GEOMETRY.md)) — flat 3D first, hands-on in
-   the VR mode. This is the central verb and the first mechanic after the running slice.
-2. **Commit.** The authority meshes it and commits it to the one world under an owner-key lease (ABI op 32),
-   the same fence netphysd islands migrate under.
-3. **Seen.** From the commit it is in the shared world and in everyone's view — the vis-check carries it, no
-   item localized.
-4. **Save & share.** A built structure is published as an OCI/ORAS artifact of casync chunks
-   ([PROTOCOL.md → The content artifact format](PROTOCOL.md#the-content-artifact-format)); another player
-   loads it. Saving _is_ publishing the artifact.
+1. **SCULPT.** A player places and meshes a geometric-IR term with the meshing pen — a Godot-CSG / SDF / Slug
+   op tree, or a `loop × keyframes × basis` expansion ([GEOMETRY.md](GEOMETRY.md)) — flat 3D first, hands-on
+   in the VR mode. This is the central verb and the first mechanic after the running slice.
+   - Placement is within pen/arm reach in VR or a cursor ray on flat; the authority clamps where a piece may
+     land — the owner's stratum, not another island's.
+   - The op tree is integer / quantised (int64-µm transforms), so the same build bakes bit-identically on
+     every node.
+2. **Commit.** The authority meshes the op tree and commits it to the one world under an **owner-key lease**
+   (ABI op 32), the same fence netphysd islands migrate under, in the same tick
+   ([`core.json`](core.json) `sculpt.confirm = same-tick`). Two nodes cannot both claim the same owner key.
+3. **Seen.** From the commit the build is in the shared world and in every nearby viewer's **halo 0** — the
+   vis-check carries it (§5), no item localized; distant viewers see it through the outer halos at the ring's
+   resolution.
+4. **Save & share.** A committed build is published as an **OCI/ORAS artifact of casync chunks**
+   ([PROTOCOL.md → The content artifact format](PROTOCOL.md#the-content-artifact-format)); a changed build
+   re-sends only its changed chunks (SHA-512/256 dedup), and another player loads it into their own world.
+   **Saving _is_ publishing the artifact** — there is no separate export.
+
+**Where it lives.** The working state is FDB tuple rows (`encodeTuple`); the shareable form is the content
+artifact. The shape vocabulary and limits are in [GEOMETRY.md](GEOMETRY.md); the ABI op and lease in
+[`core.json`](core.json) (`abi`, `sculpt`).
 
 ### 2.4 Social co-presence
 
-The secondary pillar, and what makes the world live: avatar presence in the shared world, voice, emotes,
-social roles (garrison's roles and strata), and teleport-to-friends. Being with people and doing things
-together — not a separate mode.
+The secondary pillar — what makes the world live rather than a build viewer. Being with people and doing
+things together, not a separate mode.
+
+- **Avatar presence.** Each player is an `avatar` with `tracked_part` entities for head, hands and hips (the
+  packet's classes, [PROTOCOL.md](PROTOCOL.md#classes)), so others see where you look, point and stand — the
+  body language that carries a social space. A `persona` is a simulated presence that is not a player (a
+  guide, a performer).
+- **Spatial voice and emotes** fall off with world-space distance, so a conversation stays local to the
+  people near you — the same radius the vis-check draws (halo 0, §5).
+- **Social roles and strata.** Garrison's roles map onto strata; a role can unlock a stratum — a stage, a back
+  room — through the product's own content, never a core op.
+- **Teleport-to-friends** closes distance across a large world in one authority jump.
+- **The live feed** surfaces what people make — a build committed, a space opened — so creation is a social
+  event, not a private act. It is a product-layer broadcast over the content face, not core state.
 
 ### 2.5 Client, art and presence UI
 
@@ -87,14 +137,14 @@ together — not a separate mode.
 
 ## 3. The machine and platform
 
-| | |
-|---|---|
-| Fork | The V-Sekai **FoundationDB 8.0** fork: protocol `0x0FDB00B080000000`, API 800, Flow as plain C++20 coroutines. The authority is this repo's **netphysd** (Morton order, leases, zones; `fz` is the internal transport). |
-| Guests | Game-logic guests are **Lean4 MicroC** (proved in Lean, emitted to C, no Lean runtime); the physics guest is **AVBD** (`interactor-avbd-guest`, rv64gc) for interactability — grab/drag, holds, meshing-pen manipulation. The authoritative guest machine is **rv64imac**. |
-| Artifacts | Every guest ELF the system runs is a **pinned GitHub release** of its source repo, consumed sha-checked — the drive travels, so the release is the durable artifact. |
-| Build | The client library builds from the nix flake (`.#libfdb_c`); `fdbserver` builds with cmake/ninja in the nix devShell. Both are long gcc-16 compiles, run as systemd oneshots. |
-| Content edge | OCI/ORAS artifacts of casync chunks (`FdbChunkStore`), served over HTTP/3. A content edge and a cheap-VPS run are backlog, confirmed at the point of use. |
-| Desk | Work lands in the monorepo root tree, never inside `engine/` (read-only vendored Godot). Nothing the work needs lives only off the travelling `/mnt/fire` drive. |
+|              |                                                                                                                                                                                                                                                                            |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fork         | The V-Sekai **FoundationDB 8.0** fork: protocol `0x0FDB00B080000000`, API 800, Flow as plain C++20 coroutines. The authority is this repo's **netphysd** (Morton order, leases, zones; `fz` is the internal transport).                                                    |
+| Guests       | Game-logic guests are **Lean4 MicroC** (proved in Lean, emitted to C, no Lean runtime); the physics guest is **AVBD** (`interactor-avbd-guest`, rv64gc) for interactability — grab/drag, holds, meshing-pen manipulation. The authoritative guest machine is **rv64imac**. |
+| Artifacts    | Every guest ELF the system runs is a **pinned GitHub release** of its source repo, consumed sha-checked — the drive travels, so the release is the durable artifact.                                                                                                       |
+| Build        | The client library builds from the nix flake (`.#libfdb_c`); `fdbserver` builds with cmake/ninja in the nix devShell. Both are long gcc-16 compiles, run as systemd oneshots.                                                                                              |
+| Content edge | OCI/ORAS artifacts of casync chunks (`FdbChunkStore`), served over HTTP/3. A content edge and a cheap-VPS run are backlog, confirmed at the point of use.                                                                                                                  |
+| Desk         | Work lands in the monorepo root tree, never inside `engine/` (read-only vendored Godot). Nothing the work needs lives only off the travelling `/mnt/fire` drive.                                                                                                           |
 
 The monorepo is full-stack: `engine/` (Godot 4.8, read-only), `client/`, `guests/{avbd,lean}`,
 `hidama-design/`, `tools/cua-driver`, vendored with git-subrepo; CI skips the vendored trees.
@@ -127,7 +177,17 @@ contracts (unlisted op/class/kind → invalid, numbering append-only):
   at full 64 Hz, nobody beyond **52 metres** (2-metre hysteresis), **under-layer peers included** —
   world-space distance, not per-layer. Outer halos reach further at lower rate, each aggregated to a bounded
   representation budget, to the ±61 AU frame edge ([CORE.md → What every player sees](CORE.md#what-every-player-sees),
-  [`core.json`](core.json) `vis`). (Positions store as int64 micrometre; distances are quoted in metres.)
+  [`core.json`](core.json) `vis`). (Positions store as int64 micrometre; distances are quoted in metres.) The
+  default schedule (`radius_factor 4`, `rate_falloff 4`):
+
+  | Halo  | Radius      | Update rate | Representation                           |
+  | ----- | ----------- | ----------- | ---------------------------------------- |
+  | 0     | ≤ 50 m      | 64 Hz       | full per-entity fidelity (the vis-check) |
+  | 1     | ≤ 200 m     | 16 Hz       | aggregated to a bounded impostor budget  |
+  | 2     | ≤ 800 m     | 4 Hz        | coarser impostors                        |
+  | _n_   | ≤ 50 m · 4ⁿ | 64 / 4ⁿ Hz  | bounded budget, coarsening outward       |
+  | outer | to ±61 AU   | on-change   | static scenery                           |
+
 - **The tick cost** is `step(owned) + AOI(owned × neighbours-in-halo-0) + halo-read + commit(changed owned)`;
   the bubble and the halos are what visibility costs — the outer halos add only their bounded per-ring budget.
   See §7 and [CORE.md → Capacity and passing](CORE.md#capacity-and-passing) for where it stays linear and
@@ -163,6 +223,18 @@ control** that must _not_ pass, so a gate that always passes is caught.
   interpreter is bit-deterministic with no cooperative scheduler yet.
 - The nix devShell is the build gate; CI runs format, tidy and netphys over the non-vendored tree.
 
+In one view, each check and what passes it:
+
+| Check       | Pass condition                                                                 |
+| ----------- | ------------------------------------------------------------------------------ |
+| Determinism | two same-seed runs print a **bit-identical `Unseed`**; fork-free               |
+| No error    | no `SevError` trace event in the run                                           |
+| Assertion   | the workload's own `expectReport` / `check()` holds                            |
+| Vis-check   | host AOI (halo 0) matches the oracle; a planted miss is caught                 |
+| Control     | the planted no-op / `NO_RESUME` control **fails** in the same run              |
+| Migration   | node A reports **64**, node B resumes to **128 = 2·BUDGET**                    |
+| Build/CI    | nix devShell builds; format, tidy and netphys green over the non-vendored tree |
+
 ### Running the gate
 
 Build `fdbserver` with cmake/ninja in the nix devShell; build the guest ELF for **rv64imac**; run the
@@ -185,11 +257,39 @@ frictionless reach**.
   platform (WebGL2 on the flat/web tier, native Forward+/Vulkan on the desktop/VR tier).
 - **The VR mode carries the VR-intrinsic hook** — hands-on building that only works in VR — never a worse flat
   game, and never the gate on access.
-- **The slice plan** lands the hook first: the migratable tick kernel (done), then build-with-the-meshing-pen,
-  seen-by-everyone, save-&-share, social co-presence, the per-entity-cost lever, the full ECALL ABI
-  (`StoreTuple` — `getRange`/`clear` on tuple keys), then the rest of the garrison loop and VR as a mode, then
-  an optional native launcher. Each item lands only when the
-  CUA play-through still passes (with its planted control) and, where it touches the simulator, BUGGIFY-green.
+
+**The authority, how it holds players.** Built as if competing, on the fork's netphysd:
+
+- **One tick loop at 64 Hz / 15.6 ms**, the FDB commit dominating the budget. Each island (zone) steps its
+  guest, commits changed owned state under its lease, and the next island ticks — a late tick is not made up.
+- **Work split by Morton tiles and islands, not by players.** Cores own slices; each island migrates by
+  stateless re-step under its lease ([CORE.md → The migration path](CORE.md#the-migration-path)). Players
+  cannot tell the world is split.
+- **Concentric-halo fan-out.** A viewer's updates are the halo schedule (§5): halo 0 full-rate, outer halos
+  aggregated to a bounded budget. The send is the **100-byte entity packet encoded once per entity per tick**
+  and fanned to its viewers.
+- **Two-path QUIC transport** (WebTransport web / picoquic native), pin-only cert; the packet is the fixed
+  payload ([PROTOCOL.md](PROTOCOL.md)).
+- **Content off the tick path:** assets, geometry and motion are casync-chunked OCI artifacts over HTTP/3,
+  deduped by SHA-512/256 — never streamed through the commit.
+
+**Bandwidth (model, not a swarm number).** Per viewer the wire cost is `100 bytes × Σ(halo entities × halo
+rate)`: halo 0 dominates (full-rate within 50 m), each outer halo adds its bounded budget at a falling rate.
+The levers that hold it down — quiet entities send nothing, dead-reckoning cuts frames, looped keyframes are
+`O(delta)` — are in [CORE.md → Capacity and passing](CORE.md#capacity-and-passing).
+
+**What is measured, honestly.** There is **no live cloud run** and no player-count leaderboard here. The
+capacity claim is the **per-core model (§5) plus a desk measurement**: the migration gate at commit
+`7605721` — node A commits through its budget and reports **64**, a fresh node B resumes and reaches
+**128 = 2·BUDGET**, the `NO_RESUME` control fails. No player counts, throughput or cloud results are claimed
+beyond that.
+
+**Phase 1 deliverables.** The slice plan lands the hook first: the migratable tick kernel (done), then
+build-with-the-meshing-pen, seen-by-everyone, save-&-share, social co-presence, the per-entity-cost lever, the
+full ECALL ABI (`StoreTuple` — `getRange` / `clear` on tuple keys), then the rest of the garrison loop and VR
+as a mode, then an optional native launcher — plus the CUA play-through bot (with its planted control), the
+flat / web client, and the telemetry / dot-map recorder. Each item lands only when the CUA play-through still
+passes and, where it touches the simulator, is BUGGIFY-green.
 
 ## 8. Positioning and sustainability
 

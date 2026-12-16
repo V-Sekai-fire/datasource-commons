@@ -61,12 +61,26 @@ bespoke system.
 
 ## Strata and layers
 
-The world has **strata**: points of interest and layers a player can be on, one at a time. A layer is
-whatever the product wants it to be. Visibility reaches **across layers** — a peer on an under-layer is still
-seen where the world-space distance says so (see [What every player sees](#what-every-player-sees)). Some
-strata are **locked**: the product unlocks them per player (a role, an earned place) through its own content
-and verbs, never by a core op alone. The reference product maps strata to social roles and POIs; what being
-on a stratum _means_ is the product's business, not the core's.
+The world has **strata** — the layers and points of interest a player occupies, **exactly one at a time**,
+starting on a default stratum on join. A stratum is whatever the product makes it (a plaza, a stage, a
+workshop, a surface/dungeon pair); what being on one _means_ for mechanics is the product's business, not the
+core's. The reference product maps strata to garrison's social roles and POIs.
+
+- **No terrain grid.** There is no cell map of where a player may stand: the world is the **built, committed
+  state**, so where you can go is where something has been built and which stratum it exposes. The open
+  default is one stratum everywhere.
+- **Switching** is the `LAYER` verb: valid when the target stratum is exposed where the player is and the
+  player holds it, otherwise refused — the stratum analogue of a wall. Asking for the stratum you are already on
+  is a harmless no-op.
+- **Locked strata.** Some strata are locked; the product unlocks them per player — a role earned, a place
+  granted — through its own content and verbs. **A core op alone never unlocks a stratum**, so a player who
+  only moves, USEs and switches keeps their default strata (the closed-world line: unlock is product content,
+  not a new core primitive).
+- **Visibility crosses strata.** The vis-check is **world-space distance, not per-stratum**: a peer on an
+  under-layer within halo 0 is seen ([What every player sees](#what-every-player-sees)). Locking a stratum
+  shapes where players go; it cannot hide the crowd from the authority.
+- **Membership is committed state.** Which stratum a player is on is durable tuple state, read key-ordered
+  like everything else, so a re-stepped or migrated world places everyone on the same stratum bit-identically.
 
 ## What every player sees
 

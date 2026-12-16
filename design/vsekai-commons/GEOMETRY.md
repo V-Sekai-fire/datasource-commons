@@ -129,8 +129,65 @@ bakers (`adaptive-manifold-sdf-solver`, `taubin-sdf-normalization`, `anny-to-csg
 
 ## Appendix: op/basis codes
 
-The op-code and basis-code tables (closed, append-only) are the normative enumeration; a JSON-schema sketch of
-the op-tree node accompanies them. (To be filled as the evaluators land; numbers are append-only from here.)
+The normative enumeration. Codes are **closed and append-only** — `0x00` is reserved (unset), an unlisted code
+is invalid, and new entries only ever append. Codes are grouped by range for readability, not by any runtime
+meaning.
+
+**Op codes.**
+
+| Code | Op | Params |
+|---|---|---|
+| `0x01` | `sphere` | radius |
+| `0x02` | `box` | half-extents (x, y, z) |
+| `0x03` | `rounded_box` | half-extents, corner radius |
+| `0x04` | `capsule` | half-height, radius |
+| `0x05` | `tapered_capsule` | half-height, radius a, radius b |
+| `0x06` | `plane` | normal, offset |
+| `0x07` | `torus` | major radius, minor radius |
+| `0x10` | `union` | children |
+| `0x11` | `intersection` | children |
+| `0x12` | `difference` | children (a − rest) |
+| `0x13` | `smooth_union` | children, blend k |
+| `0x20` | `slug_outline` | signed Bézier glyph/path bands (2D) |
+| `0x30` | `translate` | int64-µm offset |
+| `0x31` | `rotate` | swing-twist (as the entity packet) |
+| `0x32` | `scale` | per-axis factor |
+| `0x40` | `loop_keyframes_basis` | basis code, loop, keyframe coefficients |
+
+**Basis codes** (the `basis` of `0x40`):
+
+| Code | Basis | Gives |
+|---|---|---|
+| `0x00` | `temporal` | motion |
+| `0x01` | `morph` | blendshape deformation |
+| `0x02` | `skin` | skeletal deformation |
+| `0x03` | `sdf_coeff` | a shape as coefficients over SDF primitives |
+| `0x04` | `point_impulse` | a point cloud |
+| `0x05` | `anisotropic_gaussian` | Gaussian splats (3DGS) |
+
+**Op-tree node (JSON-schema sketch).**
+
+```json
+{
+  "op": "0x12",
+  "xform": { "t": [0, 0, 0], "r": [0, 0, 0], "s": [1, 1, 1] },
+  "params": {},
+  "children": [
+    { "op": "0x02", "params": { "half": [1000000, 1000000, 1000000] } },
+    { "op": "0x01", "params": { "radius": 1200000 } }
+  ]
+}
+```
+
+A `0x40` node carries `basis`, a `loop` descriptor, and `keyframes` (the coefficients) instead of `children`:
+
+```json
+{ "op": "0x40", "basis": "0x05", "loop": { "period_ticks": 0 }, "keyframes": [ /* coefficients */ ] }
+```
+
+Transforms are int64 micrometre / swing-twist, matching the wire frame; `period_ticks` 0 means no loop (a
+static expansion). The tables and schema are versioned by this document's changelog; codes never change
+meaning once assigned.
 
 ## Changelog
 
