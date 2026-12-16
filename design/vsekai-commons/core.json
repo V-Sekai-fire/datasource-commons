@@ -18,6 +18,17 @@
     "ring_budget": "bounded per ring (impostors / coarse bodies)",
     "hysteresis": "keep-buffer at each ring boundary, as halo0_keep_m is to halo0_m"
   },
+  "event": {
+    "_comment": "The party: the seeded, moving crowd-magnet (CORE.md -> Why there's a core at all; PRD.md section 2.4). One active at a time in the reachable default stratum so every player can get there. A session-start seed drives splitmix64; every every_ticks the point jumps max_jump_m from the last, reflected into the reachable region (margin_m off its edge), radius radius_m. Deterministic, so CUA converges on it, the BUGGIFY gate stays bit-identical, and no build pre-tunes. Announced as a class-128 command, not a new primitive. This is the worst case the vis per-ring budget and the migration path must survive: the crowd arrives at an island, crosses resume_budget, and is handed to the next.",
+    "seed": "revealed at session start",
+    "generator": "splitmix64",
+    "every_ticks": 3840,
+    "radius_m": 50,
+    "max_jump_m": 500,
+    "margin_m": 100,
+    "stratum": "reachable default",
+    "announce": "class-128 command"
+  },
   "strata": {
     "_comment": "Points of interest and layers a player is on, one at a time (CORE.md -> Strata and layers). Visibility crosses layers.",
     "layers_per_player": 1,

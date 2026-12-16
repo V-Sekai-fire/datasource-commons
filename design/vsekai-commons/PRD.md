@@ -105,33 +105,57 @@ SCULPT (meshing pen) → COMMIT to the one world (op 32) → SEEN by everyone �
 artifact. The shape vocabulary and limits are in [GEOMETRY.md](GEOMETRY.md); the ABI op and lease in
 [`core.json`](core.json) (`abi`, `sculpt`).
 
-### 2.4 Social co-presence
+### 2.4 The party (the swarm event)
 
-The secondary pillar — what makes the world live rather than a build viewer. Being with people and doing
-things together, not a separate mode.
+The secondary pillar made into an event: the moving crowd that **breaks static island partitioning**. One
+party at a time pulls the population into one place, forcing a single island to hold a dense crowd and then
+hand it on — the worst case the concentric halos (§5) and the migration path exist to survive. Without it,
+capacity is an abstraction; with it, the architecture has something to fail against.
 
-- **Avatar presence.** Each player is an `avatar` with `tracked_part` entities for head, hands and hips (the
-  packet's classes, [PROTOCOL.md](PROTOCOL.md#classes)), so others see where you look, point and stand — the
-  body language that carries a social space. A `persona` is a simulated presence that is not a player (a
+- **One at a time, reachable by all.** The party sits in the **reachable default stratum** so every player —
+  flat or VR, on foot or teleported — can get there. Teleport-to-friends and the live feed (§2.5) point the
+  way.
+- **It moves on a seeded schedule.** A session-start seed drives `splitmix64`; every **3840 ticks (60 s at
+  64 Hz)** the point jumps a fixed world distance (`max_jump_m`) from the last, reflected into the reachable
+  region, radius `radius_m` ([`core.json`](core.json) `event`). Fixed and seeded, so the CUA bot (§6)
+  converges on it and verifies the path, the BUGGIFY gate stays bit-identical, and no build can pre-tune where
+  the crowd will be.
+- **Announced as a command, not a new message.** The party's position, radius and next-move tick ride a
+  **class-128 command** in the closed entity packet (the heartbeat is another), so adding it costs no new
+  primitive ([PROTOCOL.md](PROTOCOL.md#classes)).
+- **The crowd migrates with it.** As the party lands on an island and the crowd crosses that island's budget,
+  the migration path hands the island off (node A → node B,
+  [CORE.md → The migration path](CORE.md#the-migration-path)); the hot island changes through the session
+  rather than one core carrying the crowd forever.
+- **The product decides what it is** — a concert, a premiere, a build jam — the social magnet, themed per
+  product (tidepool's analogue is a feeding frenzy or a boss). Smaller per-stratum parties may also pop up.
+
+### 2.5 Multiplayer, client and UI
+
+What makes the world live, and how the player sees it. Presence is the first pillar here; the client renders
+it.
+
+- **See everyone nearby.** Each player is an `avatar` with `tracked_part` entities for head, hands and hips
+  (the packet's classes, [PROTOCOL.md](PROTOCOL.md#classes)), so others see where you look, point and stand,
+  along with their build and interaction state. A `persona` is a simulated presence that is not a player (a
   guide, a performer).
-- **Spatial voice and emotes** fall off with world-space distance, so a conversation stays local to the
-  people near you — the same radius the vis-check draws (halo 0, §5).
+- **Nameplates** send a name once, when a player comes into view.
+- **Spatial voice, local chat and emotes** fall off with world-space distance, so a conversation stays local
+  to the people near you — the same radius the vis-check draws (halo 0, §5).
 - **Social roles and strata.** Garrison's roles map onto strata; a role can unlock a stratum — a stage, a back
-  room — through the product's own content, never a core op.
-- **Teleport-to-friends** closes distance across a large world in one authority jump.
-- **The live feed** surfaces what people make — a build committed, a space opened — so creation is a social
-  event, not a private act. It is a product-layer broadcast over the content face, not core state.
-
-### 2.5 Client, art and presence UI
-
+  room — through the product's own content, never a core op. **Teleport-to-friends** closes distance across a
+  large world in one authority jump.
+- **The live feed (global):** builds committed, spaces opened, and **party alerts**, so creation is a social
+  event and the crowd knows where the party is. A product-layer broadcast over the content face, not core
+  state.
+- **The density map.** The authority sends the party's position plus a coarse **player-density map**, so the
+  client can show where the crowds are — the dot-map shot (§7).
 - **The client is flat-first with a VR mode** (§7): a zero-install desktop/web build is the front door; the
-  same codebase runs a high-fidelity VR mode on desktop and standalone headsets.
-- **Avatars** are user-uploaded **VRM**. Their **MToon** materials are the baseline; V-Sekai Commons renders
-  them through a **PBR-capable cel shader (the SCSS approach — cel plus PBR lighting)** lit by a
-  **volumetric-GI** solution — richer than a flat MToon bake — with per-platform shader and performance tiers;
-  colours validated in **OKLab** through a runnable checker, not by eye.
-- **Presence UI:** nameplates, voice, emotes, the live feed of what people make, and the meshing-pen build
-  UI. The client draws the world; the authority sends the shared state.
+  same codebase runs a high-fidelity VR mode on desktop and standalone headsets. Avatars are user-uploaded
+  **VRM**; their **MToon** materials are the baseline, rendered through a **PBR-capable cel shader (the SCSS
+  approach — cel plus PBR lighting)** lit by a **volumetric-GI** solution, with per-platform shader and
+  performance tiers; colours validated in **OKLab** through a runnable checker, not by eye. The client draws
+  the world and the meshing-pen build UI; the authority sends the shared state.
 
 ---
 
@@ -197,6 +221,9 @@ contracts (unlisted op/class/kind → invalid, numbering append-only):
   (newest-tick-wins → no delta, no packet), the decoder **dead-reckons** from a few acked snapshots so the
   authority sends fewer frames, and a looped keyframe is `O(delta)`
   ([PROTOCOL.md → The entity packet](PROTOCOL.md#the-entity-packet)).
+- **The worst case is the party** (§2.4): a crowd packed into one halo 0, the densest this cost ever gets.
+  The per-ring budget is sized for it — distant onlookers see the party through the outer halos at their
+  aggregated budget, not as one packet each.
 
 ---
 
@@ -207,8 +234,10 @@ A change is done when it passes the gate, not when it compiles.
 ### CUA behaviour
 
 CUA (the computer-use driver) replays **one change to the running product** end-to-end — build it, see it,
-save it — driving the flat client, since CUA wears no headset. Every change ships with a **planted no-op
-control** that must _not_ pass, so a gate that always passes is caught.
+save it — driving the flat client, since CUA wears no headset. Because the party's path is seeded and
+deterministic (§2.4), CUA can **converge on the party** and verify it stands where the seed says, the same
+crowd that drives the migration measurement below. Every change ships with a **planted no-op control** that
+must _not_ pass, so a gate that always passes is caught.
 
 ### What the gate checks
 
@@ -240,7 +269,8 @@ In one view, each check and what passes it:
 Build `fdbserver` with cmake/ninja in the nix devShell; build the guest ELF for **rv64imac**; run the
 workload twice per seed with `-b on`, across seeds. The planted control (`-control.toml` / `NO_RESUME`) must
 fail in the same run. The migration slice's acceptance: node A reports **64**, node B resumes and reaches
-**128 = 2·BUDGET**, the control reaches 64 and fails.
+**128 = 2·BUDGET**, the control reaches 64 and fails. This is the party in miniature — a crowd arriving at an
+island, crossing its budget, and being handed to a fresh node — reduced to the one measurement a desk can run.
 
 ---
 
@@ -276,7 +306,8 @@ frictionless reach**.
 **Bandwidth (model, not a swarm number).** Per viewer the wire cost is `100 bytes × Σ(halo entities × halo
 rate)`: halo 0 dominates (full-rate within 50 m), each outer halo adds its bounded budget at a falling rate.
 The levers that hold it down — quiet entities send nothing, dead-reckoning cuts frames, looped keyframes are
-`O(delta)` — are in [CORE.md → Capacity and passing](CORE.md#capacity-and-passing).
+`O(delta)` — are in [CORE.md → Capacity and passing](CORE.md#capacity-and-passing). The **party (§2.4) is the
+stress case** this must survive and the **dot-map shot** the density map (§2.5) draws.
 
 **What is measured, honestly.** There is **no live cloud run** and no player-count leaderboard here. The
 capacity claim is the **per-core model (§5) plus a desk measurement**: the migration gate at commit
