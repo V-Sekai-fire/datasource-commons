@@ -1,5 +1,5 @@
 #include "tidepool.hpp"
-#include "../../json/json.hpp"
+#include "../json/json.hpp"
 #include <algorithm>
 #include <fstream>
 #include <sstream>

@@ -10,7 +10,7 @@ add_executable(tidepool_server
   server/world.cpp
   server/udp.cpp
   ../tidecore/core.cpp
-  server/tidepool.cpp
+  ../tidepool/tidepool.cpp
   server/fdb_layer_memory.cpp
   ../morton/morton2d_gen.c
   ../morton/row_gen.c
