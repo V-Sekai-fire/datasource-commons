@@ -5,3 +5,9 @@ df90cc89de67ea4748c8cadd18e6fc4ce7fda12e
 
 # Reorganize into guest/ and layers/ and normalize line endings to LF
 9faecbfdaad903ca622f0d9c746609fc17429d93
+
+# Rename guest/ to guests/
+8fbad3b2c8191f680d2acb8ba7110eb3e9c80480
+
+# Format the lifted layers to satisfy the clang-format hook
+a4d39fe55170520147f05025b95248afc9ef55a1
