@@ -105,6 +105,11 @@ SCULPT (meshing pen) → COMMIT to the one world (op 32) → SEEN by everyone �
 artifact. The shape vocabulary and limits are in [GEOMETRY.md](GEOMETRY.md); the ABI op and lease in
 [`core.json`](core.json) (`abi`, `sculpt`).
 
+**The origination tier.** This loop is the free bottom of the content lifecycle (§8): anyone publishes a
+build for nothing, and SAVE & SHARE hands others an artifact they can **adapt and build on cheaply** (casync
+dedup → cheap derivation — the adaptation tier). The Like (§2.5) is how a creation earns the next, bigger
+production, up to the party (§2.4).
+
 ### 2.4 The party (the swarm event)
 
 The secondary pillar made into an event: the moving crowd that **breaks static island partitioning**. One
@@ -129,6 +134,9 @@ capacity is an abstraction; with it, the architecture has something to fail agai
   rather than one core carrying the crowd forever.
 - **The product decides what it is** — a concert, a premiere, a build jam — the social magnet, themed per
   product (tidepool's analogue is a feeding frenzy or a boss). Smaller per-stratum parties may also pop up.
+- **It is the top of the content lifecycle** (§8): the most-Liked, demand-validated creations graduate from a
+  personal build into the featured, scheduled, world-wide event everyone converges on — the top production the
+  ladder exists to reach.
 
 ### 2.5 Multiplayer, client and UI
 
@@ -148,6 +156,13 @@ it.
 - **The live feed (global):** builds committed, spaces opened, and **party alerts**, so creation is a social
   event and the crowd knows where the party is. A product-layer broadcast over the content face, not core
   state.
+- **The Like.** A player gives a **Like** to a build, a space or the party — **give-only and positive-only,
+  never a dislike, not currency, never spent or traded**. Likes accumulate as product-layer state over the
+  content face (not core state) and are the **demand signal** that drives escalation up the content lifecycle
+  (§8): a creation climbs the ladder only as far as its Likes carry it. The act of giving one rides a
+  **class-128 command** (like the heartbeat and the party announce,
+  [PROTOCOL.md](PROTOCOL.md#classes)), so it adds no new primitive; the feed and the density map surface where
+  the Likes are landing.
 - **The density map.** The authority sends the party's position plus a coarse **player-density map**, so the
   client can show where the crowds are — the dot-map shot (§7).
 - **The client is flat-first with a VR mode** (§7): a zero-install desktop/web build is the front door; the
@@ -329,10 +344,22 @@ passes and, where it touches the simulator, is BUGGIFY-green.
 - **Monetization is update-based content release** — serialized drops (seasons / chapters / packs) are the
   payment event, each release validating and funding the next, over an always-on cosmetic / UGC-marketplace
   layer.
-- **Sustainability is a risk-laddered media-mix on the one content primitive:** cheap UGC origination →
-  demand-validated escalation of the popular creations → update-based content releases (the paid cadence),
-  extensible to physical merch (figures and kits of popular avatars and builds). Each tier is gated on demand
-  the way the §6 slice plan is gated on the gate; the recurring layer is the durable revenue.
+- **Sustainability is a content lifecycle — a risk-laddered media-mix on the one content primitive.** It
+  mirrors the web-novel → light-novel → manga → anime ladder: free origination, a measured demand signal, then
+  each bigger production tier gated on the demand the prior tier proved. The ladder, tier by tier:
+
+  | Tier | What it is here |
+  |---|---|
+  | **Origination** (free) | SCULPT → COMMIT → SAVE & SHARE: anyone publishes a content artifact for free (§2.3). |
+  | **Demand signal** | the **Like** (§2.5) — give-only, positive-only appreciation — surfaced via the feed and density map; the measure of what is wanted. |
+  | **Curated release** (paid) | a well-Liked build earns a higher-fidelity production pass, sold as an update-release drop. |
+  | **Adaptation** | others build on and remix the artifact — casync dedup makes derivation cheap (§2.3). |
+  | **The featured event** | the most-Liked, demand-validated creations graduate into **the party** (§2.4) — the world-wide live event. |
+  | **Merch** | physical figures and kits of popular avatars and builds. |
+
+  Each tier is gated on demand the way the §6 slice plan is gated on the gate: a creation climbs only as far as
+  the Likes carry it, so production spend always trails proven want. The recurring curated-release layer is the
+  durable revenue; origination stays free, so the door is never the paywall.
 
 ## 9. Standing constraints
 
@@ -368,4 +395,5 @@ passes and, where it touches the simulator, is BUGGIFY-green.
 ## Changelog
 
 - **v1 (Draft)** — 2026-12-15: initial draft. The build-and-share world on the closed core; three closed wire
-  contracts ([PROTOCOL.md](PROTOCOL.md)); geometry is the CSG/SDF/Slug IR ([GEOMETRY.md](GEOMETRY.md)).
+  contracts ([PROTOCOL.md](PROTOCOL.md)); geometry is the CSG/SDF/Slug IR ([GEOMETRY.md](GEOMETRY.md)). The
+  party (the swarm event); the content lifecycle with the Like as its give-only demand signal (§2.5, §8).
