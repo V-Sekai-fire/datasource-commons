@@ -65,8 +65,10 @@ class World : public NetHandler {
 	void on_open(Session *s) override;
 	bool on_msg(Session *s, const CMsg &m) override;
 	void on_close(Session *s) override;
-	// One tick after its messages: simulate, grid, commit rows, fan out.
-	void step();
+	// One tick after its messages: simulate, grid, commit rows, fan out. Awaited: the commit is a Future.
+	Future<Void> step();
+	// Prepare FDB before the first tick (proc 0 clears the subspace for a fresh world at tick 0).
+	Future<Void> prepareStorage();
 	uint32_t tick = 0;
 	size_t online = 0;
 	double sim_ms = 0, fdb_ms = 0, fan_ms = 0;
@@ -275,8 +277,8 @@ class World : public NetHandler {
 	void colour_blocks();
 	void run_block(size_t b);
 	void encode_and_grid();
-	void commit_start();
-	bool commit_finish();
+	Future<Void> commit_start();
+	Future<bool> commit_finish();
 	void build_views();
 	void send_views();
 	void build_view(size_t v, Scratch &sc);

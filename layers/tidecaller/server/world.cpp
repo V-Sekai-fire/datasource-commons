@@ -20,7 +20,7 @@ constexpr float AOI = 150.0f, AOI_KEEP = 155.0f, NEAR = 50.0f, CELL = 25.0f;
 constexpr uint32_t FAR_EVERY = 4;
 constexpr size_t GRID = 400, STOCK_GRID = 100, DENSITY = 32, LEAVE_UDP_IDS = 300, BOBBERS_MAX = 200;
 constexpr double STOCK_CELL = 100.0;
-constexpr uint32_t NONE = UINT32_MAX;
+constexpr uint32_t NO_INDEX = UINT32_MAX;
 constexpr uint8_t FL_CHANGED = 1, FL_CHAT = 2, FL_DUE = 4;
 
 static double ms_since(std::chrono::steady_clock::time_point t) {
@@ -96,8 +96,8 @@ void World::add_player(Session *s, const std::string &name) {
 		slot = alive_.size();
 		alive_.push_back(false);
 		ids_.push_back(0), xs_.push_back(0), ys_.push_back(0), states_.push_back(0), prev_states_.push_back(0);
-		bob_.push_back({0, 0}), next_event_.push_back(NONE), move_seq_.push_back(0), names_.emplace_back();
-		boat_lv_.push_back(0), layers_.push_back(0), dirs_.push_back({0, 0}), chat_idx_.push_back(NONE);
+		bob_.push_back({0, 0}), next_event_.push_back(NO_INDEX), move_seq_.push_back(0), names_.emplace_back();
+		boat_lv_.push_back(0), layers_.push_back(0), dirs_.push_back({0, 0}), chat_idx_.push_back(NO_INDEX);
 		recs_.push_back({}), changed_.push_back(false), players_.emplace_back(), views_.emplace_back();
 		row_new_.push_back(false);
 		home_.push_back(-1), cur_.push_back(-1), home_rec_.push_back({}), pend_rec_.push_back({});
@@ -123,13 +123,13 @@ placed:
 	xs_[slot] = (float)x, ys_[slot] = (float)y;
 	states_[slot] = prev_states_[slot] = pack_state(coast::VESSEL_FOOT, ACT_IDLE);
 	bob_[slot] = {0, 0};
-	next_event_[slot] = NONE;
+	next_event_[slot] = NO_INDEX;
 	move_seq_[slot] = 0;
 	names_[slot] = clean_name(name, id);
 	boat_lv_[slot] = 0;
 	layers_[slot] = coast::LAYER_FOOT;
 	dirs_[slot] = {0, 0};
-	chat_idx_[slot] = NONE;
+	chat_idx_[slot] = NO_INDEX;
 	row_new_[slot] = true;
 	home_[slot] = -1;
 	if (born_.size() <= slot) born_.resize(slot + 1, 0);
@@ -164,8 +164,8 @@ void World::remove_player(size_t slot) {
 	alive_[slot] = false;
 	home_[slot] = -1; // its home block drops it at its next commit
 	ids_[slot] = 0;
-	next_event_[slot] = NONE;
-	chat_idx_[slot] = NONE;
+	next_event_[slot] = NO_INDEX;
+	chat_idx_[slot] = NO_INDEX;
 	View &v = views_[slot];
 	v.vis.clear(), v.out.clear(), v.events.clear(), v.unrel.clear();
 	free_.push_back(slot);
@@ -268,7 +268,7 @@ void World::escape(size_t slot, uint8_t reason) {
 
 void World::clear_cast(size_t slot) {
 	if (players_[slot]) players_[slot]->cast.reset();
-	next_event_[slot] = NONE;
+	next_event_[slot] = NO_INDEX;
 	bob_[slot] = {0, 0};
 	set_activity(slot, ACT_IDLE);
 }
@@ -375,7 +375,7 @@ void World::on_cast(size_t slot, float x, float y) {
 	double delay = rules::bite_delay_s(rng_.f64(), bite_eff, (double)stock_[cell], frenzy, structure);
 	uint32_t bite_tick = tick + (uint32_t)std::ceil(delay * TICK_HZ);
 	uint8_t n_nib = (uint8_t)rng_.below(3);
-	uint32_t nib[2] = {NONE, NONE};
+	uint32_t nib[2] = {NO_INDEX, NO_INDEX};
 	for (int i = 0; i < n_nib; i++) {
 		double t = delay * (0.3 + 0.55 * rng_.f64());
 		nib[i] = tick + (uint32_t)std::max(std::ceil(t * TICK_HZ), 1.0);
@@ -603,7 +603,7 @@ void World::on_chat(size_t slot, const std::string &text) {
 	std::string t = trim(text);
 	if (t.empty() || t.size() > g.world.chat_max_bytes || has_control(t)) return reject(slot, op::C_CHAT, reason::BAD_INPUT);
 	Player &p = *players_[slot];
-	if (tick < p.chat_ready || chat_idx_[slot] != NONE) return reject(slot, op::C_CHAT, reason::RATE);
+	if (tick < p.chat_ready || chat_idx_[slot] != NO_INDEX) return reject(slot, op::C_CHAT, reason::RATE);
 	p.chat_ready = tick + g.world.chat_cooldown_ticks;
 	chat_idx_[slot] = (uint32_t)chats_.size();
 	chats_.push_back(t);
@@ -617,7 +617,7 @@ void World::simulate() {
 		if (next_event_[s] > tick || !alive_[s]) continue;
 		auto &cast = players_[s]->cast;
 		if (!cast) {
-			next_event_[s] = NONE;
+			next_event_[s] = NO_INDEX;
 			continue;
 		}
 		Cast &c = *cast;
@@ -736,7 +736,7 @@ void World::encode_and_grid() {
 			qx_[j] = quantize(xs_[q]), qy_[j] = quantize(ys_[q]), due_[j] = (tick + ids_[q]) % FAR_EVERY == 0;
 			uint8_t f = 0;
 			if (changed_[q]) f |= FL_CHANGED;
-			if (chat_idx_[q] != NONE) f |= FL_CHAT;
+			if (chat_idx_[q] != NO_INDEX) f |= FL_CHAT;
 			if ((tick + ids_[q]) % FAR_EVERY == 0) f |= FL_DUE;
 			fl_[j] = f;
 		}
@@ -922,7 +922,7 @@ void World::run_block(size_t b) {
 // commit_finish() waits for them. The layer builds the tick's views meanwhile,
 // so the commit latency is hidden behind work; frames still go out only after
 // the last commit.
-void World::commit_start() {
+Future<Void> World::commit_start() {
 	fdb_.wait_left_ns = fdb_budget_ms_ > 0 ? (int64_t)fdb_budget_ms_ * 1000000 : -1; // RFD66606-6009 gate
 	colour_blocks();
 	BlockTxn &w = txns_[(size_t)blocks_total_];
@@ -946,24 +946,28 @@ void World::commit_start() {
 		if (fdb_rv_chain_ && fdb_.committed_max >= 0 &&
 		    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() - fdb_.committed_at_ns < 2'000'000'000LL)
 			colour_rv_ = fdb_.committed_max;
-		else colour_rv_ = fdb_.read_version();
+		else colour_rv_ = co_await fdb_.read_version();
 		pool_.parallel_for(mine.size(), [&](size_t lo, size_t hi, int) {
 			for (size_t q = lo; q < hi; q++) run_block(mine[q]);
 		});
 		if (c + 1 < colours) {
+			// Await this colour before the next reads its version, so a later colour sees the earlier's writes.
 			for (size_t b : mine) {
-				block_ok_[b] = txns_[b].empty() || fdb_.finish(txns_[b]);
-				commit_ok_ &= block_ok_[b] != 0;
+				bool ok = txns_[b].empty() ? true : co_await fdb_.finish(txns_[b]);
+				block_ok_[b] = ok;
+				commit_ok_ &= ok;
 			}
 		} else in_flight_ = mine;
 	}
+	co_return;
 }
 
-bool World::commit_finish() {
+Future<bool> World::commit_finish() {
 	bool ok = commit_ok_;
 	for (size_t b : in_flight_) {
-		block_ok_[b] = txns_[b].empty() || fdb_.finish(txns_[b]);
-		ok &= block_ok_[b] != 0;
+		bool blockOk = txns_[b].empty() ? true : co_await fdb_.finish(txns_[b]);
+		block_ok_[b] = blockOk;
+		ok &= blockOk;
 	}
 	in_flight_.clear();
 	// The dual step (per contact, after every block's outcome is known): a
@@ -977,10 +981,20 @@ bool World::commit_finish() {
 		}
 	}
 	BlockTxn &w = txns_[(size_t)blocks_total_];
-	if (!w.empty()) ok &= fdb_.finish(w);
+	if (!w.empty()) {
+		bool worldOk = co_await fdb_.finish(w);
+		ok &= worldOk;
+	}
 	commit_ok_ = true;
 	fdb_.wait_left_ns = -1;
-	return ok;
+	co_return ok;
+}
+
+Future<Void> World::prepareStorage() {
+	// A fresh world at tick 0: proc 0 clears the ("tidepool",) subspace before the first tick.
+	if (proc_ == 0)
+		co_await fdb_.reset();
+	co_return;
 }
 
 // Fan-out: every view is its own, so each core builds a share (while the
@@ -1211,7 +1225,7 @@ void World::build_view(size_t v, Scratch &sc) {
 		float ddx = xs_[q] - vx, ddy = ys_[q] - vy;
 		if (ddx * ddx + ddy * ddy <= AOI * AOI) chat_from_.push_back(q);
 	}
-	if (chat_idx_[v] != NONE) chat_from_.push_back((uint32_t)v);
+	if (chat_idx_[v] != NO_INDEX) chat_from_.push_back((uint32_t)v);
 	Buf &out = view.out;
 	for (uint32_t q : enters_) {
 		size_t a = begin(out, op::S_INFO);
@@ -1492,7 +1506,7 @@ void World::emit_view(size_t v, Scratch &sc) {
 		float ddx = xs_[q] - vx, ddy = ys_[q] - vy;
 		if (ddx * ddx + ddy * ddy <= AOI * AOI) chat_from_.push_back(q);
 	}
-	if (chat_idx_[v] != NONE) chat_from_.push_back((uint32_t)v);
+	if (chat_idx_[v] != NO_INDEX) chat_from_.push_back((uint32_t)v);
 	Buf &out = view.out;
 	for (uint32_t q : enters_) {
 		size_t a = begin(out, op::S_INFO);
@@ -1550,7 +1564,7 @@ void World::emit_view(size_t v, Scratch &sc) {
 	end(st, a);
 }
 
-void World::step() {
+Future<Void> World::step() {
 	if (plant_slow_) { // planted lane (CHANGELOG round 2): a per-player cost the probe must see
 		uint64_t h = tick;
 		for (size_t v : live_)
@@ -1559,7 +1573,7 @@ void World::step() {
 	}
 	auto t0 = std::chrono::steady_clock::now();
 	sweep_pending();
-	commit_start(); // the blocks: move, encode, start their commits
+	co_await commit_start(); // the blocks: move, encode, start their commits
 	auto ts = std::chrono::steady_clock::now();
 	simulate();
 	encode_and_grid();
@@ -1574,7 +1588,8 @@ void World::step() {
 	// RFD66606-6009 (--frames-wait 0): frames go out whatever the commit did,
 	// and they no longer claim it landed; a block that missed its gate is
 	// written whole by the next tick's commit, the next viable entry.
-	bool shown = commit_finish() || send_on_failure_ || !frames_wait_;
+	bool committed = co_await commit_finish();
+	bool shown = committed || send_on_failure_ || !frames_wait_;
 	bool claims = shown && (frames_wait_ || send_on_failure_); // frames say every block committed
 	fdb_ms += ms_since(tf);
 	if (audit_ && tick % (uint32_t)audit_ == 0) {
@@ -1586,7 +1601,8 @@ void World::step() {
 		std::unordered_map<uint32_t, std::array<uint8_t, 40>> newest; // the world as a reader of FDB sees it
 		bool whole = true;
 		for (int b = 0; b < blocks_total_; b++) {
-			if (!fdb_.read_block((uint32_t)b, got)) {
+			bool blockRead = co_await fdb_.read_block((uint32_t)b, got);
+			if (!blockRead) {
 				audit_unread++;
 				whole = false;
 				continue;
@@ -1626,7 +1642,8 @@ void World::step() {
 		// This times the read a process would do to source the world from FDB instead of memory.
 		auto tw = std::chrono::steady_clock::now();
 		std::string w;
-		if (fdb_.read_world(w)) {
+		bool worldRead = co_await fdb_.read_world(w);
+		if (worldRead) {
 			std::unordered_map<uint32_t, std::pair<uint32_t, const uint8_t *>> newest; // id -> (write-tick, 40-byte row)
 			for (size_t o = 0; o + 40 <= w.size(); o += 40) {
 				uint32_t id, wt;
@@ -1660,12 +1677,12 @@ void World::step() {
 		}
 		udp_.tick_flush();
 		tick++;
-		return;
+		co_return;
 	}
 	auto t2 = std::chrono::steady_clock::now();
 	send_views();
 	udp_.tick_flush();
-	std::fill(chat_idx_.begin(), chat_idx_.end(), NONE);
+	std::fill(chat_idx_.begin(), chat_idx_.end(), NO_INDEX);
 	chats_.clear();
 	bcast_.clear();
 	tick++;
