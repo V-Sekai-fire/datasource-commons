@@ -49,23 +49,17 @@ The capacity target is **linear per-core entity capacity at bounded density** (�
 
 ## 4. Analysis
 
-Running the _whole_ engine as a guest, not only the tick kernel, needs the engine's inputs — program
-arguments and filesystem — in the Tuple layer too. The shape:
+Near-term guests are **purpose-built `rv64imac` ELFs on the GuestRV ECALL ABI** — as the running slice is
+(`godot_mainloop_guest.c`, ops 30/31/32), with no Linux userland. Running the _whole_ Godot binary as a
+guest — its program arguments and filesystem in the Tuple layer too — is a **future generalization, not
+current scope**: it would wrap the engine as an OCI `riscv64` image over an EROFS rootfs of content-addressed
+FDB blocks (`FdbChunkStore`) behind a deterministic Linux-syscall subset (the linuxulator design). Building,
+seen-by-everyone, and save-&-share need only the tick kernel + SCULPT + the vis-check + the OCI/casync
+content primitive — all of which exist today.
 
-- **Envelope: the OCI image/artifact format** (`architecture: riscv64`). The image config carries the
-  arguments (`Cmd`/`Entrypoint`/`Env`/`WorkingDir`); blobs are content-addressed; it is buildable with
-  `nix dockerTools`/buildah and inspectable with skopeo. This is the runwasi pattern — reuse the OCI
-  machinery for a non-Linux execution target.
-- **Rootfs: a read-only EROFS block image**, stored as fixed-size content-addressed blocks in FDB via the
-  in-tree `FdbChunkStore` (`contrib/fz/src/casync/casync_fdb.h`, digest-keyed, SHA-512/256). A migrating
-  node fetches only the blocks it touches, on demand.
-- **ABI: a deterministic Linux riscv64 syscall subset** (the design of FreeBSD's linuxulator, not its
-  kernel-backed code). The interpreter services the standard Linux syscalls, so guests are ordinary static
-  riscv64 binaries, plus a small custom surface (a `/dev/fdb`-style device or a private-range syscall) for
-  the Tuple-layer authority — the one thing Linux has no syscall for.
-- **Determinism.** Every syscall routes through Sim2 (sim clock, seeded RNG, arena mmap, FDB-backed reads).
-  Godot builds single-threaded, so the single-hart interpreter plus this syscall subset is bit-deterministic
-  with no cooperative scheduler yet.
+- **Determinism.** Every guest action routes through Sim2 (sim clock, seeded RNG, arena mmap, FDB-backed
+  reads). Godot builds single-threaded, so the single-hart interpreter is bit-deterministic with no
+  cooperative scheduler yet.
 
 The Tuple keys reuse FDB's byte format in-guest (byte-identical to `FlowRVStore.cpp::encodeTuple`), and
 op 30/31 already carry arbitrary Tuple byte keys, so a dedicated `StoreTuple` ECALL is a later nicety, not a
@@ -131,16 +125,13 @@ nothing the work needs lives only off the travelling `/mnt/fire` drive.
 5. **Social co-presence** — avatar presence, voice and emotes, social roles, and teleport-to-friends.
 6. **Looped keyframes on a basis** — the per-entity-cost lever (O(delta) commits and fanout), measured
    per-core on the desk; its extrapolation gated bit-exactly by the vis checker.
-7. **GuestRV ECALL ABI incl. `StoreTuple`** (`getRange`/`clear` on tuple keys), determinism-gated, and the
-   **FlowRV→GuestRV rename** across the fork — each hidama toml's `Unseed` recorded just before, so the
-   rename is proven bit-identical.
-8. **Optional combat mode** — physics-melee via the AVBD guest, with any AI-Host / horde / squad content, as
-   one activity among many rather than the spine.
-9. **The rest of the garrison loop** (USE/COMMAND/TRAIN, POI, strata locks) and, last, **WebXR plus a
+7. **GuestRV ECALL ABI incl. `StoreTuple`** (`getRange`/`clear` on tuple keys), determinism-gated.
+8. **The rest of the garrison loop** (USE/COMMAND/TRAIN, POI, strata locks) and, last, **WebXR plus a
    headset** — a human playtest, since CUA wears none.
 
 Each item lands only when the CUA play-through still passes, with its planted no-op control, and — where it
-touches the simulator — BUGGIFY-green.
+touches the simulator — BUGGIFY-green. The fork-wide **FlowRV→GuestRV rename** is housekeeping, not a step —
+land it opportunistically, recording each hidama toml's `Unseed` just before so it is proven bit-identical.
 
 ## 7. Follow-up
 
