@@ -655,3 +655,68 @@ guest never set the asleep flag, so resting cubes were committed every tick.
 a second and sends only its heartbeat (landed in the fork as #113). The fork keeps the per-island publish time in
 its debug line.
 
+---
+
+## 2026-12-16 — RFD66606-5040 — a deterministic decode of the phase manifold (FSQ; solve as reference)
+
+**Question.** GEOMETRY.md's `loop` is a cyclic phase after WalkTheDog, whose pose decoder is a learned
+`deconvs` (a `Conv1d` and ELU stack) over a vector-quantized amplitude codebook. The gate needs a bit-identical
+replay, so the decode, and the split of `f`, `p`, and `A` across `loop` and `keyframes`, were open.
+
+**Apparatus.** `spike/5040-phase-manifold-fsq-decode/`: `phase_decode.cpp` decodes one `0x40` node twice — an
+all-integer Q30 form and the same decode in `double` (the planted control) — as FSQ of `A`, the sine and
+cosine basis signal `Ψ(φ)`, the `deconvs`-shape decoder (conv, ELU, linear), then a small FK and LBS body.
+`run.sh` builds both under g++ and clang++ at -O0, -O2, -O3 -ffast-math and digests 96 steps.
+
+**Observation.** The integer decode is byte-identical across all six builds (`FP=1baa69742adb193f`); the float
+control agrees at -O0 and -O2 and diverges under -ffast-math (three distinct digests). FSQ, rounding each
+scalar to one of L fixed levels, needs no learned codebook.
+
+**Result: PASS.** The decoder frozen to fixed-point integer is deterministic; the float form is not (the
+control fails, as it must). Design-of-record: amplitude uses FSQ, not VQ; the decoder is the learned `deconvs`
+frozen to integer; `loop` carries `{period, p}` and `keyframes` the FSQ codes of `A`. sinew-mocap/solve is a
+reference for the FK and LBS ANNY body stage, not the decoder. Fidelity — trained weights, L, and cross-body
+alignment — is open.
+
+---
+
+## 2026-12-16 — RFD66606-5041 — how a `logic`-basis guest reads the phase φ
+
+**Question.** The `logic` basis shares the `loop`'s phase φ, so "what a guest does with φ" was open; and
+PROTOCOL.md flags that the HLC is not a step count, so `frac(tick / period + p)` over the HLC is ill-defined.
+
+**Apparatus.** A reading of the logic language's `relations/notes/tick-onstart-resume.md`,
+`relations/runtime/vkr_runtime.cpp` (`resident`, `tick_call`), and `fdbserver/netphys/FlowRV.h`. No new
+runnable; the determinism is proven by 5040.
+
+**Observation.** The logic language already defines `on tick:`: each tick the host calls the tick relation with
+the pair `[dt, t]` (`t` seconds since start, `dt = 1/64`, `NaN` on the first tick). `t` derives from
+`native_tick`, the step count, not the HLC. But `native_tick` is a process-local driver counter and the
+keep-area is VM heap, not FDB, and the tick hypercall is `NETPHYS_TICK = 1000`, absent from PROTOCOL.md's op
+table.
+
+**Result.** Decision: the phase clock is the step-count tick number, not the HLC; the `logic` basis reuses the
+`on tick:` `[dt, t]` pair and computes `frac(tick / period + p)` in fixed-point (5040). Open, and recorded in
+the spec: the host must source the committed tick (against CORE's FDB re-step) for resume-stability, and the
+tick hypercall must find its place in the op table. Resume itself is a follow-up proof on the FlowRV harness
+(5010/5011 with resume from 5008/5025), not shown here.
+
+---
+
+## 2026-12-16 — RFD66606-5042 — is a `logic` guest its own ORAS artifact, or inlined?
+
+**Question.** PROTOCOL.md left open whether a `logic` guest is pushed as its own ORAS artifact, the term then
+holding its digest, or inlined in the build's chunks.
+
+**Apparatus.** A reading of CORE.md and PROTOCOL.md against the OCI/ORAS and casync model; no runnable, since
+the question is settled by constraints already in the spec. The confirmatory casync-bytes check over
+`contrib/fz/src/casync/casync_index.h` is noted as a follow-up.
+
+**Observation.** The artifact kinds are a closed enumeration with no `guest` kind; the pin is a content digest
+whether or not a separate manifest exists; casync's content-defined chunker deduplicates a shared guest
+whether it is inline or its own artifact (5037).
+
+**Result.** Decided by constraint: the guest is an inline content-addressed blob in the `build` or `motion`
+artifact, the `logic` term holds its SHA-512/256 digest, and no `guest` kind is added. "Own artifact versus
+inlined" collapses, because the blob is content-addressed either way.
+
