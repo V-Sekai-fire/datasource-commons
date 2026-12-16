@@ -44,8 +44,9 @@ the front door stays zero-install while the authority is still authenticated.
 
 ## Ticks
 
-- There is one counter for the world, up by 1 every tick. The tick is 64 Hz and the budget is 15.6 ms, with
-  the FDB commit dominating it.
+- There is one counter for the world, up by 1 every tick. The tick targets 64 Hz, a 15.6 ms budget; because
+  the FDB commit dominates it, the running rate is 20 Hz and a physics island measures 30 to 40
+  ([CORE.md → The world](CORE.md#the-world), [LOCKSTEP.md](LOCKSTEP.md)).
 - A tick commits under the owner-key lease (ABI op 32): it steps, writes changed state, and the commit runs to
   completion before the next tick.
 - A silent world or island ticks cheaply. With nothing held, pending, or forced, it does a digest-only lease

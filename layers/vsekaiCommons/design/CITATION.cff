@@ -20,7 +20,7 @@ authors:
   - name: V-Sekai
 license: Apache-2.0
 repository-code: "https://github.com/V-Sekai-fire/datasource-foundationdb-layers"
-url: "https://github.com/V-Sekai-fire/datasource-foundationdb-layers/tree/main/design/vsekai-commons"
+url: "https://github.com/V-Sekai-fire/datasource-foundationdb-layers/tree/main/layers/vsekaiCommons/design"
 keywords:
   - metaverse
   - FoundationDB
@@ -67,8 +67,10 @@ notes: |-
   Keep these docs in step with the engine when the ABI or the relational model
   changes, and with contract-entity-packet when the wire changes (AGENTS.md).
 
-  Files (each holds a description, not a byte oracle; the set mirrors
-  tidepool-fire section-for-section, plus GEOMETRY.md, which has no counterpart):
+  Files (each holds a description, not a byte oracle; the vision set mirrors
+  tidepool-fire section-for-section, plus GEOMETRY.md, which has no counterpart;
+  LOCKSTEP.md and INVENTORY.md are current-engineering status docs for the FDB
+  authority slice, in a different register from the product vision above):
   - CORE.md     - the core contract: the one shared world, the vis-check, the
                   ECALL ABI, SCULPT, the party, the migration path, the rules.
   - PRD.md      - the product: the build-and-share world, the machine and
@@ -78,6 +80,9 @@ notes: |-
   - GEOMETRY.md - the geometric IR: CSG/SDF/Slug + loop x keyframes x basis, as
                   the glTF extension VSEKAI_geometry_csg_sdf.
   - core.json   - the numbers CORE.md fixes, that the gate / CUA / netphys check.
+  - LOCKSTEP.md - the tick model: deterministic lockstep and t+1 (status).
+  - INVENTORY.md - the known knowns, known unknowns, and measurement queue for
+                  the FDB game-authority bet (status).
   - CITATION.cff - this file.
 
   Licence: first-party V-Sekai docs under design/, under the FoundationDB fork's

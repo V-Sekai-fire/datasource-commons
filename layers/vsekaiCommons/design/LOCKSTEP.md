@@ -32,8 +32,9 @@ The authority applies a turn delay of one tick, written t+1: inputs committed du
 tick *t+1*.
 
 - A commit has one tick to complete, not one frame. The commit for tick *t* has until tick *t+1* to land, which
-  is one tick period. At the reference rate of 20 ticks per second (`core.json`, `tick_hz`) that period is
-  50 ms, rather than the 16 ms of a 60 Hz frame. A commit of about 13 ms completes well within that budget.
+  is one tick period. At the running reference rate of 20 ticks per second (the server's
+  `data/core.json`, `tick_hz`; the design target in `design/core.json` is 64) that period is 50 ms, rather
+  than the 16 ms of a 60 Hz frame. A commit of about 13 ms completes well within that budget.
 - No commit blocks its own tick. Tick *t+1* steps while tick *t*'s commit completes. The netphysd authority is
   built for this overlap: each island ticks in turn and waits on its commit (see [PROTOCOL.md](PROTOCOL.md)),
   and the gain comes from overlapping the commit of tick *N* with the step of tick *N+1* rather than from
