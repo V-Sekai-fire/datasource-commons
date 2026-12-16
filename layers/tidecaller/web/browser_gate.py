@@ -6,8 +6,10 @@
 # Drives a real headful Firefox (geckodriver + W3C WebDriver HTTP, no selenium/playwright package) through
 # join -> WELCOME -> MOVE, and asserts the end-to-end loop is live:
 #   - the #join panel hides and a "on the air" system message appears (server WELCOME round-tripped),
-#   - the client stays connected (no "Lost the connection" modal),
-#   - serve.py's /stats shows ~20 S_TICK_END per second for the joined player (the 20 tps tick model).
+#   - serve.py's /stats shows ~20 S_TICK_END per second for the joined player (the 20 tps tick model),
+#   - holding a movement key moves our own avatar: the position the server reports in S_TICK_END advances
+#     and the move sequence is acked (join -> see -> play, not just a connected socket),
+#   - the client stays connected (no "Lost the connection" modal).
 # Prints PASS/FAIL and a final line GATE_PASS / GATE_FAIL; exit 0 only on pass. Saves a screenshot.
 import json
 import subprocess
@@ -87,15 +89,22 @@ def main():
         check("server WELCOME round-tripped ('on the air' in feed)",
               wait(sid, "var f=document.getElementById('feed');"
                         "return !!f && /on the air/i.test(f.textContent);", 15))
-        # Measure the tick stream over a window while driving a MOVE; TICK_END flows every tick regardless.
+        # Drive a real MOVE and watch our own avatar move: hold 'a' (west, onto walkable grass; east is
+        # water, blocked at the shore) and measure both the tick stream and the position the server reports.
         before = stats()
-        ex(sid, "window.dispatchEvent(new KeyboardEvent('keydown',{key:'d'}));")
+        bx, by, bseq = before["move"]["x"], before["move"]["y"], before["move"]["seq"]
+        ex(sid, "window.dispatchEvent(new KeyboardEvent('keydown',{key:'a'}));")
         t0 = time.time(); time.sleep(3.0); dt = time.time() - t0
-        ex(sid, "window.dispatchEvent(new KeyboardEvent('keyup',{key:'d'}));")
+        ex(sid, "window.dispatchEvent(new KeyboardEvent('keyup',{key:'a'}));")
         after = stats()
         rate = (after["tick_end"] - before["tick_end"]) / dt
         print(f"  TICK_END rate = {rate:.1f}/s over {dt:.1f}s (expect ~20)", flush=True)
         check("tick stream live at ~20/s (15<=rate<=25)", 15.0 <= rate <= 25.0)
+        ax, ay, aseq = after["move"]["x"], after["move"]["y"], after["move"]["seq"]
+        moved = abs(ax - bx) + abs(ay - by)
+        print(f"  avatar moved {moved:.1f} units ({bx:.0f},{by:.0f} -> {ax:.0f},{ay:.0f}); "
+              f"moveSeq {bseq} -> {aseq}", flush=True)
+        check("avatar moved on MOVE (position advanced and moveSeq acked)", moved > 1.0 and aseq > bseq)
         check("still connected (no 'Lost the connection' modal)",
               not ex(sid, "var m=document.getElementById('modal');"
                           "return !!m && !m.classList.contains('hidden') && /Lost the connection/.test(m.textContent);"))
