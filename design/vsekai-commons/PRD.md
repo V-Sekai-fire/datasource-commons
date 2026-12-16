@@ -1,0 +1,240 @@
+# V-Sekai Commons: PRD (v1)
+
+**Status:** Draft · **Contributors:** K. S. Ernest (iFire) Lee; V-Sekai
+
+## 1. What this is
+
+A **3D VR social play-space where people build in one shared, persistent world and share what they make**,
+built on this repo — the V-Sekai FoundationDB 8.0 fork, whose additive "layers" are RISC-V guests and engines
+driven as FDB workloads and as the **netphysd** cube authority. Two pillars: **in-world building** (primary)
+and **social co-presence** (secondary).
+
+- **Phase 1:** the running slice plus the build → see → save-&-share loop, watchable by the operator.
+- **Backlog:** the rest of the verbs, social presence, the per-entity-cost lever, and VR as a mode —
+  multi-PR, each landed only behind the gate.
+
+**Design principle:** everything speaks a small, fixed **core contract** ([CORE.md](CORE.md)) — one shared
+3D world, players seeing each other (the vis-check), and one committed action (SCULPT) over the GuestRV ECALL
+ABI. The gate referees that core, which is what makes a change's correctness checkable. **Everything else
+composes** from a small, **closed and complete** set: this is my chance to build this, so **minimize primitives,
+maximize use-cases** — never a new subsystem per feature, and no open extension space (make any game, as long
+as it is V-Sekai Commons). The set is one computational IR (RISC-V, via the ECALL ABI), one geometric IR
+(CSG/SDF/Slug + one `loop × keyframes × basis` primitive, [GEOMETRY.md](GEOMETRY.md)), one content primitive,
+and the six verbs. Building and social presence are the use-cases; combat composes from physics and the
+verbs, an optional later mode, not a bespoke system.
+
+**The reference use-case is the build-and-share world**, §2 — described as a full product on the core;
+nothing in it is a rule the core imposes.
+
+---
+
+## 2. The product: the build-and-share world
+
+Everything here is the product's own design on top of the core. Three things come from the core: the one
+shared world ([CORE.md → The world](CORE.md#the-world)), who-sees-whom ([the vis-check](CORE.md#what-every-player-sees)),
+and SCULPT as [the committed action](CORE.md#sculpt-the-committed-action). A VR roguelike-dungeon reference
+and garrison's `DESIGN.md` supply mechanics where they serve the two pillars.
+
+### 2.1 The world
+
+One shared **3D world** — orientation `SO3`, positions int64 micrometre — single-shard, nothing localized,
+persistent. It has strata: points of interest and layers a player is on one at a time ([CORE.md → Strata and
+layers](CORE.md#strata-and-layers)), mapped to garrison's social roles and POIs. What a player builds is
+committed to this one world and seen by everyone; there is no instance, copy or per-player shard.
+
+### 2.2 Moving and layers
+
+The six verbs are `MOVE / USE / LAYER / SCULPT / COMMAND / TRAIN`, with **SCULPT (build) central**. MOVE and
+LAYER are core; a player moves through the world and switches strata where the world allows it, and
+teleport-to-friends brings a player to a companion. Locked strata open through the product's own verbs and
+content — a role earned, a place unlocked — never through a core op alone.
+
+### 2.3 The build loop
+
+```
+SCULPT (meshing pen) → COMMIT to the one world (op 32) → SEEN by everyone → SAVE & SHARE (OCI/casync)
+```
+
+1. **SCULPT.** A player places and meshes a geometric-IR term with the meshing pen — a Godot-CSG / SDF op
+   tree, or a `loop × keyframes × basis` expansion ([GEOMETRY.md](GEOMETRY.md)) — flat 3D first, hands-on in
+   the VR mode. This is the central verb and the first mechanic after the running slice.
+2. **Commit.** The authority meshes it and commits it to the one world under an owner-key lease (ABI op 32),
+   the same fence netphysd islands migrate under.
+3. **Seen.** From the commit it is in the shared world and in everyone's view — the vis-check carries it, no
+   item localized.
+4. **Save & share.** A built structure is published as an OCI/ORAS artifact of casync chunks
+   ([PROTOCOL.md → The content artifact format](PROTOCOL.md#the-content-artifact-format)); another player
+   loads it. Saving _is_ publishing the artifact.
+
+### 2.4 Social co-presence
+
+The secondary pillar, and what makes the world live: avatar presence in the shared world, voice, emotes,
+social roles (garrison's roles and strata), and teleport-to-friends. Being with people and doing things
+together — not a separate mode.
+
+### 2.5 Client, art and presence UI
+
+- **The client is flat-first with a VR mode** (§7): a zero-install desktop/web build is the front door; the
+  same codebase runs a high-fidelity VR mode on desktop and standalone headsets.
+- **Avatars** are user-uploaded **VRM**. Their **MToon** materials are the baseline; V-Sekai Commons renders
+  them through a **PBR-capable cel shader (the SCSS approach — cel plus PBR lighting)** lit by a
+  **volumetric-GI** solution — richer than a flat MToon bake — with per-platform shader and performance tiers;
+  colours validated in **OKLab** through a runnable checker, not by eye.
+- **Presence UI:** nameplates, voice, emotes, the live feed of what people make, and the meshing-pen build
+  UI. The client draws the world; the authority sends the shared state.
+
+---
+
+## 3. The machine and platform
+
+| | |
+|---|---|
+| Fork | The V-Sekai **FoundationDB 8.0** fork: protocol `0x0FDB00B080000000`, API 800, Flow as plain C++20 coroutines. The authority is this repo's **netphysd** (Morton order, leases, zones; `fz` is the internal transport). |
+| Guests | Game-logic guests are **Lean4 MicroC** (proved in Lean, emitted to C, no Lean runtime); the physics guest is **AVBD** (`interactor-avbd-guest`, rv64gc) for interactability — grab/drag, holds, meshing-pen manipulation. The authoritative guest machine is **rv64imac**. |
+| Artifacts | Every guest ELF the system runs is a **pinned GitHub release** of its source repo, consumed sha-checked — the drive travels, so the release is the durable artifact. |
+| Build | The client library builds from the nix flake (`.#libfdb_c`); `fdbserver` builds with cmake/ninja in the nix devShell. Both are long gcc-16 compiles, run as systemd oneshots. |
+| Content edge | OCI/ORAS artifacts of casync chunks (`FdbChunkStore`), served over HTTP/3. A content edge and a cheap-VPS run are backlog, confirmed at the point of use. |
+| Desk | Work lands in the monorepo root tree, never inside `engine/` (read-only vendored Godot). Nothing the work needs lives only off the travelling `/mnt/fire` drive. |
+
+The monorepo is full-stack: `engine/` (Godot 4.8, read-only), `client/`, `guests/{avbd,lean}`,
+`hidama-design/`, `tools/cua-driver`, vendored with git-subrepo; CI skips the vendored trees.
+
+---
+
+## 4. Protocol (the core is fixed)
+
+The full contract is [CORE.md](CORE.md); byte layouts are in [PROTOCOL.md](PROTOCOL.md). Three **closed**
+contracts (unlisted op/class/kind → invalid, numbering append-only):
+
+- **The GuestRV ECALL ABI** (guest ↔ host, over the FDB Tuple layer — the gate's contract): the guest stages
+  tuple bytes (op 30), commits them under an owner-key lease (op 32), reports (op 1) and exits (op 93); the
+  host returns tuple bytes (op 31) and key-ordered range queries. Keys are tuples like
+  `("godot","mainloop",...)`; `encodeTuple` fixes the bytes.
+- **The entity packet** (authority ↔ client and node ↔ node, over QUIC): a **100-byte, fixed-size,
+  all-integral** envelope — the Lean source of truth is `V-Sekai-fire/contract-entity-packet` and it is
+  golden-tested there. Transport is QUIC via WebTransport (web) and picoquic (native), one wrapper, pin-only
+  cert; the packet is the fixed payload format, not a hand-wavy "QUIC does framing."
+- **The content face:** OCI/ORAS artifacts of casync chunks (SHA-512/256) over HTTP/3 — assets, the engine
+  image, geometry and motion on one content face.
+
+## 5. Visibility and tick rules
+
+- **Tick rate:** 64 Hz — a **15.6 ms** budget, the FDB commit dominating it. One counter for the world; a
+  tick commits under the owner-key lease and is never made up if late; a silent world ticks cheaply (a
+  digest-only lease renewal about once a second).
+- **Visibility is concentric tile-halos** (rings of Morton tiles around the viewer, graded on rate and
+  resolution). **Halo 0** is the interactive bubble and the **vis-check**: everyone within **50 metres** seen
+  at full 64 Hz, nobody beyond **52 metres** (2-metre hysteresis), **under-layer peers included** —
+  world-space distance, not per-layer. Outer halos reach further at lower rate, each aggregated to a bounded
+  representation budget, to the ±61 AU frame edge ([CORE.md → What every player sees](CORE.md#what-every-player-sees),
+  [`core.json`](core.json) `vis`). (Positions store as int64 micrometre; distances are quoted in metres.)
+- **The tick cost** is `step(owned) + AOI(owned × neighbours-in-halo-0) + halo-read + commit(changed owned)`;
+  the bubble and the halos are what visibility costs — the outer halos add only their bounded per-ring budget.
+  See §7 and [CORE.md → Capacity and passing](CORE.md#capacity-and-passing) for where it stays linear and
+  where it stops.
+- **The wire cost** is a fixed **100-byte** packet per visible entity per send — linear in what a viewer
+  sees. Three levers hold it down without changing the format: a **quiet entity sends nothing**
+  (newest-tick-wins → no delta, no packet), the decoder **dead-reckons** from a few acked snapshots so the
+  authority sends fewer frames, and a looped keyframe is `O(delta)`
+  ([PROTOCOL.md → The entity packet](PROTOCOL.md#the-entity-packet)).
+
+---
+
+## 6. The gate
+
+A change is done when it passes the gate, not when it compiles.
+
+### CUA behaviour
+
+CUA (the computer-use driver) replays **one change to the running product** end-to-end — build it, see it,
+save it — driving the flat client, since CUA wears no headset. Every change ships with a **planted no-op
+control** that must _not_ pass, so a gate that always passes is caught.
+
+### What the gate checks
+
+- **The vis-check differential:** the host AOI against a reference oracle (50 m enter / 52 m leave, under-layer
+  peers included), modelled on tidepool-fire's exhaustive GOLD every-player-sees-every-required-player check,
+  with planted controls that must fail. It also gates the motion basis — looped-keyframe extrapolation ships
+  only if the vis-check passes **bit-exactly**.
+- **The BUGGIFY determinism gate:** every simulator change runs twice per seed, across seeds, with faults
+  injected; it must be fork-free, print a **bit-identical `Unseed`**, emit **no `SevError`**, and the
+  workload's own assertion must hold. This is possible because every guest action routes through Sim2 (sim
+  clock, seeded RNG, arena mmap, FDB-backed reads), and Godot builds single-threaded, so the single-hart
+  interpreter is bit-deterministic with no cooperative scheduler yet.
+- The nix devShell is the build gate; CI runs format, tidy and netphys over the non-vendored tree.
+
+### Running the gate
+
+Build `fdbserver` with cmake/ninja in the nix devShell; build the guest ELF for **rv64imac**; run the
+workload twice per seed with `-b on`, across seeds. The planted control (`-control.toml` / `NO_RESUME`) must
+fail in the same run. The migration slice's acceptance: node A reports **64**, node B resumes and reaches
+**128 = 2·BUDGET**, the control reaches 64 and fails.
+
+---
+
+## 7. How we try to win
+
+The pull is the **moat, not a reach-vs-reach platform fight**: you build in one shared, persistent,
+un-localized world, with your hands, on an FDB authority. Two archetypes win in this space — broad reach
+platforms and distinctive craft — and the mushy middle loses; the entry here is **distinctive craft with
+frictionless reach**.
+
+- **Free, frictionless, cross-platform access** — the flat client is the zero-install front door, so the hook
+  is reachable without a headset or an install.
+- **The distinctive look survives the front door** — PBR-capable cel shading with volumetric GI, scaling per
+  platform (WebGL2 on the flat/web tier, native Forward+/Vulkan on the desktop/VR tier).
+- **The VR mode carries the VR-intrinsic hook** — hands-on building that only works in VR — never a worse flat
+  game, and never the gate on access.
+- **The slice plan** lands the hook first: the migratable tick kernel (done), then build-with-the-meshing-pen,
+  seen-by-everyone, save-&-share, social co-presence, the per-entity-cost lever, the full ECALL ABI
+  (`StoreTuple` — `getRange`/`clear` on tuple keys), then the rest of the garrison loop and VR as a mode, then
+  an optional native launcher. Each item lands only when the
+  CUA play-through still passes (with its planted control) and, where it touches the simulator, BUGGIFY-green.
+
+## 8. Positioning and sustainability
+
+- **Positioning:** distinctive hook + free frictionless access. You pay for the content cadence, not for the
+  door.
+- **Monetization is update-based content release** — serialized drops (seasons / chapters / packs) are the
+  payment event, each release validating and funding the next, over an always-on cosmetic / UGC-marketplace
+  layer.
+- **Sustainability is a risk-laddered media-mix on the one content primitive:** cheap UGC origination →
+  demand-validated escalation of the popular creations → update-based content releases (the paid cadence),
+  extensible to physical merch (figures and kits of popular avatars and builds). Each tier is gated on demand
+  the way the §6 slice plan is gated on the gate; the recurring layer is the durable revenue.
+
+## 9. Standing constraints
+
+- **Commit, push and attribution** follow the root `AGENTS.md`: push straight to `main`; author and committer
+  `K. S. Ernest (iFire) Lee <fire@users.noreply.github.com>`; no AI attribution lines.
+- **Work lands in the monorepo root tree**, never inside `engine/` (the read-only vendored Godot — never
+  `git subrepo push` to it).
+- **A preflight failure under agent supervision stops for the operator.**
+- **Nothing the work needs lives only off the travelling `/mnt/fire` drive.**
+
+## 10. Design notes and honest scope
+
+- **Honest scope.** The near-term goal is one running slice the operator can watch played; the backlog is
+  multi-PR. Any capacity number is a desk measurement plus a modelled projection, not a live cloud run. VR is
+  last and needs a human, not CUA.
+- **Purpose-built guests now, whole engine later.** Near-term guests are purpose-built `rv64imac` ELFs on the
+  ECALL ABI with no Linux userland — as the running slice is. Running the _whole_ engine binary as a guest,
+  its program arguments and filesystem in the Tuple layer too, is a **future generalization, not current
+  scope**: it would wrap the engine as an OCI `riscv64` image over an EROFS rootfs of content-addressed FDB
+  blocks behind a deterministic Linux-syscall subset (the linuxulator design). Building, seen-by-everyone and
+  save-&-share need only the tick kernel + SCULPT + the vis-check + the OCI/casync content primitive, all of
+  which exist today.
+- **Scale — two concerns, kept apart.** The "22,000 bots over UDP" challenge figure and the Rust-harness port
+  belong to the separate `tidepool-fire` MMO-challenge entry; V-Sekai Commons owns the
+  **one-shared-world per-core entity-capacity** model (§5), measured per-core on the desk.
+- **One new subsystem only.** Accounts/identity (the launcher login) is the single new subsystem, kept
+  minimal; the native on-ramp serves only the installed path, and the web path needs none.
+- **Composition over subsystems.** Combat composes from the physics guest and the verbs; the content
+  primitive composes assets, the engine image and motion loops; looped keyframes are temporal casync. The
+  fork-wide FlowRV→GuestRV rename is housekeeping, landed opportunistically with each toml's `Unseed`
+  recorded first.
+
+## Changelog
+
+- **v1 (Draft)** — 2026-12-15: initial draft. The build-and-share world on the closed core; three closed wire
+  contracts ([PROTOCOL.md](PROTOCOL.md)); geometry is the CSG/SDF/Slug IR ([GEOMETRY.md](GEOMETRY.md)).
