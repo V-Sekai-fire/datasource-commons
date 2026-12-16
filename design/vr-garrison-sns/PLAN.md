@@ -1,6 +1,6 @@
 # A3 — VR Garrison SNS: a co-op dungeon crawl whose engine runs inside FoundationDB
 
-**Owner:** iFire · **Planned:** 2026-12-15 · **Format:** Toyota A3
+**Owner:** iFire · **Planned:** 2026-12-15 · **Format:** A3 one-pager
 
 ## 1. Background
 
@@ -83,8 +83,9 @@ blocker.
   enter / 155 leave hysteresis, under-layer peers included, with planted controls that must fail) guards the
   who-sees-whom rule that the cube demo got wrong. The nix devShell is the build gate; CI runs format, tidy
   and netphys over the non-vendored tree.
-- **Content face.** VR Garrison SNS is a reference implementation of **OpenCSTP `cstp/1`** — heroes,
-  weapons and scenes as manifests plus blobs over the HTTP edge.
+- **Content face.** Content and assets ride the engine-guest envelope: heroes, weapons and scenes are
+  **OCI/ORAS artifacts** whose blobs are **casync content-addressed chunks** (the in-tree `FdbChunkStore`),
+  served over HTTP/3 — the same packaging and block-level dedup the engine guest uses, not a separate stack.
 
 **Standing constraints.** Commit, push and attribution rules follow the root `AGENTS.md` (push straight to
 `main`; author and committer `K. S. Ernest (iFire) Lee <fire@users.noreply.github.com>`; no AI attribution).
@@ -106,8 +107,8 @@ nothing the work needs lives only off the travelling `/mnt/fire` drive.
 6. **AVBD as the resident physics guest** (bodies, joints, holds) driving combat.
 7. **Keyframe-interpolation scaling** on netphysd (O(delta) commits, lightcone halo, commit/step overlap) —
    the measured-not-live scaling number over the HTTP edge.
-8. **OpenCSTP content layer** (`contrib/fz`): heroes/weapons/scenes built from the art allowlist, driven
-   into FDB by GuestRV guest ELFs.
+8. **Content layer:** heroes/weapons/scenes built from the art allowlist as OCI/ORAS artifacts over casync
+   blocks (`FdbChunkStore`, `contrib/fz`), driven into FDB by GuestRV guest ELFs.
 9. **The rest of the garrison loop** (USE/SCULPT/COMMAND/TRAIN, roles, POI, strata locks) and, last,
    **WebXR plus a headset** — a human playtest, since CUA wears none.
 
