@@ -65,8 +65,9 @@
     "pass": "fork-free + bit-identical Unseed across two same-seed runs + no SevError + the workload assertion holds; the planted control run must fail"
   },
   "motion": {
-    "_comment": "Motion is the temporal-basis case of the one factored primitive loop x keyframes x basis, shared with geometry (GEOMETRY.md). A quiet entity commits nothing; a keyframe commits only on a delta (O(delta), the temporal analogue of casync).",
+    "_comment": "Motion is the temporal-basis case of the one factored primitive loop x keyframes x basis, shared with geometry (GEOMETRY.md). The loop is a cyclic phase after WalkTheDog / DeepPhase: each channel has a frequency f and start phase p (angle 2 pi (f t + p)) and reads as Psi(A, phi) = A0 sin(2 pi phi) + A1 cos(2 pi phi); the amplitude A is vector-quantized against a shared codebook, which aligns motion across bodies. Phase wraps [0,1) and the tick clock drives it (deterministic); a deterministic decode of pose from the manifold is open (WalkTheDog's decoder is learned). A quiet entity commits nothing; a keyframe commits only on a delta (O(delta), the temporal analogue of casync).",
     "primitive": "loop x keyframes x basis",
+    "loop": "cyclic phase phi in [0,1): period_ticks integer period, p start phase, phi = frac(tick / period_ticks + p); amplitude A vector-quantized (walk-the-dog / deepphase)",
     "commit": "delta-only"
   },
   "packet": {
@@ -80,9 +81,9 @@
     "verify": "golden CSV + VERIFY.md"
   },
   "geometry": {
-    "_comment": "Pointer to GEOMETRY.md: the geometric IR. One op algebra plus one factored primitive (shared with motion) over a closed, append-only basis enumeration; point clouds and Gaussian splats are bases, not new primitives. Bakes to glTF 2.0.",
+    "_comment": "Pointer to GEOMETRY.md: the geometric IR. One op algebra plus one factored primitive (shared with motion) over a closed, append-only basis enumeration; point clouds and Gaussian splats are bases, not new primitives; behaviour is the logic basis, evaluated by the one RISC-V IR (no second VM). Bakes to glTF 2.0.",
     "ir": "op algebra (CSG/SDF/Slug/transform) + one factored primitive loop x keyframes x basis",
-    "bases": "closed, append-only: temporal, morph, skin, sdf-coeff, point/impulse, anisotropic-gaussian",
+    "bases": "closed, append-only: temporal, morph, skin, sdf-coeff, point/impulse, anisotropic-gaussian, logic",
     "bake_target": "glTF 2.0",
     "gltf_extension": "VSEKAI_geometry_csg_sdf"
   }

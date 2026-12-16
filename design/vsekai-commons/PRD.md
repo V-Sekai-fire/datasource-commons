@@ -80,7 +80,7 @@ The six verbs are `MOVE / USE / LAYER / SCULPT / COMMAND / TRAIN`, with **SCULPT
 ### 2.3 The build loop
 
 ```
-SCULPT (meshing pen) → COMMIT to the one world (op 32) → SEEN by everyone → SAVE & SHARE (OCI/casync)
+SCULPT (meshing pen + logic basis) → COMMIT to the one world (op 32) → SEEN by everyone → SAVE & SHARE (OCI/casync)
 ```
 
 1. **SCULPT.** A player places and meshes a geometric-IR term with the meshing pen — a Godot-CSG / SDF / Slug
@@ -90,15 +90,23 @@ SCULPT (meshing pen) → COMMIT to the one world (op 32) → SEEN by everyone �
      land — the owner's stratum, not another island's.
    - The op tree is integer / quantised (int64-µm transforms), so the same build bakes bit-identically on
      every node.
+   - A build may carry **behaviour** as well as shape: the `logic` basis of the same `loop × keyframes × basis`
+     primitive ([GEOMETRY.md](GEOMETRY.md)), its keyframes a guest **lowered to the one RISC-V IR** — authored
+     as a glTF `KHR_interactivity` graph, C, or Lean4-MicroC. It is part of SCULPT, not a seventh verb; the
+     host runs no game logic, only the guest the build ships.
 2. **Commit.** The authority meshes the op tree and commits it to the one world under an **owner-key lease**
    (ABI op 32), the same fence netphysd islands migrate under, in the same tick
    ([`core.json`](core.json) `sculpt.confirm = same-tick`). Two nodes cannot both claim the same owner key.
+   Shape and behaviour become durable only through this commit — the one op 32 a tick commits under.
 3. **Seen.** From the commit the build is in the shared world and in every nearby viewer's **halo 0** — the
    vis-check carries it (§5), no item localized; distant viewers see it through the outer halos at the ring's
-   resolution.
+   resolution. Behaviour is seen the same way: it runs as a guest on GuestRV, and the state it commits rides
+   the same vis-check.
 4. **Save & share.** A committed build is published as an **OCI/ORAS artifact of casync chunks**
    ([PROTOCOL.md → The content artifact format](PROTOCOL.md#the-content-artifact-format)); a changed build
    re-sends only its changed chunks (SHA-512/256 dedup), and another player loads it into their own world.
+   Behaviour needs no separate channel — it is a `logic`-basis term in the same op tree, so it travels in the
+   same chunks.
    **Saving _is_ publishing the artifact** — there is no separate export.
 
 **Where it lives.** The working state is FDB tuple rows (`encodeTuple`); the shareable form is the content

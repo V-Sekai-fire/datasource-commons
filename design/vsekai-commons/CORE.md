@@ -26,13 +26,14 @@ comparable when every build does the same base amount of work. So the core fixes
 this hard — one un-split world, a moving crowd, who-sees-whom, a fair committed action, deterministic re-step
 — and nothing else. The set, closed and append-only:
 
-- **One computational IR — RISC-V** (`rv64imac`), reached through the GuestRV ECALL ABI. Behaviour authored in
-  C, in Lean4 MicroC, or as a glTF **`KHR_interactivity`** graph **decoded into RISC-V** all lower to this one
-  IR — there is no second behaviour VM.
+- **One computational IR — RISC-V** (`rv64imac`), reached through the GuestRV ECALL ABI; it evaluates the
+  `logic` basis of the factored primitive below. Behaviour authored in C, in Lean4 MicroC, or as a glTF
+  **`KHR_interactivity`** graph all lower to this one IR — there is no second behaviour VM.
 - **One geometric IR** — an op algebra (CSG / SDF / Slug) plus **one factored primitive, `loop × keyframes ×
   basis`**, over a closed basis set ([GEOMETRY.md](GEOMETRY.md)). The **basis** picks the use-case: a temporal
   basis is motion, a geometric basis is animated or sampled geometry (point clouds and Gaussian splats are
-  bases, not new primitives). Motion is this primitive with a temporal basis, not a primitive of its own.
+  bases, not new primitives), and the **`logic` basis is behaviour**, run on the computational IR above. Motion
+  is this primitive with a temporal basis, not a primitive of its own.
 - **One content primitive** — OCI/casync content-addressing for assets, the engine image, geometry and motion
   alike.
 - **The six verbs** — exactly `MOVE / USE / LAYER / SCULPT / COMMAND / TRAIN`, SCULPT central; no seventh.
@@ -216,8 +217,10 @@ numbers are in [`core.json`](core.json) (`gate`).
 - **Deterministic by construction.** Every FDB read is key-ordered; every container iterated is a
   `std::vector`; no `unordered_map` iteration or other seed-independent ordering. One such ordering breaks
   `Unseed` and fails the gate.
-- **Every guest ELF is sha-pinned.** Each guest the system runs is a pinned release of its source repo,
-  consumed sha-checked — the drive travels, so the release is the durable artifact.
+- **Every guest is content-addressed and sha-checked.** The pin is a content hash: a first-party guest pins a
+  release of its source repo; player-authored logic is pinned by the **digest of the OCI/ORAS artifact** it is
+  published as ([the content artifact format](PROTOCOL.md#the-content-artifact-format)). Either way the guest
+  the system runs is the durable, sha-checked artifact; the drive travels, so the artifact travels with it.
 - **No engine on the runtime host.** The engine runs only as guest ELFs on GuestRV; it is never a host
   process on the authority.
 
@@ -234,10 +237,11 @@ how the product wins with it, are in [PRD.md](PRD.md).
 - **One content primitive composes everything.** Assets, the engine image, geometry and motion are all the
   same OCI/casync content-addressed artifact — not separate stacks (see [PROTOCOL.md → The content artifact
   format](PROTOCOL.md#the-content-artifact-format)).
-- **One factored primitive, geometry and motion alike.** `loop × keyframes × basis` ([GEOMETRY.md](GEOMETRY.md))
-  is one primitive; the **basis** picks the use-case — temporal basis is motion, geometric basis is animated
-  or sampled geometry (point clouds and Gaussian splats are bases, not new primitives). Motion is the
-  temporal-basis case, not a primitive of its own.
+- **One factored primitive, geometry, motion and behaviour alike.** `loop × keyframes × basis`
+  ([GEOMETRY.md](GEOMETRY.md)) is one primitive; the **basis** picks the use-case — temporal basis is motion,
+  geometric basis is animated
+  or sampled geometry (point clouds and Gaussian splats are bases, not new primitives), and the `logic` basis
+  is behaviour (run on the one RISC-V IR). Motion is the temporal-basis case, not a primitive of its own.
 - **Combat is not a subsystem.** It composes from the physics guest and the six verbs, like everything else;
   it is an optional later mode, never a bespoke system.
 - **Looped keyframes are temporal casync.** A quiet entity commits nothing per tick (viewers extrapolate from

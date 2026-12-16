@@ -155,9 +155,11 @@ of ECALL ops — an unlisted op is invalid.
 Keys are tuples, e.g. `("godot", "mainloop", <entity>, <field>)`; `encodeTuple` fixes the byte layout, so a
 fresh interpreter on another node decodes identical bytes and continues bit-identically.
 
-Behaviour authored as **`KHR_interactivity`** (glTF's behaviour node-graph) is **decoded into RISC-V** — a
-front-end that lowers to this one computational IR, alongside C and Lean4-MicroC. It is not a second behaviour
-VM: there is exactly one computational IR, and the closed-world discipline holds.
+Behaviour is the **`logic` basis** of the one `loop × keyframes × basis` primitive ([GEOMETRY.md](GEOMETRY.md)):
+its keyframes carry a guest that this ABI runs. The front-ends — a glTF **`KHR_interactivity`** node-graph, C,
+Lean4-MicroC — lower to this one computational IR, not a second behaviour VM. Behaviour is not a content type
+of its own: it rides the same primitive, the same commit (op 32) and the same content face as geometry, and
+the closed-world discipline holds.
 
 ---
 
@@ -179,6 +181,11 @@ A **closed enumeration** (append-only):
 | `scene`  | A world or a region of it — the start state applied as build ops.                                                                                         |
 | `build`  | A player-made structure (the committed SCULPT result) — a geometric op tree ([GEOMETRY.md](GEOMETRY.md)) baked to glTF, saved and shareable.              |
 | `motion` | A `loop × keyframes × basis` term (see GEOMETRY.md) — animation and, by the same algebra, deformable or sampled geometry.                                 |
+
+**Behaviour is not a kind of its own.** It is a `logic`-basis term ([GEOMETRY.md](GEOMETRY.md)) inside a
+`build` or `motion`, carried like any other blob and pinned by content hash — player-authored logic needs no
+source-repo release. **Open:** whether the guest is pushed as its own ORAS artifact (the term then holding its
+digest) or inlined in the build's chunks.
 
 ### Fetching and dedup
 
