@@ -65,9 +65,9 @@
     "pass": "fork-free + bit-identical Unseed across two same-seed runs + no SevError + the workload assertion holds; the planted control run must fail"
   },
   "motion": {
-    "_comment": "Motion is the temporal-basis case of loop x keyframes x basis (GEOMETRY.md). The loop is a cyclic phase after WalkTheDog / DeepPhase: Psi(A, phi) = A0 sin(2 pi phi) + A1 cos(2 pi phi), amplitude A vector-quantized. A deterministic decode of pose from the manifold is open. A keyframe commits only on a delta (O(delta)).",
+    "_comment": "Motion is the temporal-basis case of loop x keyframes x basis (GEOMETRY.md). The loop is a cyclic phase after WalkTheDog / DeepPhase: Psi(A, phi) = A0 sin(2 pi phi) + A1 cos(2 pi phi), amplitude A quantized with FSQ. The decoder (WalkTheDog deconvs, conv+ELU) is frozen to fixed-point integer, deterministic in-build (spike 5040); its trained weights and L are the open fidelity item. A keyframe commits only on a delta (O(delta)).",
     "primitive": "loop x keyframes x basis",
-    "loop": "cyclic phase phi in [0,1): period_ticks integer period, p start phase, phi = frac(tick / period_ticks + p); amplitude A vector-quantized (walk-the-dog / deepphase)",
+    "loop": "cyclic phase phi in [0,1): period_ticks integer period, p start phase, phi = frac(tick / period_ticks + p); tick is the monotone step count, not the HLC; the logic basis reuses the on-tick [dt,t] pair (t in seconds) and recovers the tick number (spike 5041); amplitude A FSQ-quantized (walk-the-dog / deepphase)",
     "commit": "delta-only"
   },
   "packet": {
