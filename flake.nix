@@ -79,11 +79,11 @@
           # Vendored subrepo trees + folded-in deploy config: no build step reads them, so keeping them
           # out of src holds every derivation hash (and its Cachix entry) steady against the base repo —
           # the monorepo's fdbserver/libfdb_c keep substituting instead of recompiling 300 MB+ of engine.
-          # The vendored Godot engine and the freestanding guests now live under ./guest; the former
+          # The vendored Godot engine and the freestanding guests now live under ./guests; the former
           # ./tools, ./hidama-design and ./tidepool-fire (and the FDB-layer siblings) now live under
           # ./layers, including ./layers/tidecaller, which builds apart from the tree against .#fdb-runtime.
           # No step of the library or fdbserver build reads either tree.
-          ./guest
+          ./guests
           ./client
           ./layers
           ./packaging/fly
