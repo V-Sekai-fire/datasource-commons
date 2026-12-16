@@ -40,7 +40,7 @@ CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; c
                  ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
                  ".json": "application/json", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8",
                  ".png": "image/png", ".ico": "image/x-icon"}
-STATS = {"tick_end": 0, "ws_conns": 0, "frames": 0}
+STATS = {"tick_end": 0, "ws_conns": 0, "frames": 0, "move": {"tick": 0, "seq": 0, "x": 0.0, "y": 0.0}}
 ARGS = None
 
 
@@ -131,6 +131,11 @@ def _collect_frames(buf):
             break
         if buf[p + 2] == TICK_END_OP:
             STATS["tick_end"] += 1
+            # S_TICK_END payload: tick(u32), lastMoveSequence(u32), x(f32), y(f32), ... — this
+            # connection is one player, so it is our avatar's position; the gate asserts it advances.
+            if length >= 17:
+                tk, sq, x, y = struct.unpack_from("<IIff", buf, p + 3)
+                STATS["move"] = {"tick": tk, "seq": sq, "x": round(x, 3), "y": round(y, 3)}
         STATS["frames"] += 1
         out += buf[p:p + 2 + length]
         p += 2 + length
