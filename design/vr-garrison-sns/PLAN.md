@@ -154,7 +154,7 @@ touches the simulator — BUGGIFY-green.
   a deployed authority is unproven — resolve by a runtime connect, then by rewriting the wrapper to the
   engine's real API or adding that API to the engine.
 - **Scale — two concerns, kept apart.** The "22,000 bots over UDP" challenge figure and the Rust-harness port
-  live in [`design/tidepool-fire`](../tidepool-fire/PLAN.md); VR Garrison SNS owns the **one-shared-world
+  belong to the separate `tidepool-fire` MMO-challenge entry; VR Garrison SNS owns the **one-shared-world
   per-core entity-capacity** model (§4), measured per-core on the desk. The content HTTP edge and a cheap-VPS
   run are backlog, cost-incurring and confirmed at the point of use.
 - **Honest scope.** The near-term goal is one running slice the operator can watch played; the backlog is
