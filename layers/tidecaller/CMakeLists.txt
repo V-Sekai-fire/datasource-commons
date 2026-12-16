@@ -9,7 +9,7 @@ add_executable(tidepool_server
   server/tidepool_server.cpp
   server/world.cpp
   server/udp.cpp
-  server/core.cpp
+  ../tidecore/core.cpp
   server/tidepool.cpp
   server/fdb_layer_memory.cpp
   ../morton/morton2d_gen.c
@@ -23,7 +23,7 @@ install(DIRECTORY web data DESTINATION share/tidepool-fire)
 install(FILES terrain.txt DESTINATION share/tidepool-fire)
 
 # The local referee: bots over the real UDP transport, checking the core's pass marks.
-add_executable(tidepool_bot bot/tidepool_bot.cpp server/core.cpp)
+add_executable(tidepool_bot bot/tidepool_bot.cpp ../tidecore/core.cpp)
 target_compile_features(tidepool_bot PRIVATE cxx_std_20)
 target_compile_options(tidepool_bot PRIVATE -O2)
 target_link_libraries(tidepool_bot PRIVATE fdb::client)
