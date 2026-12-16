@@ -4,9 +4,10 @@
 
 The geometric IR of V-Sekai Commons, written as a glTF 2.0 extension. It is **one op algebra** (CSG / SDF /
 Slug / transform) plus **one factored primitive** (`loop × keyframes × basis`) over a **closed, append-only
-basis enumeration** — the geometric parallel to the RISC-V computational IR: a small instruction set that
-composes any shape (and any sampled scene), deterministic, re-evaluable at any resolution, content-addressed.
-New representations — point clouds, Gaussian splats, **behaviour** — arrive as **bases, never new primitives**.
+basis set**. That is the geometric parallel to the RISC-V computational IR: a small instruction set that
+composes any shape and any sampled scene. It is deterministic, re-evaluable at any resolution, and
+content-addressed. New representations — point clouds, Gaussian splats, behaviour — arrive as **bases, never
+new primitives**.
 
 **glTF 2.0 is the bake/delivery target.** The op tree travels inside the GLB as `VSEKAI_geometry_csg_sdf`: a
 vanilla glTF viewer sees the baked triangle mesh; a V-Sekai client re-evaluates the op tree at native
@@ -20,15 +21,14 @@ come from the entity packet ([PROTOCOL.md → The entity packet](PROTOCOL.md#the
 
 ## Overview
 
-A shape is not stored as triangles first; it is stored as the **ops that generate it**, and baked to
-triangles (or 2D bands) for delivery. This keeps one representation for 3D solids, 2D vector/text, animation
-and sampled scenes; keeps it resolution-independent; and keeps it deterministic, so the bake can face the
-same gate the simulator does. The meshing pen emits this IR directly (SCULPT,
-[CORE.md → SCULPT](CORE.md#sculpt-the-committed-action)).
+A shape is not stored as triangles first. It is stored as the **ops that generate it**, and baked to triangles
+(or 2D bands) for delivery. One representation then covers 3D solids, 2D vector/text, animation and sampled
+scenes. It is resolution-independent, and it is deterministic, so the bake faces the same gate the simulator
+does. The meshing pen emits this IR directly (SCULPT, [CORE.md → SCULPT](CORE.md#sculpt-the-committed-action)).
 
-Resolution-independence is also what the **concentric visibility halos** ride on: each outer ring re-evaluates
-the same op tree at a coarser resolution, aggregating its contents to a bounded representation count — the
-mechanism that lets visibility reach the ±61 AU frame edge at bounded cost
+The **concentric visibility halos** ride on that resolution-independence. Each outer ring re-evaluates the same
+op tree at a coarser resolution, and aggregates its contents to a bounded representation count. That is what
+lets visibility reach the ±61 AU frame edge at bounded cost
 ([CORE.md → What every player sees](CORE.md#what-every-player-sees)).
 
 ## The op set (closed, append-only)
@@ -49,11 +49,11 @@ these over the primitives.
 
 ### 2D: Slug signed outlines
 
-The 2D analogue of an SDF: **signed distance to Bézier glyph/path outlines**, in bands, for resolution-
-independent vector art and text — Eric Lengyel's **Slug** algorithm (direct GPU rendering of signed Bézier
-outlines). Lengyel dedicated the Slug patent (US 10,373,352) to the public domain in 2026 and publishes
-MIT/Apache reference shaders, so we implement the algorithm directly, crediting Lengyel; the packaged
-commercial Slug Library is a separate product we do not depend on.
+The 2D analogue of an SDF: **signed distance to Bézier glyph/path outlines**, in bands, for
+resolution-independent vector art and text. This is Eric Lengyel's **Slug** algorithm, direct GPU rendering of
+signed Bézier outlines. Lengyel dedicated the Slug patent (US 10,373,352) to the public domain in 2026 and
+publishes MIT/Apache reference shaders, so we implement the algorithm directly and credit Lengyel. The
+packaged commercial Slug Library is a separate product, and we do not depend on it.
 
 ### Transforms
 
@@ -63,10 +63,10 @@ scale. Keeping transforms integral keeps the op tree in the same deterministic, 
 ### The one factored primitive: `loop × keyframes × basis`
 
 Time-varying, deformable, **or sampled** geometry is `Σ coefficients × basis`, over an optional looped
-temporal structure. The **basis** names how its keyframe coefficients are evaluated — a linear expansion for
-the field and temporal bases, the one RISC-V IR (GuestRV) for the `logic` basis below. The basis is the only
-thing that varies, and the basis set is itself a **closed, append-only enumeration** — appending a basis is
-not a new primitive:
+structure. The **basis** names how its keyframe coefficients are evaluated: a linear expansion for the field
+and temporal bases, and the one RISC-V IR (GuestRV) for the `logic` basis below. The basis is the only thing
+that varies. The basis set is itself a **closed, append-only enumeration**, so appending a basis is not a new
+primitive:
 
 | Basis                | Gives                                                         |
 | -------------------- | ------------------------------------------------------------- |
@@ -81,59 +81,58 @@ not a new primitive:
 So the IR has two representations of one thing: the **static signed-distance op tree**, and the
 **`loop × keyframes × basis`** expansion. The static tree is the no-loop, no-coefficient degenerate case.
 
-**The loop is a phase, after WalkTheDog.** `loop` is a cyclic **phase** φ, not a frame counter. In WalkTheDog
+**The loop is a phase, after WalkTheDog.** `loop` is a cyclic **phase** φ, not a frame counter. WalkTheDog
 ([Li, Starke, Ye & Sorkine-Hornung, SIGGRAPH 2024](https://github.com/PeizhuoLi/walk-the-dog/), building on
-DeepPhase, SIGGRAPH 2022) each phase channel carries a **frequency** `f` and a **start phase** `p`, so its
-angle at tick `t` is `2π(f·t + p)` and the channel reads as `Ψ(A, φ) = A⁰ sin(2πφ) + A¹ cos(2πφ)`. The
-amplitude `A = (A⁰, A¹)` is **vector-quantized against a shared codebook**, which is how WalkTheDog aligns
-motion across different bodies with no paired data. In the integer world the phase wraps on `[0, 1)` and the
-tick clock drives it — `period_ticks` the integer period, `p` the offset, φ = `frac(tick / period_ticks + p)`
-— so the phase and the quantized amplitude codebook are deterministic data. **Open:** WalkTheDog reconstructs
-the pose from the manifold with a *learned decoder*, so a deterministic decode — and how `f` / `p` / `A` sit
-across this IR's `loop` and `keyframes` — is unsettled. The `logic` basis shares this same phase; what a guest
-does with φ is open too.
+DeepPhase, SIGGRAPH 2022) gives each phase channel a **frequency** `f` and a **start phase** `p`. Its angle at
+tick `t` is `2π(f·t + p)`, and the channel reads as `Ψ(A, φ) = A⁰ sin(2πφ) + A¹ cos(2πφ)`. The amplitude
+`A = (A⁰, A¹)` is **vector-quantized against a shared codebook**. That shared codebook is how WalkTheDog aligns
+motion across different bodies, with no paired data. In the integer world the phase wraps on `[0, 1)` and the
+tick clock drives it: `period_ticks` is the integer period, `p` the start offset, and
+φ = `frac(tick / period_ticks + p)`. The phase and the quantized amplitude codebook are deterministic data.
+
+Two things are not yet settled. WalkTheDog reconstructs the pose from the manifold with a learned decoder, so a
+deterministic decode is open. And how `f`, `p` and `A` split across this IR's `loop` and `keyframes` is open.
+The `logic` basis shares this same phase; what a guest does with φ is open too.
 
 **Point clouds and Gaussian splats add no new primitive.** A point cloud is coefficients over a point/impulse
-basis; a splat scene is coefficients over an anisotropic-Gaussian basis. A sum of Gaussians is a smooth
-density/SDF approximation and a point cloud its sparse limit, so they are the same "field as a basis
-expansion" family as the SDF primitives — not a special case bolted on. Both are delivered as content
-artifacts ([PROTOCOL.md](PROTOCOL.md#the-content-artifact-format)) and transformed by the entity packet.
-Their **rendering** (a splat rasterizer, a point splatter) is a client/renderer concern, not an IR primitive;
-glTF's splat-carrying extensions are the bake/transport path. They meet the determinism / vis-check gates
-only where they feed authoritative state — normally they are appearance, extrapolated like other geometry.
+basis. A splat scene is coefficients over an anisotropic-Gaussian basis. A sum of Gaussians is a smooth
+density/SDF approximation, and a point cloud is its sparse limit. So they are the same "field as a basis
+expansion" family as the SDF primitives, not a special case bolted on. Both are delivered as content artifacts
+([PROTOCOL.md](PROTOCOL.md#the-content-artifact-format)) and transformed by the entity packet. Their
+**rendering** (a splat rasterizer, a point splatter) is a client concern, not an IR primitive; glTF's
+splat-carrying extensions are the transport path. They meet the determinism and vis-check gates only where
+they feed authoritative state. Normally they are appearance, extrapolated like other geometry.
 
-**Behaviour adds no new primitive either.** A `logic`-basis term is the case where the keyframes carry a guest
-and the basis's evaluator is **GuestRV — the one RISC-V computational IR**
-([PROTOCOL.md → the ABI](PROTOCOL.md#the-guestrv-ecall-abi)) — the same shape as the `sdf-coefficient` basis
-read by the SDF evaluator. The front-ends that author it (a glTF **`KHR_interactivity`** graph, C, Lean4-MicroC)
-lower to that one IR; there is no second VM. Unlike point/splat appearance, a `logic` term always feeds
-authoritative state: it runs as a guest on GuestRV, becomes durable only through the commit (op 32), and faces
-the determinism gate like any other committed state.
+**Behaviour adds no new primitive either.** A `logic`-basis term carries a guest in its keyframes, and its
+evaluator is **GuestRV, the one RISC-V computational IR** ([PROTOCOL.md → the ABI](PROTOCOL.md#the-guestrv-ecall-abi)).
+That is the same shape as the `sdf-coefficient` basis read by the SDF evaluator. The front-ends that author it
+— a glTF **`KHR_interactivity`** graph, C, Lean4-MicroC — lower to that one IR, so there is no second VM.
+Unlike point/splat appearance, a `logic` term always feeds authoritative state. It runs as a guest on GuestRV,
+becomes durable only through the commit (op 32), and faces the determinism gate like any other committed state.
 
 ## Determinism and closed-world
 
-Evaluation is fixed-point / integer where it can be. The bake is deterministic — dual-contouring or marching
-with fixed parameters for 3D, band tessellation for 2D — and must satisfy the vis-check and the BUGGIFY
-determinism gate ([CORE.md → What CUA and the gate do](CORE.md#what-cua-and-the-gate-do)) wherever it feeds
-authoritative state. Closed-world holds on this axis as on every other: an unlisted op code or basis code is
-invalid.
+Evaluation is fixed-point or integer where it can be. The bake is deterministic: dual-contouring or marching
+with fixed parameters for 3D, band tessellation for 2D. Wherever it feeds authoritative state it must satisfy
+the vis-check and the BUGGIFY determinism gate ([CORE.md → What CUA and the gate do](CORE.md#what-cua-and-the-gate-do)).
+Closed-world holds here as everywhere: an unlisted op code or basis code is invalid.
 
-## Two IRs, bridged by the `logic` basis, glTF the container
+## Two IRs, bridged by the `logic` basis
 
-The geometric IR (this op algebra + the factored primitive) and the **one computational IR** (RISC-V) meet at
-a single point — the `logic` basis — so there is no second VM and no second content type, and glTF is the
-common container:
+The geometric IR (this op algebra and the factored primitive) and the **one computational IR** (RISC-V) meet
+at a single point: the `logic` basis. So there is no second VM and no second content type, and glTF is the
+common container.
 
 - **Geometry** authored as CSG / SDF / Slug (or a `loop × keyframes × basis` term) bakes to glTF; the op tree
   rides in this extension.
-- **Behaviour** is the **`logic` basis** of that same factored primitive: its keyframes carry a guest that the
-  **one RISC-V IR** evaluates ([PROTOCOL.md → The GuestRV ECALL ABI](PROTOCOL.md#the-guestrv-ecall-abi)). The
-  front-ends — a glTF **`KHR_interactivity`** graph, C, Lean4-MicroC — lower to that IR. Not a second VM, and
-  not a content type of its own: it rides in the op tree, in the GLB, like any other node.
+- **Behaviour** is the **`logic` basis** of that same factored primitive. Its keyframes carry a guest, and the
+  **one RISC-V IR** evaluates it ([PROTOCOL.md → The GuestRV ECALL ABI](PROTOCOL.md#the-guestrv-ecall-abi)).
+  The front-ends — a glTF **`KHR_interactivity`** graph, C, Lean4-MicroC — lower to that IR. It is not a second
+  VM, and not a content type of its own: it rides in the op tree, in the GLB, like any other node.
 
-So the minimize-primitives set is tight: **one computational IR** (RISC-V), **one geometric op algebra + one
-`loop × keyframes × basis` primitive over a closed basis set** (behaviour included, as the `logic` basis), one
-content primitive (OCI/casync), and glTF as the interchange both bake into.
+So the minimize-primitives set is tight: **one computational IR** (RISC-V), **one geometric op algebra plus
+one `loop × keyframes × basis` primitive over a closed basis set** (behaviour included, as the `logic` basis),
+one content primitive (OCI/casync), and glTF as the interchange both bake into.
 
 ## Baking to glTF
 
@@ -154,9 +153,9 @@ bakers (`adaptive-manifold-sdf-solver`, `taubin-sdf-normalization`, `anny-to-csg
 - [CORE.md](CORE.md) — SCULPT, the vis-check, the gate.
 - [`core.json`](core.json) `geometry` — the machine-readable pointer.
 - **The loop/phase** follows [WalkTheDog](https://github.com/PeizhuoLi/walk-the-dog/) (Li, Starke, Ye &
-  Sorkine-Hornung, SIGGRAPH 2024) and DeepPhase (SIGGRAPH 2022) — periodic phase manifolds. We adopt the phase
-  representation (frequency, start phase, a vector-quantized amplitude codebook); a deterministic decode of
-  pose from the manifold is an open question, since WalkTheDog's decoder is learned.
+  Sorkine-Hornung, SIGGRAPH 2024) and DeepPhase (SIGGRAPH 2022), the periodic phase manifolds. We adopt the
+  phase representation: frequency, start phase, and a vector-quantized amplitude codebook. A deterministic
+  decode of pose from the manifold is still open, since WalkTheDog's decoder is learned.
 
 ## Appendix: op/basis codes
 
@@ -218,10 +217,9 @@ A `0x40` node carries `basis`, a `loop` descriptor, and `keyframes` (the coeffic
 ```
 
 Transforms are int64 micrometre / swing-twist, matching the wire frame. The `loop` is a cyclic **phase**
-(WalkTheDog, above): `period_ticks` 0 means no loop (a static expansion), otherwise φ = `frac(tick /
+(WalkTheDog, above). `period_ticks` 0 means no loop, a static expansion; otherwise φ = `frac(tick /
 period_ticks + phase)`, where `phase` is the start offset `p`. The tables and schema are versioned by this
-document's changelog; codes never change
-meaning once assigned.
+document's changelog, and codes never change meaning once assigned.
 
 ## Changelog
 

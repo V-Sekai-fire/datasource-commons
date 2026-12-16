@@ -1,7 +1,7 @@
 {
   "_comment": "The numbers CORE.md fixes. The BUGGIFY determinism gate, CUA and the vis-check / netphys tools check these; the client and the authority read the same values.",
   "world": {
-    "_comment": "One shared 3D world, single-shard, nothing localized (CORE.md -> The world). Positions store as int64 micrometre, giving uniform micrometre precision across a +/-61 AU frame (hair to solar system in one integer frame). Distances in vis are metres; the checker converts.",
+    "_comment": "One shared, single-shard 3D world, nothing localized (CORE.md -> The world). int64-micrometre positions hold uniform precision across a +/-61 AU frame. vis distances are metres; the checker converts.",
     "tick_hz": 64,
     "tick_budget_ms": 15.6,
     "frame_units": "int64-micrometre",
@@ -9,7 +9,7 @@
     "rotation": "SO3"
   },
   "vis": {
-    "_comment": "Concentric tile-halos (CORE.md -> What every player sees). Visibility is rings of Morton tiles around the viewer, graded on two axes: update rate and representation resolution. Halo 0 is the full-rate, full-fidelity interactive bubble (the vis-check: halo0_m enter, halo0_keep_m leave). Each outer ring grows by radius_factor, updates at halo0_hz / rate_falloff^n, and is aggregated to a bounded representation budget (impostors / coarse bodies via the geometric IR), out to the frame edge. What bounds cost is the per-ring budget, not the rate: a shell's entity count grows as r^3, so each ring is aggregated to a fixed representation count. The outermost rings' periods exceed any session, so they read as static scenery. This replaces a single hard AOI cutoff and is the N-ring generalization of a near/far split. Distances in metres.",
+    "_comment": "Concentric tile-halos (CORE.md -> What every player sees). Halo 0 is the full-rate interactive bubble and the vis-check (halo0_m enter, halo0_keep_m leave). Each outer ring grows by radius_factor, updates at halo0_hz / rate_falloff^n, and aggregates to a bounded representation budget out to the frame edge. The per-ring budget bounds cost, not the rate. Distances in metres.",
     "halo0_m": 50,
     "halo0_keep_m": 52,
     "halo0_hz": 64,
@@ -19,7 +19,7 @@
     "hysteresis": "keep-buffer at each ring boundary, as halo0_keep_m is to halo0_m"
   },
   "event": {
-    "_comment": "The party: the seeded, moving crowd-magnet (CORE.md -> Why there's a core at all; PRD.md section 2.4). One active at a time in the reachable default stratum so every player can get there. A session-start seed drives splitmix64; every every_ticks the point jumps max_jump_m from the last, reflected into the reachable region (margin_m off its edge), radius radius_m. Deterministic, so CUA converges on it, the BUGGIFY gate stays bit-identical, and no build pre-tunes. Announced as a class-128 command, not a new primitive. This is the worst case the vis per-ring budget and the migration path must survive: the crowd arrives at an island, crosses resume_budget, and is handed to the next.",
+    "_comment": "The party: the seeded, moving crowd-magnet (CORE.md -> Why there's a core at all; PRD.md section 2.4). One at a time, in the reachable default stratum. A session-start seed drives splitmix64; every every_ticks the point jumps max_jump_m, reflected margin_m off the region edge, radius radius_m. Deterministic, and announced as a class-128 command. It is the worst case the vis budget and the migration path must survive.",
     "seed": "revealed at session start",
     "generator": "splitmix64",
     "every_ticks": 3840,
@@ -35,12 +35,12 @@
     "aoi_crosses_layers": true
   },
   "migration": {
-    "_comment": "The load-bearing hard path: live-migration by stateless re-step (CORE.md -> The migration path). Node A commits through its budget and reports resume_budget; a fresh node B resumes A's committed state and reaches resume_target; the planted NO_RESUME control reaches resume_budget and fails.",
+    "_comment": "Live-migration by stateless re-step (CORE.md -> The migration path). Node A reports resume_budget; a fresh node B resumes to resume_target; the planted NO_RESUME control reaches resume_budget and fails.",
     "resume_budget": 64,
     "resume_target": 128
   },
   "sculpt": {
-    "_comment": "SCULPT: the one committed action (CORE.md -> SCULPT). Unlike tidepool's USE, there is no weighted outcomes table: USE outcomes exist so bots can verify odds statistically, whereas this gate checks a bit-identical Unseed, so SCULPT is deterministic by construction. Any random cosmetic pull is product/content layer (PRD.md section 8), never the core.",
+    "_comment": "SCULPT, the one committed action (CORE.md -> SCULPT). No weighted outcomes table: the gate checks a bit-identical Unseed, so SCULPT is deterministic by construction. Any random pull is product layer (PRD.md section 8), never the core.",
     "commit_op": 32,
     "lease": "owner-key",
     "deterministic": true,
@@ -65,7 +65,7 @@
     "pass": "fork-free + bit-identical Unseed across two same-seed runs + no SevError + the workload assertion holds; the planted control run must fail"
   },
   "motion": {
-    "_comment": "Motion is the temporal-basis case of the one factored primitive loop x keyframes x basis, shared with geometry (GEOMETRY.md). The loop is a cyclic phase after WalkTheDog / DeepPhase: each channel has a frequency f and start phase p (angle 2 pi (f t + p)) and reads as Psi(A, phi) = A0 sin(2 pi phi) + A1 cos(2 pi phi); the amplitude A is vector-quantized against a shared codebook, which aligns motion across bodies. Phase wraps [0,1) and the tick clock drives it (deterministic); a deterministic decode of pose from the manifold is open (WalkTheDog's decoder is learned). A quiet entity commits nothing; a keyframe commits only on a delta (O(delta), the temporal analogue of casync).",
+    "_comment": "Motion is the temporal-basis case of loop x keyframes x basis (GEOMETRY.md). The loop is a cyclic phase after WalkTheDog / DeepPhase: Psi(A, phi) = A0 sin(2 pi phi) + A1 cos(2 pi phi), amplitude A vector-quantized. A deterministic decode of pose from the manifold is open. A keyframe commits only on a delta (O(delta)).",
     "primitive": "loop x keyframes x basis",
     "loop": "cyclic phase phi in [0,1): period_ticks integer period, p start phase, phi = frac(tick / period_ticks + p); amplitude A vector-quantized (walk-the-dog / deepphase)",
     "commit": "delta-only"
@@ -81,7 +81,7 @@
     "verify": "golden CSV + VERIFY.md"
   },
   "geometry": {
-    "_comment": "Pointer to GEOMETRY.md: the geometric IR. One op algebra plus one factored primitive (shared with motion) over a closed, append-only basis enumeration; point clouds and Gaussian splats are bases, not new primitives; behaviour is the logic basis, evaluated by the one RISC-V IR (no second VM). Bakes to glTF 2.0.",
+    "_comment": "Pointer to GEOMETRY.md: the geometric IR. One op algebra plus one factored primitive over a closed, append-only basis set; point clouds, Gaussian splats and behaviour (the logic basis) are bases, not new primitives. Bakes to glTF 2.0.",
     "ir": "op algebra (CSG/SDF/Slug/transform) + one factored primitive loop x keyframes x basis",
     "bases": "closed, append-only: temporal, morph, skin, sdf-coeff, point/impulse, anisotropic-gaussian, logic",
     "bake_target": "glTF 2.0",

@@ -155,11 +155,11 @@ of ECALL ops — an unlisted op is invalid.
 Keys are tuples, e.g. `("godot", "mainloop", <entity>, <field>)`; `encodeTuple` fixes the byte layout, so a
 fresh interpreter on another node decodes identical bytes and continues bit-identically.
 
-Behaviour is the **`logic` basis** of the one `loop × keyframes × basis` primitive ([GEOMETRY.md](GEOMETRY.md)):
-its keyframes carry a guest that this ABI runs. The front-ends — a glTF **`KHR_interactivity`** node-graph, C,
+Behaviour is the **`logic` basis** of the one `loop × keyframes × basis` primitive ([GEOMETRY.md](GEOMETRY.md)).
+Its keyframes carry a guest that this ABI runs. The front-ends — a glTF **`KHR_interactivity`** node-graph, C,
 Lean4-MicroC — lower to this one computational IR, not a second behaviour VM. Behaviour is not a content type
-of its own: it rides the same primitive, the same commit (op 32) and the same content face as geometry, and
-the closed-world discipline holds.
+of its own: it rides the same primitive, the same commit (op 32) and the same content face as geometry. The
+closed-world discipline holds.
 
 ---
 
@@ -183,9 +183,9 @@ A **closed enumeration** (append-only):
 | `motion` | A `loop × keyframes × basis` term (see GEOMETRY.md) — animation and, by the same algebra, deformable or sampled geometry.                                 |
 
 **Behaviour is not a kind of its own.** It is a `logic`-basis term ([GEOMETRY.md](GEOMETRY.md)) inside a
-`build` or `motion`, carried like any other blob and pinned by content hash — player-authored logic needs no
-source-repo release. **Open:** whether the guest is pushed as its own ORAS artifact (the term then holding its
-digest) or inlined in the build's chunks.
+`build` or `motion`, carried like any other blob and pinned by content hash. Player-authored logic needs no
+source-repo release. One thing is still open: whether the guest is pushed as its own ORAS artifact, the term
+then holding its digest, or inlined in the build's chunks.
 
 ### Fetching and dedup
 
