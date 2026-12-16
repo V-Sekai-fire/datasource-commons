@@ -1,8 +1,7 @@
 # Vendored MMO-challenge rules — provenance
 
 These four files are the exact competition rules, copied **byte-for-byte** so the tidepool-fire
-referee has a committed oracle that cannot drift from under it. They are the authority; our
-interpretation of them is in [`../INTERPRETATIONS.md`](../INTERPRETATIONS.md).
+referee has a committed oracle that cannot drift from under it. They are the authority.
 
 ## Source
 
