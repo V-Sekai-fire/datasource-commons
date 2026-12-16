@@ -6,8 +6,8 @@ This document inventories the central bet, that the authoritative game world run
 unknown unknowns. Each item carries a tag for how it is known: `[verified]` (run or evaluated this session),
 `[measured]` (a number exists), `[repo]` (established in the tree or `AGENTS.md`), and `[design]` (a decision,
 not yet proven). A checked box marks a settled fact. An unchecked box marks an open question, followed by the
-step that resolves it. The theory is in [design/LOCKSTEP.md](design/LOCKSTEP.md), the state contract in
-[design/CORE.md](design/CORE.md), and the wire operations in [design/PROTOCOL.md](design/PROTOCOL.md).
+step that resolves it. The theory is in [LOCKSTEP.md](LOCKSTEP.md), the state contract in
+[CORE.md](CORE.md), and the wire operations in [PROTOCOL.md](PROTOCOL.md).
 
 ## The claim under test
 
@@ -21,6 +21,7 @@ more islands over more FoundationDB roles. This is a design with one measured da
 - [x] The FdbLayer was a no-op in-memory stub; the world did not touch FoundationDB before this work. `[repo]`
 - [x] Slice 1 replaces the stub with a NativeAPI backend and compiles and links clean under gcc 16 into the `tidepool_server` binary. `[verified]`
 - [x] Layers compose through the FoundationDB keyspace rather than by linking one another; the seam for instancing the authority as independent copies exists in `fdb_layer.hpp`. `[design]` `[repo]`
+- [x] The storage client (`fdb_layer_fdb.cpp`) uses only the standard NativeAPI and the Tuple layer (`createDatabase`, `Transaction`, `getRange`, read and write conflict ranges, `ApiVersion::LATEST_VERSION`), with no fork-specific symbols, and the fork's additions are confined to `workloads/`, `netphys/`, and `contrib/fz/`. The client is therefore an ordinary FoundationDB 8.0 client (protocol B080, API 800). `[verified]`
 - [x] `fdbserver` and `fdbcli` build from one derivation, and all three package outputs resolve to the same store path. `[verified]`
 - [x] Determinism is enforced as bit-identical re-step, through key-ordered reads and `std::vector` iteration. This is the invariant deterministic lockstep requires. `[repo]`
 - [x] One latency datum exists (netphysd, 2026-12-07): an island steps in 4 to 13 ms and commits in 12 to 14 ms, for about 30 to 40 ticks per second. `[measured]`
@@ -32,6 +33,8 @@ more islands over more FoundationDB roles. This is a design with one measured da
 ## Known unknowns
 
 - [ ] Slice 1 runs end to end against a real cluster, rather than only compiling. → `run_fdb_gate.sh`.
+- [ ] The custom tidepool layer runs correctly on a stock-API FoundationDB cluster with no fork features active (a plain `configure new single memory`, engaging none of FlowRV, hidama, or netphys). This confirms the layer needs nothing fork-specific from the server — a *necessary* condition for sharing a cluster with upstream 8.0.1 (B080, API 800) — but, because it strips the fork features rather than exercising them, it does not by itself demonstrate comingling. → `run_fdb_gate.sh`; planted control: a read of a key the layer does not own returns empty.
+- [ ] Comingling, demonstrated rather than inferred: two independent agents share one keyspace coherently and each reads what the other wrote — a standard tool (stock `fdbcli`) alongside the custom layer, and two instances of the custom layer. This is what shows custom layers coexisting through FoundationDB, as distinct from one client on a stock cluster. → the `fdbcli` readback (partial, read-only) and Slice 1b's cross-proc sighting (full).
 - [ ] The real-browser playthrough passes against the FDB-backed server at about 20 TICK_END per second. → the browser leg of the gate.
 - [ ] The 99th- and 99.9th-percentile commit latency on this system, beyond one lightly loaded island. → a commit-latency probe.
 - [ ] The scaling curve, and which subsystem (resolver, transaction log, commit proxy, storage, or ratekeeper) saturates first. → the two-axis sweep over `run_fdb_cluster.sh`, reading `status json`.
@@ -54,7 +57,7 @@ Surprises are most likely on surfaces the current setup cannot show.
 
 ## Next measurements
 
-1. [ ] `run_fdb_gate.sh`: Slice 1 end to end against real FoundationDB (referee, browser, and keyspace readback).
+1. [ ] `run_fdb_gate.sh`: Slice 1 end to end against real FoundationDB (referee, browser, and keyspace readback). The cluster is a plain `configure new single memory`, so a pass also confirms the custom layer needs nothing fork-specific — a necessary condition for comingling with upstream 8.0.1, though not a demonstration of it.
 2. [ ] `run_fdb_cluster.sh`: show that roles instance beyond the `single` floor.
 3. [ ] A commit-latency probe: the 99th and 99.9th percentiles against one tick.
 4. [ ] Slice 1b: N instances, with two instances seeing each other.
