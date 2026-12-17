@@ -2,12 +2,12 @@
 // rows kept in FoundationDB (fdb_layer.hpp). One tick: handle messages as they
 // arrive, simulate, grid, commit the tick's rows, then fan out frames.
 #pragma once
-#include "../../tidecore/core.hpp"
+#include "../tidecore/core.hpp"
 #include "../../fdblayer/fdb_layer.hpp"
 #include "../../morton/morton_tree.hpp"
-#include "../../tidepool/tidepool.hpp"
-#include "../../tickpool/tick_pool.hpp"
-#include "../../udp/udp.hpp"
+#include "../tidepool/tidepool.hpp"
+#include "../tickpool/tick_pool.hpp"
+#include "../udp/udp.hpp"
 #include <array>
 #include <optional>
 #include <unordered_map>
