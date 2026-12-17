@@ -120,8 +120,8 @@ int main() {
 
 	Player restored;
 	restored.sess = nullptr;
-	bool ok = sim_row::decodePlayer(reinterpret_cast<const uint8_t*>(encoded.data()), encoded.size(), restored);
-	check(ok, "full player decodes");
+	bool decoded = sim_row::decodePlayer(reinterpret_cast<const uint8_t*>(encoded.data()), encoded.size(), restored);
+	check(decoded, "full player decodes");
 	check(playersEqual(original, restored), "full player round-trips bit-identically");
 
 	// A bare player (defaults: no cast, no last_use, empty cooler and best_wh) exercises the absent-optional and
@@ -131,26 +131,26 @@ int main() {
 	std::string bareEncoded = sim_row::encodePlayer(bare);
 	Player bareRestored;
 	bareRestored.sess = nullptr;
-	bool bareOk =
+	bool bareDecoded =
 	    sim_row::decodePlayer(reinterpret_cast<const uint8_t*>(bareEncoded.data()), bareEncoded.size(), bareRestored);
-	check(bareOk, "bare player decodes");
+	check(bareDecoded, "bare player decodes");
 	check(playersEqual(bare, bareRestored), "bare player round-trips");
 
 	// Control 1: a truncated row must be rejected, not half-decoded.
 	Player truncatedOut;
 	truncatedOut.sess = nullptr;
-	bool truncatedOk =
+	bool truncatedDecoded =
 	    sim_row::decodePlayer(reinterpret_cast<const uint8_t*>(encoded.data()), encoded.size() - 1, truncatedOut);
-	check(!truncatedOk, "CONTROL truncated row is rejected");
+	check(!truncatedDecoded, "CONTROL truncated row is rejected");
 
 	// Control 2: a row stamped with another version must be rejected.
 	std::string wrongVersion = encoded;
 	wrongVersion[0] = static_cast<char>(sim_row::VERSION + 1);
 	Player versionOut;
 	versionOut.sess = nullptr;
-	bool versionOk =
+	bool versionDecoded =
 	    sim_row::decodePlayer(reinterpret_cast<const uint8_t*>(wrongVersion.data()), wrongVersion.size(), versionOut);
-	check(!versionOk, "CONTROL wrong version is rejected");
+	check(!versionDecoded, "CONTROL wrong version is rejected");
 
 	// Control 3: corrupt a byte inside the cents field (offset 1, just past the version byte). The row still
 	// decodes structurally, but the field comparison must catch the difference -- proving it is not blind.
@@ -158,9 +158,9 @@ int main() {
 	corrupted[1] = static_cast<char>(static_cast<uint8_t>(corrupted[1]) ^ 0xFF);
 	Player corruptedOut;
 	corruptedOut.sess = nullptr;
-	bool corruptedOk =
+	bool corruptedDecoded =
 	    sim_row::decodePlayer(reinterpret_cast<const uint8_t*>(corrupted.data()), corrupted.size(), corruptedOut);
-	check(corruptedOk && !playersEqual(original, corruptedOut),
+	check(corruptedDecoded && !playersEqual(original, corruptedOut),
 	      "CONTROL a corrupted field is caught by the comparison");
 
 	if (failures == 0) {
