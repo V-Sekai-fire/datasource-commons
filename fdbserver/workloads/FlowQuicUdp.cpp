@@ -94,7 +94,19 @@ struct FlowQuicUdpWorkload : TestWorkload {
 		fz_ca* ca = fz_ca_new(SIM_TIME - 3600, 86400);
 		ASSERT(ca != nullptr);
 		std::unique_ptr<Pem> b = std::make_unique<Pem>();
-		ASSERT(fz_ca_root_pem(ca, b->root, sizeof b->root) >= 0);
+		int rootLength = fz_ca_root_pem(ca, b->root, sizeof b->root);
+		ASSERT(rootLength >= 0);
+		// The root CA key comes from unseeded OpenSSL key generation, so its encoded bytes are
+		// deterministic only while bindDeterministicRandomToOpenssl is intercepting RAND. A digest that
+		// reproduces across same-seed runs yet differs across seeds is what proves the OpenSSL backend
+		// draws from deterministicRandom rather than OS entropy; a matching Unseed cannot show that on its
+		// own, because packet sizes and the network schedule are seed-independent of the key's value.
+		uint64_t rootDigest = 1469598103934665603ULL;
+		for (int digestIndex = 0; digestIndex < rootLength; digestIndex++) {
+			rootDigest ^= (uint64_t)(unsigned char)b->root[digestIndex];
+			rootDigest *= 1099511628211ULL;
+		}
+		TraceEvent("FlowQuicUdpCaRoot").detail("RootDigest", rootDigest);
 		{
 			char csr[4096];
 			fz_key* sk = fz_key_new();
