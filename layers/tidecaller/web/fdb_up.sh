@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# SETUP (not a test): stand up a FoundationDB cluster (memory engine, triple redundancy) and configure it,
-# leaving it running. The database is created once here, by fdbcli (`configure new triple memory`); the test
-# (run_fdb_gate.sh / run_two_copy_gate.sh) then runs against it without re-provisioning. Prints
-# `CLUSTER_FILE=<path>`. Tear down with fdb_down.sh.
+# SETUP (not a test): stand up a FoundationDB cluster (ssd-rocksdb-v1 engine, triple redundancy) and
+# configure it, leaving it running. The database is created once here, by fdbcli
+# (`configure new triple ssd-rocksdb-v1`); the test (run_fdb_gate.sh / run_two_copy_gate.sh) then runs
+# against it without re-provisioning. Prints `CLUSTER_FILE=<path>`. Tear down with fdb_down.sh.
+#
+# Engine: the gate runs on ssd-rocksdb-v1 only; `memory` and `ssd` are blocklisted (no fallback), so a
+# commit pays a real durable RocksDB write rather than an in-process no-op. This requires fdbserver built
+# `-DWITH_ROCKSDB=ON` (the flake's fdb-tools derivation; see flake.nix).
 #
 # The cluster is three fdbserver processes, each a coordinator. FDB is crash-fault-tolerant, not Byzantine,
 # so this is the minimum consensus quorum that tolerates one crash (2f+1 with f=1 = 3), the smallest cluster
@@ -48,7 +52,7 @@ PID0="${PIDS[0]}"
 sleep 2
 for i in $(seq 1 20); do
 	kill -0 "$PID0" 2>/dev/null || { echo "FDB_UP_FAIL (fdbserver died)"; tail "$WORK/fdbserver0.log"; exit 1; }
-	timeout 20 "$FDBCLI" -C "$CF" --exec "configure new triple memory" >"$WORK/configure.log" 2>&1
+	timeout 20 "$FDBCLI" -C "$CF" --exec "configure new triple ssd-rocksdb-v1" >"$WORK/configure.log" 2>&1
 	grep -qiE 'created|already|exists|configured' "$WORK/configure.log" && break
 	sleep 2
 done
@@ -59,4 +63,4 @@ done
 [ -n "${HEALTHY:-}" ] || { echo "FDB_UP_FAIL (cluster not healthy)"; cat "$WORK/configure.log"; timeout 10 "$FDBCLI" -C "$CF" --exec "status" 2>&1 | tail -40; exit 1; }
 
 echo "CLUSTER_FILE=$CF"
-echo "FDB_UP_OK (3 coordinators, triple memory, pids=${PIDS[*]}, work=$WORK)"
+echo "FDB_UP_OK (3 coordinators, triple ssd-rocksdb-v1, pids=${PIDS[*]}, work=$WORK)"
