@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SETUP (not a test): stand up a FoundationDB cluster (ssd-rocksdb-v1 engine, triple redundancy) and
 # configure it, leaving it running. The database is created once here, by fdbcli
-# (`configure new triple ssd-rocksdb-v1`); the test (run_fdb_gate.sh / run_two_copy_gate.sh) then runs
+# (`configure new triple ssd-rocksdb-v1`); the test (run_two_copy_gate.sh / run_relay_gate.sh) then runs
 # against it without re-provisioning. Prints `CLUSTER_FILE=<path>`. Tear down with fdb_down.sh.
 #
 # Engine: the gate runs on ssd-rocksdb-v1 only; `memory` and `ssd` are blocklisted (no fallback), so a

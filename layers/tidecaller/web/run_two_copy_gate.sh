@@ -6,9 +6,8 @@
 # with type byte 0x18 -- a clean key boundary at ("tidepool","block",\x18).
 #
 # This gate proves instanceability: two copies coexist on one cluster, each owning its slice of the keyspace.
-# It does NOT check cross-copy conformance -- a bot on copy 0 cannot yet see a player on copy 1 (the union
-# world is Slice-1b increment 2), so the referee playthrough stays the single-process gate's job
-# (run_gates.sh). The bots here only generate player load so both slices commit blocks.
+# It does NOT check cross-copy conformance -- that a bot on copy 0 sees a player on copy 1 is the RZ.2 relay
+# gate's job (run_relay_gate.sh). The bots here only generate player load so both slices commit blocks.
 #
 # PASS requires, in one run:
 #   real config (--proc 0 and --proc 1): neither server logs a SevError (checked over trace files that
