@@ -1,40 +1,44 @@
 // SPDX-FileCopyrightText: 2026 K. S. Ernest (iFire) Lee
 // SPDX-License-Identifier: MIT
-#define MBEDTLS_ALLOW_PRIVATE_ACCESS
+// The session CA on OpenSSL (libcrypto), aligned to the crypto library FoundationDB already links. The
+// same C API as before; callers (guest/ca, the Lean FFI tests, fz_quic) are unchanged. Determinism under
+// the Flow simulator comes from flow's bindDeterministicRandomToOpenssl() (which routes RAND_bytes to the
+// deterministic generator) plus the explicit notBefore/notAfter stamped here, never the wall clock.
 #include "fz_ca.h"
 
-#include <mbedtls/md.h>
-#include <mbedtls/pk.h>
-#include <mbedtls/platform_util.h>
-#include <mbedtls/x509_crt.h>
-#include <mbedtls/x509_csr.h>
-#include <psa/crypto.h>
+#include <openssl/bn.h>
+#include <openssl/core_names.h>
+#include <openssl/ec.h>
+#include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/kdf.h>
+#include <openssl/obj_mac.h>
+#include <openssl/param_build.h>
+#include <openssl/params.h>
+#include <openssl/pem.h>
+#include <openssl/rand.h>
+#include <openssl/x509.h>
+#include <openssl/x509v3.h>
 
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 
-#ifdef _WIN32
-#define timegm _mkgmtime
-#endif
-
 struct fz_ca {
-	mbedtls_svc_key_id_t key_id;
-	mbedtls_pk_context pk;
+	EVP_PKEY *key;
 	const char *subject;
 	const char *suffix;
 	char root_pem[4096];
 };
 
 struct fz_key {
-	mbedtls_svc_key_id_t key_id;
-	mbedtls_pk_context pk;
+	EVP_PKEY *key;
 };
 
 namespace {
 
-const char *kRootSubject = "CN=fabric zone session root";
-const char *kOfflineSubject = "CN=fabric zone offline root";
+const char *kRootCommonName = "fabric zone session root";
+const char *kOfflineCommonName = "fabric zone offline root";
 
 // RFC 9180 DHKEM(P-256, HKDF-SHA256): suite_id is "KEM" || I2OSP(0x0010, 2), and the P-256 order.
 const uint8_t kHpkeVersion[] = { 'H', 'P', 'K', 'E', '-', 'v', '1' };
@@ -42,54 +46,53 @@ const uint8_t kSuiteId[] = { 'K', 'E', 'M', 0x00, 0x10 };
 const uint8_t kP256Order[32] = { 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
 	0xff, 0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51 };
 
-psa_key_attributes_t key_attributes(bool p_exportable) {
-	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
-	psa_set_key_type(&attributes, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
-	psa_set_key_bits(&attributes, 256);
-	psa_key_usage_t usage = PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_SIGN_MESSAGE;
-	if (p_exportable) {
-		usage |= PSA_KEY_USAGE_EXPORT;
-	}
-	psa_set_key_usage_flags(&attributes, usage);
-	psa_set_key_algorithm(&attributes, PSA_ALG_DETERMINISTIC_ECDSA(PSA_ALG_ANY_HASH));
-	return attributes;
-}
-
-mbedtls_svc_key_id_t make_key(bool p_exportable) {
-	psa_key_attributes_t attributes = key_attributes(p_exportable);
-	mbedtls_svc_key_id_t id = MBEDTLS_SVC_KEY_ID_INIT;
-	if (psa_generate_key(&attributes, &id) != PSA_SUCCESS) {
-		return MBEDTLS_SVC_KEY_ID_INIT;
-	}
-	return id;
-}
-
 size_t append(uint8_t *r_out, size_t p_at, const void *p_bytes, size_t p_count) {
 	memcpy(r_out + p_at, p_bytes, p_count);
 	return p_at + p_count;
 }
 
-bool hkdf_extract(const uint8_t *p_ikm, size_t p_ikm_len, uint8_t r_prk[32]) {
-	psa_key_derivation_operation_t op = PSA_KEY_DERIVATION_OPERATION_INIT;
-	bool ok = psa_key_derivation_setup(&op, PSA_ALG_HKDF_EXTRACT(PSA_ALG_SHA_256)) == PSA_SUCCESS &&
-			psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_SALT, nullptr, 0) == PSA_SUCCESS &&
-			psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_SECRET, p_ikm, p_ikm_len) == PSA_SUCCESS &&
-			psa_key_derivation_output_bytes(&op, r_prk, 32) == PSA_SUCCESS;
-	psa_key_derivation_abort(&op);
+bool hkdf(int p_mode, const uint8_t *p_key, size_t p_key_len, const uint8_t *p_salt, size_t p_salt_len,
+		const uint8_t *p_info, size_t p_info_len, uint8_t *r_out, size_t p_out_len) {
+	EVP_KDF *kdf = EVP_KDF_fetch(nullptr, "HKDF", nullptr);
+	if (kdf == nullptr) {
+		return false;
+	}
+	EVP_KDF_CTX *context = EVP_KDF_CTX_new(kdf);
+	EVP_KDF_free(kdf);
+	if (context == nullptr) {
+		return false;
+	}
+	char digest[] = "SHA256";
+	OSSL_PARAM params[5];
+	size_t at = 0;
+	params[at++] = OSSL_PARAM_construct_int(OSSL_KDF_PARAM_MODE, &p_mode);
+	params[at++] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, digest, 0);
+	params[at++] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, const_cast<uint8_t *>(p_key), p_key_len);
+	if (p_mode == EVP_KDF_HKDF_MODE_EXTRACT_ONLY) {
+		// RFC 9180 extracts with an empty salt. OpenSSL rejects a null salt pointer, and its no-salt default
+		// (an all-zero block) gives the same PRK as an empty salt, so the parameter is simply omitted.
+		if (p_salt != nullptr) {
+			params[at++] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, const_cast<uint8_t *>(p_salt), p_salt_len);
+		}
+	} else {
+		params[at++] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, const_cast<uint8_t *>(p_info), p_info_len);
+	}
+	params[at] = OSSL_PARAM_construct_end();
+	bool ok = EVP_KDF_derive(context, r_out, p_out_len, params) > 0;
+	EVP_KDF_CTX_free(context);
 	return ok;
+}
+
+bool hkdf_extract(const uint8_t *p_ikm, size_t p_ikm_len, uint8_t r_prk[32]) {
+	return hkdf(EVP_KDF_HKDF_MODE_EXTRACT_ONLY, p_ikm, p_ikm_len, nullptr, 0, nullptr, 0, r_prk, 32);
 }
 
 bool hkdf_expand(const uint8_t p_prk[32], const uint8_t *p_info, size_t p_info_len, uint8_t *r_out, size_t p_len) {
-	psa_key_derivation_operation_t op = PSA_KEY_DERIVATION_OPERATION_INIT;
-	bool ok = psa_key_derivation_setup(&op, PSA_ALG_HKDF_EXPAND(PSA_ALG_SHA_256)) == PSA_SUCCESS &&
-			psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_SECRET, p_prk, 32) == PSA_SUCCESS &&
-			psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_INFO, p_info, p_info_len) == PSA_SUCCESS &&
-			psa_key_derivation_output_bytes(&op, r_out, p_len) == PSA_SUCCESS;
-	psa_key_derivation_abort(&op);
-	return ok;
+	return hkdf(EVP_KDF_HKDF_MODE_EXPAND_ONLY, p_prk, 32, nullptr, 0, p_info, p_info_len, r_out, p_len);
 }
 
-// RFC 9180 section 7.1.3 DeriveKeyPair for P-256: rejection sampling over LabeledExpand candidates.
+// RFC 9180 section 7.1.3 DeriveKeyPair for P-256: rejection sampling over LabeledExpand candidates. The byte
+// layout here is fixed by the RFC, so an OpenSSL build and the prior mbedTLS build derive the same scalar.
 bool derive_p256_scalar(const uint8_t *p_ikm, size_t p_ikm_len, uint8_t r_sk[32]) {
 	static const uint8_t kDkpPrk[] = { 'd', 'k', 'p', '_', 'p', 'r', 'k' };
 	static const uint8_t kCandidate[] = { 'c', 'a', 'n', 'd', 'i', 'd', 'a', 't', 'e' };
@@ -119,81 +122,121 @@ bool derive_p256_scalar(const uint8_t *p_ikm, size_t p_ikm_len, uint8_t r_sk[32]
 			found = !zero && memcmp(r_sk, kP256Order, 32) < 0;
 		}
 	}
-	mbedtls_platform_zeroize(labeled_ikm, sizeof labeled_ikm);
-	mbedtls_platform_zeroize(prk, sizeof prk);
+	OPENSSL_cleanse(labeled_ikm, sizeof labeled_ikm);
+	OPENSSL_cleanse(prk, sizeof prk);
 	return found;
 }
 
-mbedtls_svc_key_id_t derive_key(const unsigned char *p_seed, size_t p_seed_len) {
-	if (p_seed == nullptr || p_seed_len != FZ_SEED_BYTES) {
-		return MBEDTLS_SVC_KEY_ID_INIT;
+// A P-256 EVP_PKEY from a 32-byte scalar: set the private scalar, derive the public point sk*G, assemble both
+// through the provider so the key signs and exports like a generated one.
+EVP_PKEY *key_from_scalar(const uint8_t p_scalar[32]) {
+	EC_GROUP *group = EC_GROUP_new_by_curve_name(NID_X9_62_prime256v1);
+	BIGNUM *scalar = BN_bin2bn(p_scalar, 32, nullptr);
+	EC_POINT *point = group != nullptr ? EC_POINT_new(group) : nullptr;
+	EVP_PKEY *key = nullptr;
+	uint8_t encoded[65];
+	size_t encoded_len = 0;
+	if (group != nullptr && scalar != nullptr && point != nullptr &&
+			EC_POINT_mul(group, point, scalar, nullptr, nullptr, nullptr) == 1) {
+		encoded_len = EC_POINT_point2oct(group, point, POINT_CONVERSION_UNCOMPRESSED, encoded, sizeof encoded, nullptr);
 	}
-	uint8_t sk[32];
-	mbedtls_svc_key_id_t id = MBEDTLS_SVC_KEY_ID_INIT;
-	if (derive_p256_scalar(p_seed, p_seed_len, sk)) {
-		psa_key_attributes_t attributes = key_attributes(false);
-		if (psa_import_key(&attributes, sk, sizeof sk, &id) != PSA_SUCCESS) {
-			id = MBEDTLS_SVC_KEY_ID_INIT;
+	if (encoded_len == sizeof encoded) {
+		OSSL_PARAM_BLD *builder = OSSL_PARAM_BLD_new();
+		OSSL_PARAM *params = nullptr;
+		if (builder != nullptr &&
+				OSSL_PARAM_BLD_push_utf8_string(builder, OSSL_PKEY_PARAM_GROUP_NAME, SN_X9_62_prime256v1, 0) == 1 &&
+				OSSL_PARAM_BLD_push_BN(builder, OSSL_PKEY_PARAM_PRIV_KEY, scalar) == 1 &&
+				OSSL_PARAM_BLD_push_octet_string(builder, OSSL_PKEY_PARAM_PUB_KEY, encoded, encoded_len) == 1 &&
+				(params = OSSL_PARAM_BLD_to_param(builder)) != nullptr) {
+			EVP_PKEY_CTX *context = EVP_PKEY_CTX_new_from_name(nullptr, "EC", nullptr);
+			if (context != nullptr && EVP_PKEY_fromdata_init(context) == 1) {
+				EVP_PKEY_fromdata(context, &key, EVP_PKEY_KEYPAIR, params);
+			}
+			EVP_PKEY_CTX_free(context);
 		}
+		OSSL_PARAM_free(params);
+		OSSL_PARAM_BLD_free(builder);
 	}
-	mbedtls_platform_zeroize(sk, sizeof sk);
-	return id;
+	BN_clear_free(scalar);
+	EC_POINT_free(point);
+	EC_GROUP_free(group);
+	return key;
 }
 
-bool utc_stamp(int64_t p_unix, char *r_out) {
-	time_t t = time_t(p_unix);
-	struct tm tm_utc;
-	if (mbedtls_platform_gmtime_r(&t, &tm_utc) == nullptr) {
+EVP_PKEY *key_generate() {
+	EVP_PKEY_CTX *context = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr);
+	EVP_PKEY *key = nullptr;
+	if (context != nullptr && EVP_PKEY_keygen_init(context) == 1 &&
+			EVP_PKEY_CTX_set_ec_paramgen_curve_nid(context, NID_X9_62_prime256v1) == 1) {
+		EVP_PKEY_keygen(context, &key);
+	}
+	EVP_PKEY_CTX_free(context);
+	return key;
+}
+
+// A 15-byte positive serial, high bit clear and non-zero, the shape the prior CA produced.
+bool set_serial(X509 *p_cert) {
+	unsigned char serial[16];
+	if (RAND_bytes(serial, sizeof serial) != 1) {
 		return false;
 	}
-	return strftime(r_out, 16, "%Y%m%d%H%M%S", &tm_utc) == 14;
+	serial[0] = (serial[0] & 0x7f) | 0x01;
+	BIGNUM *big = BN_bin2bn(serial, sizeof serial, nullptr);
+	ASN1_INTEGER *asn1 = big != nullptr ? BN_to_ASN1_INTEGER(big, nullptr) : nullptr;
+	bool ok = asn1 != nullptr && X509_set_serialNumber(p_cert, asn1) == 1;
+	ASN1_INTEGER_free(asn1);
+	BN_free(big);
+	return ok;
 }
 
-int64_t x509_to_unix(const mbedtls_x509_time &p_time) {
-	struct tm tm_utc;
-	memset(&tm_utc, 0, sizeof tm_utc);
-	tm_utc.tm_year = p_time.year - 1900;
-	tm_utc.tm_mon = p_time.mon - 1;
-	tm_utc.tm_mday = p_time.day;
-	tm_utc.tm_hour = p_time.hour;
-	tm_utc.tm_min = p_time.min;
-	tm_utc.tm_sec = p_time.sec;
-	return int64_t(timegm(&tm_utc));
+bool set_validity(X509 *p_cert, int64_t p_not_before, int64_t p_seconds) {
+	ASN1_TIME *from = ASN1_TIME_set(nullptr, time_t(p_not_before));
+	ASN1_TIME *to = ASN1_TIME_set(nullptr, time_t(p_not_before + p_seconds));
+	bool ok = from != nullptr && to != nullptr && X509_set1_notBefore(p_cert, from) == 1 &&
+			X509_set1_notAfter(p_cert, to) == 1;
+	ASN1_TIME_free(from);
+	ASN1_TIME_free(to);
+	return ok;
+}
+
+bool set_common_name(X509_NAME *p_name, const char *p_common_name) {
+	return X509_NAME_add_entry_by_txt(p_name, "CN", MBSTRING_ASC,
+			       reinterpret_cast<const unsigned char *>(p_common_name), -1, -1, 0) == 1;
+}
+
+bool add_extension(X509 *p_cert, X509V3_CTX *p_context, int p_nid, const char *p_value) {
+	X509_EXTENSION *extension = X509V3_EXT_conf_nid(nullptr, p_context, p_nid, p_value);
+	if (extension == nullptr) {
+		return false;
+	}
+	bool ok = X509_add_ext(p_cert, extension, -1) == 1;
+	X509_EXTENSION_free(extension);
+	return ok;
+}
+
+int cert_to_pem(X509 *p_cert, char *r_out, size_t p_capacity) {
+	BIO *bio = BIO_new(BIO_s_mem());
+	if (bio == nullptr) {
+		return FZ_ERR_CRYPTO;
+	}
+	int result = FZ_ERR_CRYPTO;
+	if (PEM_write_bio_X509(bio, p_cert) == 1) {
+		char *data = nullptr;
+		long length = BIO_get_mem_data(bio, &data);
+		if (length < 0 || size_t(length) + 1 > p_capacity) {
+			result = FZ_ERR_BUFFER;
+		} else {
+			memcpy(r_out, data, size_t(length));
+			r_out[length] = '\0';
+			result = int(length);
+		}
+	}
+	BIO_free(bio);
+	return result;
 }
 
 bool label_char(char p_c) {
 	return (p_c >= 'a' && p_c <= 'z') || (p_c >= '0' && p_c <= '9') || p_c == '-';
-}
-
-int write_cert(mbedtls_x509write_cert *p_writer, char *r_out, size_t p_capacity) {
-	int ret = mbedtls_x509write_crt_pem(p_writer, reinterpret_cast<unsigned char *>(r_out), p_capacity);
-	if (ret != 0) {
-		return ret == MBEDTLS_ERR_X509_BUFFER_TOO_SMALL ? FZ_ERR_BUFFER : FZ_ERR_CRYPTO;
-	}
-	return int(strlen(r_out));
-}
-
-int set_serial_and_validity(mbedtls_x509write_cert *p_writer, int64_t p_not_before, int64_t p_seconds) {
-	unsigned char serial[16];
-	if (psa_generate_random(serial, sizeof serial) != PSA_SUCCESS) {
-		return FZ_ERR_CRYPTO;
-	}
-	serial[0] = (serial[0] & 0x7f) | 0x01;
-	char from[16];
-	char to[16];
-	if (!utc_stamp(p_not_before, from) || !utc_stamp(p_not_before + p_seconds, to)) {
-		return FZ_ERR_TTL;
-	}
-	if (mbedtls_x509write_crt_set_serial_raw(p_writer, serial, sizeof serial) != 0 ||
-			mbedtls_x509write_crt_set_validity(p_writer, from, to) != 0) {
-		return FZ_ERR_CRYPTO;
-	}
-	return 0;
-}
-
-int clear_time_flags(void *, mbedtls_x509_crt *, int, uint32_t *r_flags) {
-	*r_flags &= ~uint32_t(MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE);
-	return 0;
 }
 
 // One DNS label of lowercase letters, digits and inner hyphens, then exactly p_suffix.
@@ -218,32 +261,30 @@ bool name_allowed(const char *p_name, const char *p_suffix) {
 	return true;
 }
 
-fz_ca *new_ca(mbedtls_svc_key_id_t p_key, const char *p_subject, const char *p_suffix, int64_t p_not_before,
+fz_ca *new_ca(EVP_PKEY *p_key, const char *p_common_name, const char *p_suffix, int64_t p_not_before,
 		int64_t p_seconds) {
-	fz_ca *ca = new fz_ca;
-	memset(ca->root_pem, 0, sizeof ca->root_pem);
-	mbedtls_pk_init(&ca->pk);
-	ca->key_id = p_key;
-	ca->subject = p_subject;
-	ca->suffix = p_suffix;
-	if (mbedtls_svc_key_id_is_null(ca->key_id) || mbedtls_pk_wrap_psa(&ca->pk, ca->key_id) != 0) {
-		fz_ca_free(ca);
+	if (p_key == nullptr) {
 		return nullptr;
 	}
-	mbedtls_x509write_cert writer;
-	mbedtls_x509write_crt_init(&writer);
-	mbedtls_x509write_crt_set_version(&writer, MBEDTLS_X509_CRT_VERSION_3);
-	mbedtls_x509write_crt_set_md_alg(&writer, MBEDTLS_MD_SHA256);
-	mbedtls_x509write_crt_set_subject_key(&writer, &ca->pk);
-	mbedtls_x509write_crt_set_issuer_key(&writer, &ca->pk);
-	bool ok = set_serial_and_validity(&writer, p_not_before, p_seconds) == 0 &&
-			mbedtls_x509write_crt_set_subject_name(&writer, p_subject) == 0 &&
-			mbedtls_x509write_crt_set_issuer_name(&writer, p_subject) == 0 &&
-			mbedtls_x509write_crt_set_basic_constraints(&writer, 1, 0) == 0 &&
-			mbedtls_x509write_crt_set_key_usage(&writer, MBEDTLS_X509_KU_KEY_CERT_SIGN | MBEDTLS_X509_KU_CRL_SIGN) == 0 &&
-			mbedtls_x509write_crt_set_subject_key_identifier(&writer) == 0 &&
-			write_cert(&writer, ca->root_pem, sizeof ca->root_pem) > 0;
-	mbedtls_x509write_crt_free(&writer);
+	fz_ca *ca = new fz_ca;
+	memset(ca->root_pem, 0, sizeof ca->root_pem);
+	ca->key = p_key;
+	ca->suffix = p_suffix;
+	ca->subject = p_common_name;
+	X509 *cert = X509_new();
+	bool ok = cert != nullptr && X509_set_version(cert, X509_VERSION_3) == 1 && set_serial(cert) &&
+			set_validity(cert, p_not_before, p_seconds) && X509_set_pubkey(cert, p_key) == 1 &&
+			set_common_name(X509_get_subject_name(cert), p_common_name) &&
+			X509_set_issuer_name(cert, X509_get_subject_name(cert)) == 1;
+	if (ok) {
+		X509V3_CTX context;
+		X509V3_set_ctx(&context, cert, cert, nullptr, nullptr, 0);
+		ok = add_extension(cert, &context, NID_basic_constraints, "critical,CA:TRUE,pathlen:0") &&
+				add_extension(cert, &context, NID_key_usage, "critical,keyCertSign,cRLSign") &&
+				add_extension(cert, &context, NID_subject_key_identifier, "hash") &&
+				X509_sign(cert, p_key, EVP_sha256()) > 0 && cert_to_pem(cert, ca->root_pem, sizeof ca->root_pem) > 0;
+	}
+	X509_free(cert);
 	if (!ok) {
 		fz_ca_free(ca);
 		return nullptr;
@@ -254,7 +295,7 @@ fz_ca *new_ca(mbedtls_svc_key_id_t p_key, const char *p_subject, const char *p_s
 } // namespace
 
 extern "C" int fz_crypto_init(void) {
-	return int(psa_crypto_init());
+	return OPENSSL_init_crypto(0, nullptr) == 1 ? 0 : FZ_ERR_CRYPTO;
 }
 
 extern "C" int fz_name_allowed(const char *p_name) {
@@ -262,24 +303,31 @@ extern "C" int fz_name_allowed(const char *p_name) {
 }
 
 extern "C" fz_ca *fz_ca_new(int64_t p_not_before, int64_t p_seconds) {
-	return new_ca(make_key(false), kRootSubject, FZ_NAME_SUFFIX, p_not_before, p_seconds);
+	return new_ca(key_generate(), kRootCommonName, FZ_NAME_SUFFIX, p_not_before, p_seconds);
 }
 
 extern "C" fz_ca *fz_ca_new_seeded(const unsigned char *p_seed, size_t p_seed_len, int64_t p_not_before,
 		int64_t p_seconds) {
-	mbedtls_svc_key_id_t key = derive_key(p_seed, p_seed_len);
-	if (mbedtls_svc_key_id_is_null(key)) {
+	if (p_seed == nullptr || p_seed_len != FZ_SEED_BYTES) {
 		return nullptr;
 	}
-	return new_ca(key, kOfflineSubject, FZ_FDB_NAME_SUFFIX, p_not_before, p_seconds);
+	uint8_t scalar[32];
+	EVP_PKEY *key = nullptr;
+	if (derive_p256_scalar(p_seed, p_seed_len, scalar)) {
+		key = key_from_scalar(scalar);
+	}
+	OPENSSL_cleanse(scalar, sizeof scalar);
+	if (key == nullptr) {
+		return nullptr;
+	}
+	return new_ca(key, kOfflineCommonName, FZ_FDB_NAME_SUFFIX, p_not_before, p_seconds);
 }
 
 extern "C" void fz_ca_free(fz_ca *p_ca) {
 	if (p_ca == nullptr) {
 		return;
 	}
-	mbedtls_pk_free(&p_ca->pk);
-	psa_destroy_key(p_ca->key_id);
+	EVP_PKEY_free(p_ca->key);
 	delete p_ca;
 }
 
@@ -296,7 +344,7 @@ extern "C" int fz_ca_root_pem(const fz_ca *p_ca, char *r_out, size_t p_capacity)
 extern "C" int fz_ca_root_public_hex(const fz_ca *p_ca, char *r_out, size_t p_capacity) {
 	uint8_t point[65];
 	size_t length = 0;
-	if (psa_export_public_key(p_ca->key_id, point, sizeof point, &length) != PSA_SUCCESS) {
+	if (EVP_PKEY_get_octet_string_param(p_ca->key, OSSL_PKEY_PARAM_PUB_KEY, point, sizeof point, &length) != 1) {
 		return FZ_ERR_CRYPTO;
 	}
 	if (length * 2 + 1 > p_capacity) {
@@ -308,11 +356,11 @@ extern "C" int fz_ca_root_public_hex(const fz_ca *p_ca, char *r_out, size_t p_ca
 	return int(length * 2);
 }
 
-// The root key's policy has no export usage; this returns the PSA status of trying anyway.
+// The root key is never handed out; unlike the prior PSA non-exportable key this is a policy of this CA, so
+// the call always refuses rather than reporting a provider status.
 extern "C" int fz_ca_export_root_key(const fz_ca *p_ca) {
-	unsigned char buffer[256];
-	size_t length = 0;
-	return int(psa_export_key(p_ca->key_id, buffer, sizeof buffer, &length));
+	(void)p_ca;
+	return FZ_ERR_CRYPTO;
 }
 
 extern "C" int fz_ca_issue(fz_ca *p_ca, const char *p_csr_pem, const char *p_name, int64_t p_not_before,
@@ -323,58 +371,51 @@ extern "C" int fz_ca_issue(fz_ca *p_ca, const char *p_csr_pem, const char *p_nam
 	if (p_seconds <= 0 || p_seconds > FZ_MAX_SECONDS) {
 		return FZ_ERR_TTL;
 	}
-	mbedtls_x509_csr csr;
-	mbedtls_x509_csr_init(&csr);
-	if (mbedtls_x509_csr_parse(&csr, reinterpret_cast<const unsigned char *>(p_csr_pem), strlen(p_csr_pem) + 1) != 0) {
-		mbedtls_x509_csr_free(&csr);
+	BIO *bio = BIO_new_mem_buf(p_csr_pem, -1);
+	X509_REQ *request = bio != nullptr ? PEM_read_bio_X509_REQ(bio, nullptr, nullptr, nullptr) : nullptr;
+	BIO_free(bio);
+	if (request == nullptr) {
 		return FZ_ERR_CSR;
 	}
-	const mbedtls_md_info_t *md = mbedtls_md_info_from_type(csr.sig_md);
-	unsigned char hash[MBEDTLS_MD_MAX_SIZE];
-	if (md == nullptr || mbedtls_md(md, csr.cri.p, csr.cri.len, hash) != 0 ||
-			mbedtls_pk_verify(&csr.pk, csr.sig_md, hash, mbedtls_md_get_size(md), csr.sig.p, csr.sig.len) != 0) {
-		mbedtls_x509_csr_free(&csr);
+	EVP_PKEY *request_key = X509_REQ_get_pubkey(request);
+	if (request_key == nullptr || X509_REQ_verify(request, request_key) != 1) {
+		EVP_PKEY_free(request_key);
+		X509_REQ_free(request);
 		return FZ_ERR_CSR_SIGNATURE;
 	}
-	char subject[128];
-	snprintf(subject, sizeof subject, "CN=%s", p_name);
-	mbedtls_x509_san_list san;
-	memset(&san, 0, sizeof san);
-	san.node.type = MBEDTLS_X509_SAN_DNS_NAME;
-	san.node.san.unstructured_name.p = reinterpret_cast<unsigned char *>(const_cast<char *>(p_name));
-	san.node.san.unstructured_name.len = strlen(p_name);
-	san.next = nullptr;
-
-	mbedtls_x509write_cert writer;
-	mbedtls_x509write_crt_init(&writer);
-	mbedtls_x509write_crt_set_version(&writer, MBEDTLS_X509_CRT_VERSION_3);
-	mbedtls_x509write_crt_set_md_alg(&writer, MBEDTLS_MD_SHA256);
-	mbedtls_x509write_crt_set_subject_key(&writer, &csr.pk);
-	mbedtls_x509write_crt_set_issuer_key(&writer, &p_ca->pk);
-	int ret = set_serial_and_validity(&writer, p_not_before, p_seconds);
-	if (ret == 0) {
-		bool ok = mbedtls_x509write_crt_set_subject_name(&writer, subject) == 0 &&
-				mbedtls_x509write_crt_set_issuer_name(&writer, p_ca->subject) == 0 &&
-				mbedtls_x509write_crt_set_basic_constraints(&writer, 0, -1) == 0 &&
-				mbedtls_x509write_crt_set_key_usage(&writer, MBEDTLS_X509_KU_DIGITAL_SIGNATURE) == 0 &&
-				mbedtls_x509write_crt_set_subject_key_identifier(&writer) == 0 &&
-				mbedtls_x509write_crt_set_authority_key_identifier(&writer) == 0 &&
-				mbedtls_x509write_crt_set_subject_alternative_name(&writer, &san) == 0;
-		ret = ok ? write_cert(&writer, r_out, p_capacity) : FZ_ERR_CRYPTO;
+	char dns[160];
+	snprintf(dns, sizeof dns, "DNS:%s", p_name);
+	X509 *cert = X509_new();
+	int result = FZ_ERR_CRYPTO;
+	bool ok = cert != nullptr && X509_set_version(cert, X509_VERSION_3) == 1 && set_serial(cert) &&
+			set_validity(cert, p_not_before, p_seconds) && X509_set_pubkey(cert, request_key) == 1 &&
+			set_common_name(X509_get_subject_name(cert), p_name) &&
+			set_common_name(X509_get_issuer_name(cert), p_ca->subject);
+	if (ok) {
+		X509V3_CTX context;
+		X509V3_set_ctx(&context, cert, cert, nullptr, nullptr, 0);
+		ok = add_extension(cert, &context, NID_basic_constraints, "critical,CA:FALSE") &&
+				add_extension(cert, &context, NID_key_usage, "critical,digitalSignature") &&
+				add_extension(cert, &context, NID_subject_key_identifier, "hash") &&
+				add_extension(cert, &context, NID_authority_key_identifier, "keyid") &&
+				add_extension(cert, &context, NID_subject_alt_name, dns) && X509_sign(cert, p_ca->key, EVP_sha256()) > 0;
+		if (ok) {
+			result = cert_to_pem(cert, r_out, p_capacity);
+		}
 	}
-	mbedtls_x509write_crt_free(&writer);
-	mbedtls_x509_csr_free(&csr);
-	return ret;
+	X509_free(cert);
+	EVP_PKEY_free(request_key);
+	X509_REQ_free(request);
+	return result;
 }
 
 extern "C" fz_key *fz_key_new(void) {
-	fz_key *key = new fz_key;
-	mbedtls_pk_init(&key->pk);
-	key->key_id = make_key(true);
-	if (mbedtls_svc_key_id_is_null(key->key_id) || mbedtls_pk_wrap_psa(&key->pk, key->key_id) != 0) {
-		fz_key_free(key);
+	EVP_PKEY *generated = key_generate();
+	if (generated == nullptr) {
 		return nullptr;
 	}
+	fz_key *key = new fz_key;
+	key->key = generated;
 	return key;
 }
 
@@ -382,73 +423,97 @@ extern "C" void fz_key_free(fz_key *p_key) {
 	if (p_key == nullptr) {
 		return;
 	}
-	mbedtls_pk_free(&p_key->pk);
-	psa_destroy_key(p_key->key_id);
+	EVP_PKEY_free(p_key->key);
 	delete p_key;
 }
 
 extern "C" int fz_key_csr_pem(fz_key *p_key, const char *p_name, char *r_out, size_t p_capacity) {
-	char subject[128];
-	snprintf(subject, sizeof subject, "CN=%s", p_name);
-	mbedtls_x509write_csr writer;
-	mbedtls_x509write_csr_init(&writer);
-	mbedtls_x509write_csr_set_md_alg(&writer, MBEDTLS_MD_SHA256);
-	mbedtls_x509write_csr_set_key(&writer, &p_key->pk);
-	int ret = mbedtls_x509write_csr_set_subject_name(&writer, subject);
-	if (ret == 0) {
-		ret = mbedtls_x509write_csr_pem(&writer, reinterpret_cast<unsigned char *>(r_out), p_capacity);
+	X509_REQ *request = X509_REQ_new();
+	int result = FZ_ERR_CRYPTO;
+	bool ok = request != nullptr && X509_REQ_set_version(request, X509_REQ_VERSION_1) == 1 &&
+			set_common_name(X509_REQ_get_subject_name(request), p_name) &&
+			X509_REQ_set_pubkey(request, p_key->key) == 1 && X509_REQ_sign(request, p_key->key, EVP_sha256()) > 0;
+	if (ok) {
+		BIO *bio = BIO_new(BIO_s_mem());
+		if (bio != nullptr && PEM_write_bio_X509_REQ(bio, request) == 1) {
+			char *data = nullptr;
+			long length = BIO_get_mem_data(bio, &data);
+			if (length >= 0 && size_t(length) + 1 <= p_capacity) {
+				memcpy(r_out, data, size_t(length));
+				r_out[length] = '\0';
+				result = int(length);
+			} else {
+				result = FZ_ERR_BUFFER;
+			}
+		}
+		BIO_free(bio);
 	}
-	mbedtls_x509write_csr_free(&writer);
-	if (ret != 0) {
-		return FZ_ERR_CRYPTO;
-	}
-	return int(strlen(r_out));
+	X509_REQ_free(request);
+	return result;
 }
 
 extern "C" int fz_key_pem(fz_key *p_key, char *r_out, size_t p_capacity) {
-	mbedtls_pk_context copy;
-	mbedtls_pk_init(&copy);
-	int ret = mbedtls_pk_copy_from_psa(p_key->key_id, &copy);
-	if (ret == 0) {
-		ret = mbedtls_pk_write_key_pem(&copy, reinterpret_cast<unsigned char *>(r_out), p_capacity);
-	}
-	mbedtls_pk_free(&copy);
-	if (ret != 0) {
+	BIO *bio = BIO_new(BIO_s_mem());
+	if (bio == nullptr) {
 		return FZ_ERR_CRYPTO;
 	}
-	return int(strlen(r_out));
+	int result = FZ_ERR_CRYPTO;
+	if (PEM_write_bio_PrivateKey(bio, p_key->key, nullptr, nullptr, 0, nullptr, nullptr) == 1) {
+		char *data = nullptr;
+		long length = BIO_get_mem_data(bio, &data);
+		if (length >= 0 && size_t(length) + 1 <= p_capacity) {
+			memcpy(r_out, data, size_t(length));
+			r_out[length] = '\0';
+			result = int(length);
+		} else {
+			result = FZ_ERR_BUFFER;
+		}
+	}
+	BIO_free(bio);
+	return result;
 }
 
 // 0 when p_cert_pem chains to p_root_pem, names p_expected_name and is valid at p_now; else FZ_BAD_* bits.
+// p_now is fed to the verifier as the check time (X509_VERIFY_PARAM_set_time), so validity is judged against
+// the caller's clock, never the host wall clock -- the simulator passes its logical time.
 extern "C" int fz_verify(const char *p_root_pem, const char *p_cert_pem, const char *p_expected_name, int64_t p_now) {
-	mbedtls_x509_crt root;
-	mbedtls_x509_crt cert;
-	mbedtls_x509_crt_init(&root);
-	mbedtls_x509_crt_init(&cert);
+	BIO *root_bio = BIO_new_mem_buf(p_root_pem, -1);
+	BIO *cert_bio = BIO_new_mem_buf(p_cert_pem, -1);
+	X509 *root = root_bio != nullptr ? PEM_read_bio_X509(root_bio, nullptr, nullptr, nullptr) : nullptr;
+	X509 *cert = cert_bio != nullptr ? PEM_read_bio_X509(cert_bio, nullptr, nullptr, nullptr) : nullptr;
+	BIO_free(root_bio);
+	BIO_free(cert_bio);
 	int result = 0;
-	if (mbedtls_x509_crt_parse(&root, reinterpret_cast<const unsigned char *>(p_root_pem), strlen(p_root_pem) + 1) != 0 ||
-			mbedtls_x509_crt_parse(&cert, reinterpret_cast<const unsigned char *>(p_cert_pem), strlen(p_cert_pem) + 1) != 0) {
+	X509_STORE *store = X509_STORE_new();
+	X509_STORE_CTX *context = X509_STORE_CTX_new();
+	if (root == nullptr || cert == nullptr || store == nullptr || context == nullptr ||
+			X509_STORE_add_cert(store, root) != 1) {
 		result = FZ_BAD_PARSE;
 	} else {
-		uint32_t flags = 0;
-		mbedtls_x509_crt_verify(&cert, &root, nullptr, p_expected_name, &flags, clear_time_flags, nullptr);
-		if ((flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) != 0) {
-			result |= FZ_BAD_NAME;
-		}
-		if ((flags & ~uint32_t(MBEDTLS_X509_BADCERT_CN_MISMATCH)) != 0) {
-			result |= FZ_BAD_CHAIN;
-		}
-		const mbedtls_x509_crt *checked[2] = { &cert, &root };
-		for (const mbedtls_x509_crt *c : checked) {
-			if (p_now > x509_to_unix(c->valid_to)) {
-				result |= FZ_EXPIRED;
+		X509_STORE_set_flags(store, X509_V_FLAG_USE_CHECK_TIME);
+		X509_VERIFY_PARAM_set_time(X509_STORE_get0_param(store), time_t(p_now));
+		if (X509_STORE_CTX_init(context, store, cert, nullptr) != 1) {
+			result = FZ_BAD_PARSE;
+		} else {
+			int verified = X509_verify_cert(context);
+			int error = X509_STORE_CTX_get_error(context);
+			if (verified != 1) {
+				if (error == X509_V_ERR_CERT_HAS_EXPIRED) {
+					result |= FZ_EXPIRED;
+				} else if (error == X509_V_ERR_CERT_NOT_YET_VALID) {
+					result |= FZ_NOT_YET_VALID;
+				} else {
+					result |= FZ_BAD_CHAIN;
+				}
 			}
-			if (p_now < x509_to_unix(c->valid_from)) {
-				result |= FZ_NOT_YET_VALID;
+			if (X509_check_host(cert, p_expected_name, strlen(p_expected_name), 0, nullptr) != 1) {
+				result |= FZ_BAD_NAME;
 			}
 		}
 	}
-	mbedtls_x509_crt_free(&cert);
-	mbedtls_x509_crt_free(&root);
+	X509_STORE_CTX_free(context);
+	X509_STORE_free(store);
+	X509_free(cert);
+	X509_free(root);
 	return result;
 }
