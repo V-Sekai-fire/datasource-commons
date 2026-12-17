@@ -30,6 +30,14 @@ target_compile_options(fabric_test PRIVATE -O2)
 target_link_libraries(fabric_test PRIVATE fdb::client)
 install(TARGETS fabric_test RUNTIME DESTINATION bin)
 
+# RZ.3 gate: the Player sim-row codec (sim_row.hpp) round-tripped bit-identically, with planted controls.
+# sim_row.hpp includes world.hpp for the Player/Cast types, so it links fdb::client like the server.
+add_executable(sim_row_test server/sim_row_test.cpp)
+target_compile_features(sim_row_test PRIVATE cxx_std_20)
+target_compile_options(sim_row_test PRIVATE -O2)
+target_link_libraries(sim_row_test PRIVATE fdb::client)
+install(TARGETS sim_row_test RUNTIME DESTINATION bin)
+
 # tide_mako: the tidepool-fabric load client (single shard), for the capacity checkpoint. Writes the
 # canonical ent rows from fabric.hpp and reports client-measured commit-latency percentiles.
 add_executable(tide_mako tool/tide_mako.cpp)
