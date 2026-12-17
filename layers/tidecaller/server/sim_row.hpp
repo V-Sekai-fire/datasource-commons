@@ -54,17 +54,17 @@ inline void putBool(std::string& out, bool value) {
 	putUnsigned8(out, value ? 1 : 0);
 }
 
-// ---- cursor reader; any underflow sets ok false and every later read is a no-op zero ----
+// ---- cursor reader; any underflow sets valid false and every later read is a no-op zero ----
 
 struct Reader {
 	const uint8_t* data;
 	size_t size;
 	size_t position = 0;
-	bool ok = true;
+	bool valid = true;
 
 	uint8_t unsigned8() {
 		if (position + 1 > size) {
-			ok = false;
+			valid = false;
 			return 0;
 		}
 		return data[position++];
@@ -275,7 +275,7 @@ inline bool decodePlayer(const uint8_t* bytes, size_t size, Player& player) {
 	uint32_t coolerCount = reader.unsigned32();
 	player.cooler.clear();
 	for (uint32_t i = 0; i < coolerCount; ++i) {
-		if (!reader.ok) {
+		if (!reader.valid) {
 			return false; // a corrupt count must not loop past the buffer
 		}
 		uint16_t species = reader.unsigned16();
@@ -286,7 +286,7 @@ inline bool decodePlayer(const uint8_t* bytes, size_t size, Player& player) {
 	uint32_t bestCount = reader.unsigned32();
 	player.best_wh.clear();
 	for (uint32_t i = 0; i < bestCount; ++i) {
-		if (!reader.ok) {
+		if (!reader.valid) {
 			return false;
 		}
 		player.best_wh.push_back(reader.unsigned32());
@@ -301,7 +301,7 @@ inline bool decodePlayer(const uint8_t* bytes, size_t size, Player& player) {
 	} else {
 		player.cast.reset();
 	}
-	return reader.ok;
+	return reader.valid;
 }
 
 } // namespace sim_row
