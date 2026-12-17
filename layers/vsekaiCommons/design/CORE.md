@@ -181,7 +181,10 @@ Two judges stand in for players and for correctness.
 
 ## Capacity and passing
 
-There is no player-count leaderboard here. The capacity claim is a model plus a desk measurement. A tick costs
+The competition scores a concurrent-player ramp: the highest player count that holds for five minutes under
+the pass-marks at the tick rate (see [INVENTORY.md](INVENTORY.md) → Definitions). The capacity claim meets it
+as a model plus a desk measurement, not a brute leaderboard run — a player is one owned entity, so the per-tick
+cost here is a player-capacity model that predicts where the ramp caps. A tick costs
 `step(owned) + AOI(owned × neighbours-in-halo-0) + halo-read(the concentric tile-halos) + commit(changed
 owned)`. At fixed density δ and halo-0 radius r, the neighbours in the bubble ≈ δ·(4/3)πr³ are constant, so the
 interactive cost ≈ `owned × c(δ)`. That is linear in owned entities, and linear in cores when cores are added

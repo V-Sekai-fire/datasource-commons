@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# MEASUREMENT (isolated-core cross-copy capacity): N single-threaded tide_mako copies, each taskset-pinned to
-# its own physical core and committing under its own owner to the one ssd-rocksdb-v1 shard -- coordinating with
-# its peers ONLY through FoundationDB, never a thread or lock shared between copies. This is the architecture's
-# real scaling unit (a single-threaded Flow process per core), and the achievable stand-in for "more machines"
-# on one desk. It measures the aggregate commits/s and the worst per-copy P99 as N scales 1 -> 8, and yields the
-# cross-copy N-instance capacity figure the inventory's finish line names.
+# MEASUREMENT (isolated-core cross-copy WRITE-PIPELINE capacity): N single-threaded tide_mako copies, each
+# taskset-pinned to its own physical core and committing under its own owner to the one ssd-rocksdb-v1 shard --
+# coordinating with its peers ONLY through FoundationDB, never a thread or lock shared between copies. This is
+# the architecture's real scaling unit (a single-threaded Flow process per core), and the achievable stand-in
+# for "more machines" on one desk.
+#
+# METRIC: the benchmark ramp is a concurrent-PLAYER count held under the pass-marks at 20 ticks/s (run with the
+# tide client), NOT a commit rate. This harness measures a WRITE-PIPELINE INPUT to that ramp: the aggregate
+# commits/s and entity-updates/s (= batch x commits/s, the challenge's "entity updates") as N scales 1 -> 8,
+# which bound the commit term of the tick and so cap players. It does not measure the player ramp itself.
 #
 # The copies write disjoint owner-partitioned keys, so a correct run has them commit in parallel with a near-zero
 # conflict rate. Planted control (must fire in the same run): N copies all under ONE owner into ONE cell
@@ -41,6 +45,7 @@ summarize() { # $1 = parent dir, $2 = label prefix
 import glob, json, os, sys
 parent, prefix = sys.argv[1], sys.argv[2]
 aggregate = 0.0
+aggregate_entity_updates = 0.0
 worst_p99 = 0.0
 worst_conflict = 0.0
 copies = 0
@@ -65,11 +70,14 @@ for directory in sorted(glob.glob(os.path.join(parent, prefix + "-*"))):
         continue
     copies += 1
     aggregate += float(report.get("CommitsPerSecond", 0) or 0)
+    # entity-updates/s = mutations/s is the challenge's benchmark unit; it is the write-pipeline input to the
+    # player ramp, not the ramp score itself.
+    aggregate_entity_updates += float(report.get("MutationsPerSecond", 0) or 0)
     worst_conflict = max(worst_conflict, float(report.get("ConflictRate", 0) or 0))
     if last_commit is not None and last_commit.get("P99") is not None:
         worst_p99 = max(worst_p99, float(last_commit.get("P99")))
-print("copies=%d aggregate_commits_per_s=%.0f worst_p99_s=%.4f worst_conflict=%.4f"
-      % (copies, aggregate, worst_p99, worst_conflict))
+print("copies=%d aggregate_commits_per_s=%.0f aggregate_entity_updates_per_s=%.0f worst_p99_s=%.4f worst_conflict=%.4f"
+      % (copies, aggregate, aggregate_entity_updates, worst_p99, worst_conflict))
 PY
 }
 
