@@ -9,6 +9,7 @@ bindings/java/foundationdb-tests*.jar
 bindings/java/fdb-java-*-sources.jar
 packaging/msi/FDBInstaller.msi
 build/
+build-flow/
 cmake-build-*/
 
 # Nix: `nix build` result symlinks (the incremental build/ dir is covered above)
