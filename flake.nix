@@ -1035,6 +1035,7 @@ EOF
           pkgs.llvmPackages_21.bintools-unwrapped
           pkgs.prek
           pkgs.sccache
+          pkgs.mold
           clangFormat19
         ];
 
@@ -1043,6 +1044,15 @@ EOF
         # compiled again. The hermetic build does not see them, so its derivation and hashes are unchanged.
         CMAKE_C_COMPILER_LAUNCHER = "sccache";
         CMAKE_CXX_COMPILER_LAUNCHER = "sccache";
+        # A Release build still emits -g1 compressed DWARF, which is most of the cost of compiling a
+        # thousand-odd translation units and is not what a simulation run reads. The shell's configure
+        # drops it; the hermetic build keeps it, because its CPack debuginfo rpm depends on it.
+        FDB_CMAKE_FLAGS_NO_DEBUG = toString (
+          builtins.filter (flag: !(builtins.stringLength flag > 0 && builtins.match ".*DEBUG.*" flag != null)) fdbCmakeFlags
+        );
+        # mold links fdbserver, the largest link in the tree, in a fraction of the time lld takes. It
+        # ships as ld.mold, which is what -fuse-ld looks for, and the shell puts its directory on PATH.
+        FDB_CMAKE_LINK_FLAGS = "-fuse-ld=mold -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=mold";
 
         DOTNET_CLI_TELEMETRY_OPTOUT = "1";
         DOTNET_NOLOGO = "1";
@@ -1061,7 +1071,7 @@ EOF
 
         shellHook = ''
           # Put the pinned guest toolchain ahead of any system clang/lld on PATH.
-          export PATH=${pkgs.llvmPackages_21.clang-unwrapped}/bin:${pkgs.llvmPackages_21.lld}/bin:${pkgs.llvmPackages_21.bintools-unwrapped}/bin:$PATH
+          export PATH=${pkgs.mold}/bin:${pkgs.llvmPackages_21.clang-unwrapped}/bin:${pkgs.llvmPackages_21.lld}/bin:${pkgs.llvmPackages_21.bintools-unwrapped}/bin:$PATH
           cat <<'LOOP'
           ── datasource-foundationdb nix dev shell ─────────────────────────────────────
           Incremental fdbserver loop (recompiles only changed TUs; ~seconds, not ~40 min):
