@@ -131,7 +131,14 @@ def entryTxn (dst : Store) (p : Passport) (thisZone : UInt32) (clock : Nat) : En
       let gid := UInt32.ofNat gidN
       let ctx : Ctx := { gid := gid, zone := thisZone, clock := clock, fence := fenceOf dst gid }
       if m.caveats.all (holdsCaveat ctx) then
-        let s1 := EntityOps.assertEntity dst thisZone gid p.ent
+        -- Takeover-monotone (`Hlc.recv`): the passport carries the source cluster's clock; merge it
+        -- with this cluster's observed physical time so every stamp after the crossing strictly
+        -- dominates both sides. A crossing ingests a clock it did not stamp, so it is a receive, not
+        -- a send.
+        let admitted := match Hlc.recv (Hlc.unpack p.ent.hlc) ⟨clock, 0⟩ clock with
+          | some h => { p.ent with hlc := h.pack }
+          | none => p.ent
+        let s1 := EntityOps.assertEntity dst thisZone gid admitted
         .entered (Store.set s1 (fenceKey gid) (beBytes 8 epoch))
       else .fenced
     | _, _ => .forged
@@ -161,6 +168,15 @@ private def b0 : Store := []
         | .exited a1 p => (match entryTxn b0 p 2 1001 with
             | .entered b1 => liveAt b1 2 5 && (!liveAt a1 1 5)
                 && (match read b1 2 5 with | some e => e.owner == 7 | none => false)
+            | _ => false)
+        | _ => false)
+-- Takeover-monotone: the admitted clock advances past both the carried clock and this cluster's time.
+#guard (match exitTxn a0 1 5 7 2 KEY_A 1000 with
+        | .exited _ p => (match entryTxn b0 p 2 1001 with
+            | .entered b1 => (match read b1 2 5 with
+                | some e => Hlc.lt (Hlc.unpack p.ent.hlc) (Hlc.unpack e.hlc)
+                    && Hlc.lt ⟨1001, 0⟩ (Hlc.unpack e.hlc) && e.hlc == Hlc.pack ⟨1001, 1⟩
+                | none => false)
             | _ => false)
         | _ => false)
 -- Crash between exit and entry is recoverable and never forks.
