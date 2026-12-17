@@ -7,8 +7,13 @@ project(netphys_flow_sim LANGUAGES CXX)
 
 find_package(FdbServer CONFIG REQUIRED)
 
+# As in ../CMakeLists.txt: a -D flag names the root, and the dev shells export it as an environment
+# variable so a bare cmake in the tree configures too.
 if(NOT NETPHYS_INCLUDE_ROOT)
-  message(FATAL_ERROR "set NETPHYS_INCLUDE_ROOT to the tree root that holds fdbserver/netphys/*.h")
+  set(NETPHYS_INCLUDE_ROOT "$ENV{NETPHYS_INCLUDE_ROOT}")
+endif()
+if(NOT NETPHYS_INCLUDE_ROOT)
+  message(FATAL_ERROR "set NETPHYS_INCLUDE_ROOT, or its environment variable, to the tree root that holds fdbserver/netphys/*.h")
 endif()
 
 add_executable(netphys_flow_sim NetphysFlow.cpp)
