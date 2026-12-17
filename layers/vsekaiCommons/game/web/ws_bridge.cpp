@@ -206,9 +206,9 @@ Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort
 	// The upgrade request arrives before anything else on the line. Read into a scratch buffer and append:
 	// reading into the string's own storage would have to guess how much room the next read needs, and a
 	// std::string that grows while you hold a pointer into it is a bug waiting for the first real request.
-	char scratch[4096];
+	uint8_t scratch[4096];
 	while (!upgraded) {
-		int n = connection->read(reinterpret_cast<uint8_t*>(scratch), scratch + sizeof(scratch));
+		int n = connection->read(scratch, scratch + sizeof(scratch));
 		if (n <= 0) {
 			TraceEvent("WsBridgeClosed", id).detail("Phase", "Handshake").detail("Sent", sent).detail("Received", received);
 			co_return;
