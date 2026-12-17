@@ -143,12 +143,17 @@ Future<Void> commitBatch(Shared* shared, int64_t firstEntity) {
 				    ValueRef(reinterpret_cast<const uint8_t*>(value.data()), static_cast<int>(value.size())));
 			}
 			if (shared->options.guard && cellLow <= cellHigh) {
+				// The cell guard range is owner-partitioned so disjoint owners (distinct zones, each owning its
+				// own key range) never collide on a shared cell id: same-owner same-cell commits still conflict,
+				// cross-owner commits do not. Without the owner the resolver serialized unrelated zones.
 				Tuple low;
 				low.append(StringRef("tidepool"), true);
+				low.append(static_cast<int64_t>(shared->options.owner));
 				low.append(StringRef("cell"), true);
 				low.append(static_cast<int64_t>(cellLow));
 				Tuple high;
 				high.append(StringRef("tidepool"), true);
+				high.append(static_cast<int64_t>(shared->options.owner));
 				high.append(StringRef("cell"), true);
 				high.append(static_cast<int64_t>(cellHigh) + 1);
 				const std::string lowBytes = low.pack().toString();
