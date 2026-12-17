@@ -309,6 +309,10 @@ int main(int argc, char** argv) {
 	uint16_t wsPort = static_cast<uint16_t>(std::atoi(argumentValue(argc, argv, "--ws-port", "8080").c_str()));
 	uint16_t udpPort = static_cast<uint16_t>(std::atoi(argumentValue(argc, argv, "--udp-port", "7000").c_str()));
 	setupNetwork();
-	runNetwork(serve(wsPort, udpPort));
+	// runNetwork() turns the network thread and returns; the actor it runs is the future handed to it, so
+	// the bridge is started as a Future and the process leaves when the network does.
+	Future<Void> bridge = serve(wsPort, udpPort);
+	runNetwork();
+	flushAndExit(0);
 	return 0;
 }
