@@ -368,19 +368,14 @@
       tidepoolFire = pkgs.stdenv.mkDerivation {
         pname = "tidepool-fire";
         version = "0.1.0";
-        # tidecaller plus the sibling layers its sources now reach into (wire holds proto.hpp, which
-        # server/udp.hpp includes as ../../wire/proto.hpp). Each lift adds the layer it creates here.
+        # The V-Sekai Commons game layer and the two layers its sources reach into: fdblayer puts the
+        # rows in FoundationDB, and morton supplies the key space. The game's own code (wire, json,
+        # tidecore, tidepool, tickpool, udp) lives inside the layer that uses it, not beside it.
         src = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
             ./layers/tidecaller
-            ./layers/wire
-            ./layers/json
-            ./layers/tidecore
-            ./layers/tidepool
-            ./layers/tickpool
             ./layers/fdblayer
-            ./layers/udp
             # morton's generated C and header, but not lean/ — the Lean specs regenerate that C (a CI
             # concern), they are not a build input, and lean's .lake build tree must stay out of the source.
             (pkgs.lib.fileset.difference ./layers/morton ./layers/morton/lean)

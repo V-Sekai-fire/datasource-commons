@@ -8,9 +8,9 @@ find_package(FdbRuntime CONFIG REQUIRED)
 add_executable(tidepool_server
   server/tidepool_server.cpp
   server/world.cpp
-  ../udp/udp.cpp
-  ../tidecore/core.cpp
-  ../tidepool/tidepool.cpp
+  udp/udp.cpp
+  tidecore/core.cpp
+  tidepool/tidepool.cpp
   ../fdblayer/fdb_layer_fdb.cpp
   ../morton/morton2d_gen.c
   ../morton/row_gen.c
@@ -47,7 +47,7 @@ target_link_libraries(tide_mako PRIVATE fdb::client)
 install(TARGETS tide_mako RUNTIME DESTINATION bin)
 
 # The local referee: bots over the real UDP transport, checking the core's pass marks.
-add_executable(tidepool_bot bot/tidepool_bot.cpp ../tidecore/core.cpp)
+add_executable(tidepool_bot bot/tidepool_bot.cpp tidecore/core.cpp)
 target_compile_features(tidepool_bot PRIVATE cxx_std_20)
 target_compile_options(tidepool_bot PRIVATE -O2)
 target_link_libraries(tidepool_bot PRIVATE fdb::client)
