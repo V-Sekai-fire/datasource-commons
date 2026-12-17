@@ -82,12 +82,9 @@ std::string tuple_key(const char* kind, int64_t id) {
 	return tuple.pack().toString();
 }
 
-// The fabric entity row key, ("tidepool", "ent", morton, owner, gid): the stock-readable EntityPacket
-// attributes (fabric.hpp encodes the value). Morton leads so the key sorts by position -- a zone's
-// authoritative set and a halo band are contiguous range reads, and a crossing is a key move. The owner
-// disambiguates two entities that share a cell; gid is the entity identity. Because the Morton code is in the
-// key, an entity that changes cell must clear its old key as it sets the new one (the caller tracks the prior
-// Morton per slot), or a stale row lingers at the vacated cell.
+// The fabric entity row key, ("tidepool", "ent", morton, owner, gid). Morton leads so the key sorts by position:
+// a zone's set and a halo band are range reads, and a crossing is a key move. owner disambiguates a shared cell;
+// gid is the identity. Because Morton is in the key, a cell change must clear the old key as it sets the new.
 std::string tuple_key_ent(uint32_t morton, uint32_t owner, uint32_t gid) {
 	Tuple tuple;
 	tuple.append(sr("tidepool"), /*utf8=*/true);
@@ -428,6 +425,36 @@ Future<bool> FdbLayer::read_prows(std::string& out) {
 		RangeResult result = co_await transaction.getRange(KeyRangeRef(begin, end), GetRangeLimits(), Snapshot::True);
 		for (const KeyValueRef& kv : result)
 			out.append((const char*)kv.value.begin(), kv.value.size());
+	} catch (Error& e) {
+		if (cancelled(e))
+			throw;
+		co_return false;
+	}
+	co_return true;
+}
+
+Future<bool> FdbLayer::read_ents(std::vector<EntRow>& out) {
+	out.clear();
+	Transaction transaction(db_);
+	Key begin = makeKey(tuple_key("ent"));
+	Key end = strinc(begin);
+	try {
+		// The relay read is read-only, so a snapshot read is correct (it never feeds a write): a copy reads the
+		// fabric others authored without taking a conflict on it. The single shard returns small; a wider world
+		// pages on .more and reads only the halo's Morton sub-ranges.
+		RangeResult result = co_await transaction.getRange(KeyRangeRef(begin, end), GetRangeLimits(), Snapshot::True);
+		for (const KeyValueRef& kv : result) {
+			Tuple key = Tuple::unpack(StringRef(kv.key.begin(), kv.key.size()));
+			if (key.size() != 5) {
+				continue; // not a ("tidepool","ent",morton,owner,gid) row
+			}
+			EntRow row;
+			row.morton = static_cast<uint32_t>(key.getInt(2));
+			row.owner = static_cast<uint32_t>(key.getInt(3));
+			row.gid = static_cast<uint32_t>(key.getInt(4));
+			row.value.assign((const char*)kv.value.begin(), kv.value.size());
+			out.push_back(std::move(row));
+		}
 	} catch (Error& e) {
 		if (cancelled(e))
 			throw;

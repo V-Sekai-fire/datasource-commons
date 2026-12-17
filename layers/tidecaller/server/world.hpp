@@ -65,6 +65,9 @@ public:
 	void on_open(Session* s) override;
 	bool on_msg(Session* s, const CMsg& m) override;
 	void on_close(Session* s) override;
+	// Set this copy's instance slice (proc of nproc) and owner-partition its player id space so ids are globally
+	// unique across copies. Call once before the first tick.
+	void set_instance(int proc, int nproc);
 	// One tick after its messages: simulate, grid, commit rows, fan out. Awaited: the commit is a Future.
 	Future<Void> step();
 	// Prepare FDB before the first tick (proc 0 clears the subspace for a fresh world at tick 0).
@@ -137,6 +140,7 @@ public:
 	// Multi-process (tick-inventory #30): one process a slice of the ports, each its own FDB client, the world
 	// shared through FDB. proc_ owns its players; the others' players are read back from FDB as read-only ghosts.
 	int proc_ = 0, nproc_ = 1;
+	bool relay_enabled_ = true; // RZ.2: read peers' entities as ghosts each tick; --no-relay disables it (control)
 	static constexpr uint32_t BLOCK_STRIDE = 1u
 	                                         << 24; // each process's block ids live in [proc*STRIDE, (proc+1)*STRIDE)
 	uint64_t ghosts = 0, bar_misses = 0, ghost_stale = 0;
@@ -247,8 +251,12 @@ private:
 	Buf bcast_, last_world_;
 	bool world_dirty_ = true;
 
+	size_t acquire_slot(); // a slot with every per-slot array sized, for an owned player or a relay ghost
 	void add_player(Session* s, const std::string& name);
 	void remove_player(size_t slot);
+	void ghost_materialize(uint32_t gid, float x, float y); // place/refresh a peer entity as a ghost (RZ.2 relay)
+	void ghost_free(uint32_t gid); // release a ghost slot (not online, not the ent-clear lists)
+	Future<Void> relay_read(); // read peers' fabric ent rows and materialise them as ghosts (RZ.2 relay)
 	void handle(size_t slot, const CMsg& m);
 	void reject(size_t slot, uint8_t opc, uint8_t r);
 	template <class F>

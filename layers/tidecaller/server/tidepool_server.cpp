@@ -175,6 +175,9 @@ int main(int argc, char** argv) {
 	// serializability), never a barrier. --nproc 1 / --proc 0 is the single-process default.
 	int proc = std::atoi(argumentValue(argc, argv, "--proc", "0"));
 	int nproc = std::atoi(argumentValue(argc, argv, "--nproc", "1"));
+	// RZ.2 relay control: --no-relay 1 keeps this copy from reading peers' entities as ghosts, so its clients see
+	// no cross-copy sighting -- the planted control the relay gate proves fails in the same run.
+	bool noRelay = std::string(argumentValue(argc, argv, "--no-relay", "0")) != "0";
 	rlimit fileLimit;
 	if (getrlimit(RLIMIT_NOFILE, &fileLimit) == 0 && fileLimit.rlim_cur < fileLimit.rlim_max) {
 		fileLimit.rlim_cur = fileLimit.rlim_max;
@@ -219,8 +222,10 @@ int main(int argc, char** argv) {
 	    .detail("Nproc", nproc);
 	TickPool inlineLoops(1);
 	World world(seed, std::move(map), udp, fdb, inlineLoops, 16, 0, false);
-	world.proc_ = proc; // this copy's slice; the world namespaces its blocks and gates the shared tick row on proc 0
-	world.nproc_ = nproc;
+	// This copy's slice: the world namespaces its blocks, gates the shared tick row on proc 0, and
+	// owner-partitions its player id space so ids are globally unique across copies (the relay ghost keys on them).
+	world.set_instance(proc, nproc);
+	world.relay_enabled_ = !noRelay;
 	ServerMetrics metrics(serverId, &world);
 	Future<Void> ticks = runTicks(&world, &udp, &metrics, &fdb, clusterFile, serverId);
 	runNetwork();
