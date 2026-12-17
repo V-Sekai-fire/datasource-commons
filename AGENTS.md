@@ -4,16 +4,27 @@ Guidance for AI coding agents working in this repository.
 
 ## This repo is a fork
 
-A V-Sekai fork of Apple FoundationDB **8.0** (`V-Sekai-fire/datasource-foundationdb`). 8.0 dropped the
+A V-Sekai fork of Apple FoundationDB **8.0** (`V-Sekai-fire/datasource-foundationdb-layers`). 8.0 dropped the
 mono actor compiler, so Flow is plain **C++20 coroutines** (`co_await`/`co_return` in ordinary `.cpp`/`.h`
 — there are no `.actor.cpp` files). Boost 1.89, protocol B080 (`0x0FDB00B080000000`), API 800.
 
 On top of upstream the fork carries only **additive** content:
 
-- `fdbserver/workloads/FlowRVStore.cpp`, `RelEngine.{h,cpp}`, `HidamaWt.cpp`, `FlowQuicUdp.cpp` — the
-  FlowRV RISC-V interpreter + the hidama relational-logic engine, driven as simulation workloads.
-- `fdbserver/workloads/guests/` — freestanding RISC-V (rv64imac) guest C sources and their build script.
-- `contrib/fz/` — a vendored sans-io QUIC/HTTP-3 stack (picoquic + mbedtls) for the HidamaWt transport.
+- `fdbserver/netphys/` — the netphysd authority and the `libnetphys` layer it is carved from: the FlowRV
+  rv64imac interpreter, the relational evaluator, island leases, silent islands, Morton-keyed rows and the
+  WebTransport edge. `CARVE_MAP.md` is the map of what is the layer and what stays in the workload;
+  `key_inventory.md` documents the gate that keeps `key_inventory.tsv` in step with the key builders.
+- `fdbserver/workloads/` — the simulation drivers of all of it: `FlowRVStore.cpp` (the interpreter as a
+  workload), `NetphysServer.cpp`, `NetphysCompute.cpp`, `HidamaWt.cpp`, `FlowQuicUdp.cpp`,
+  `workloads/RelEngine.{h,cpp}` (the Plan E engine the workloads evaluate against) and their `.toml`s.
+- `guests/` — the freestanding RISC-V (rv64imac) guest trees: `avbd`, `godot`, `lean`.
+- `contrib/fz/` — a vendored sans-io QUIC/HTTP-3 stack (picoquic on FoundationDB's OpenSSL, plus the
+  mbedTLS glue netphysd's metrics client still uses) for the WebTransport edge.
+- `layers/` — the V-Sekai layer libraries, built apart from fdbserver: `vsekaiCommons/design/` (the core
+  contract — CORE, PRD, GEOMETRY, LOCKSTEP, PROTOCOL), `morton/` (C generated from the `lean/` specs, which
+  the `morton-regen` job regenerates and compares), `tidecaller/`, `tidepool/`, `tidecore/`, `udp/`,
+  `tickpool/`, `wire/`, `fdblayer/`, `containers/`, `pubsub/`, `taskbucket/`, `json/`,
+  `compressedColumn/`, `bulkload/`.
 
 Everything else is upstream FoundationDB. For core subsystems, build-from-source,
 coroutine/`TraceEvent` pitfalls, naming (camelCase / PascalCase / UPPER_CASE), knobs, and code-review
