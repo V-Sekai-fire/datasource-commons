@@ -224,6 +224,8 @@ private:
 	std::unordered_map<uint32_t, size_t> ghost_slot_; // other processes' players by id -> slot
 	std::vector<uint32_t> ghost_tick_; // per slot: the tick a ghost was last materialised
 	std::vector<uint32_t> prow_gone_; // departed ids whose per-player row must be cleared
+	std::vector<int64_t> ent_morton_; // per slot: the Morton code its fabric ent row is keyed under, -1 if none
+	std::vector<std::pair<uint32_t, uint32_t>> ent_gone_; // departed (gid, Morton) whose fabric ent row must be cleared
 	std::vector<std::pair<uint32_t, const uint8_t*>> prow_rows_; // this tick's owned rows to publish
 	// grid
 	std::vector<uint32_t> start_, items_, gid_, chatters_;
