@@ -1,0 +1,47 @@
+name: layers
+
+# Every directory under layers/ is a FoundationDB layer: it puts its state in the database.
+# A directory whose files never touch the client is a library that happens to sit in layers/,
+# and the word stops meaning one thing. The job runs the checker and its planted control, so
+# the gate is shown to be able to fail in the same run.
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'layers/**'
+      - '.github/scripts/check_layers_are_fdb.py'
+      - '.github/workflows/layers.yml'
+  merge_group:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  layers:
+    name: every layer is a FoundationDB layer
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - name: The planted control is flagged
+        run: python3 .github/scripts/check_layers_are_fdb.py --self-test
+
+      - name: Every layer touches FoundationDB
+        run: python3 .github/scripts/check_layers_are_fdb.py
