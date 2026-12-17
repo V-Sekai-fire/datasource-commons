@@ -30,6 +30,14 @@ target_compile_options(fabric_test PRIVATE -O2)
 target_link_libraries(fabric_test PRIVATE fdb::client)
 install(TARGETS fabric_test RUNTIME DESTINATION bin)
 
+# tide_mako: the tidepool-fabric load client (single shard), for the capacity checkpoint. Writes the
+# canonical ent rows from fabric.hpp and reports client-measured commit-latency percentiles.
+add_executable(tide_mako tool/tide_mako.cpp)
+target_compile_features(tide_mako PRIVATE cxx_std_20)
+target_compile_options(tide_mako PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-O2 -mavx2>)
+target_link_libraries(tide_mako PRIVATE fdb::client)
+install(TARGETS tide_mako RUNTIME DESTINATION bin)
+
 # The local referee: bots over the real UDP transport, checking the core's pass marks.
 add_executable(tidepool_bot bot/tidepool_bot.cpp ../tidecore/core.cpp)
 target_compile_features(tidepool_bot PRIVATE cxx_std_20)
