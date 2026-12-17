@@ -22,6 +22,14 @@ install(TARGETS tidepool_server RUNTIME DESTINATION bin)
 install(DIRECTORY web data DESTINATION share/tidepool-fire)
 install(FILES terrain.txt DESTINATION share/tidepool-fire)
 
+# RZ.0 gate: the canonical fabric codec (fabric.hpp) round-tripped against the golden vectors
+# and the Hlc.lean guards, with planted controls. Links fdb::client only for the Tuple layer.
+add_executable(fabric_test server/fabric_test.cpp)
+target_compile_features(fabric_test PRIVATE cxx_std_20)
+target_compile_options(fabric_test PRIVATE -O2)
+target_link_libraries(fabric_test PRIVATE fdb::client)
+install(TARGETS fabric_test RUNTIME DESTINATION bin)
+
 # The local referee: bots over the real UDP transport, checking the core's pass marks.
 add_executable(tidepool_bot bot/tidepool_bot.cpp ../tidecore/core.cpp)
 target_compile_features(tidepool_bot PRIVATE cxx_std_20)
