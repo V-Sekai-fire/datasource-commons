@@ -11,7 +11,7 @@ add_executable(tidepool_server
   udp/udp.cpp
   tidecore/core.cpp
   tidepool/tidepool.cpp
-  ../fdblayer/fdb_layer_fdb.cpp
+  ../fdb/fdb_layer_fdb.cpp
   ../morton/morton2d_gen.c
   ../morton/row_gen.c
   ../morton/scan_run_gen.c)

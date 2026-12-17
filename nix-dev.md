@@ -86,7 +86,7 @@ its `sim/` twin read those two from the environment when no `-D` flag names them
 | `nix develop .#netphys-flow` | the standalone netphysd against `.#fdb-runtime` |
 | `nix develop .#format` | `prek run --all-files`, with the clang-format 19 `format.yml` uses |
 | `nix develop .#tidy` | clang-tidy 21 over the compile database `tidy.yml` builds |
-| `nix develop .#morton-lean` | regenerate the committed Morton C from `layers/morton/lean` |
+| `nix develop .#morton-lean` | regenerate the committed Morton C from `layers/vsekaiCommons/morton/lean` |
 
 ## Dev shell vs. the gate — keep them separate
 
