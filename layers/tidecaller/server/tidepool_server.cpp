@@ -170,6 +170,11 @@ int main(int argc, char** argv) {
 	std::string terrainPath = argumentValue(argc, argv, "--terrain", "terrain.txt");
 	std::string traceDirectory = argumentValue(argc, argv, "--trace-directory", ".");
 	std::string clusterFile = argumentValue(argc, argv, "--cluster-file", ""); // "" = the default cluster file
+	// Instanceable copies (Slice 1b): one process owns one slice of the ports and the block id range
+	// [proc*BLOCK_STRIDE, (proc+1)*BLOCK_STRIDE); copies coordinate only through FDB transactions (strict
+	// serializability), never a barrier. --nproc 1 / --proc 0 is the single-process default.
+	int proc = std::atoi(argumentValue(argc, argv, "--proc", "0"));
+	int nproc = std::atoi(argumentValue(argc, argv, "--nproc", "1"));
 	rlimit fileLimit;
 	if (getrlimit(RLIMIT_NOFILE, &fileLimit) == 0 && fileLimit.rlim_cur < fileLimit.rlim_max) {
 		fileLimit.rlim_cur = fileLimit.rlim_max;
@@ -178,6 +183,10 @@ int main(int argc, char** argv) {
 	setNetworkOption(FDBNetworkOptions::TRACE_ENABLE, StringRef(traceDirectory));
 	setupNetwork();
 	UID serverId = deterministicRandom()->randomUniqueID();
+	if (nproc < 1 || proc < 0 || proc >= nproc) {
+		TraceEvent(SevError, "TidepoolBadProc", serverId).detail("Proc", proc).detail("Nproc", nproc);
+		flushAndExit(1);
+	}
 
 	TerrainMap map;
 	try {
@@ -205,9 +214,13 @@ int main(int argc, char** argv) {
 	    .detail("FreeLayers", map.free)
 	    .detail("HotspotLayers", map.hot)
 	    .detail("World", "Fdb")
-	    .detail("ClusterFile", clusterFile);
+	    .detail("ClusterFile", clusterFile)
+	    .detail("Proc", proc)
+	    .detail("Nproc", nproc);
 	TickPool inlineLoops(1);
 	World world(seed, std::move(map), udp, fdb, inlineLoops, 16, 0, false);
+	world.proc_ = proc; // this copy's slice; the world namespaces its blocks and gates the shared tick row on proc 0
+	world.nproc_ = nproc;
 	ServerMetrics metrics(serverId, &world);
 	Future<Void> ticks = runTicks(&world, &udp, &metrics, &fdb, clusterFile, serverId);
 	runNetwork();

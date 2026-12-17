@@ -32,8 +32,6 @@ public:
 	void clear_blocks_from(uint32_t b);
 	// Clear a contiguous block-id range [lo, hi) (a process's own blocks only in multi-process).
 	void clear_block_range(uint32_t lo, uint32_t hi);
-	// Multi-process tick barrier: (("tidepool","bar",proc)) = tick (4 bytes).
-	void set_bar(int proc, uint32_t tick);
 	// The block owns cells [lo, hi]: one read and one write conflict range over
 	// ("tidepool", "cell", lo..hi), so two blocks of one colour that share a
 	// cell conflict, and FDB refuses the later one.
@@ -85,20 +83,13 @@ public:
 	// (taken after the previous colour committed). With it, two blocks of one
 	// colour that write the same row always conflict, whatever their timing.
 	Future<int64_t> read_version();
-	// The minimum tick every process (0..nproc-1) has committed its barrier marker for (0 if any is missing).
-	Future<uint32_t> read_bar_min(const char* kind, int nproc);
-	// The read barrier: a process marks it has read this tick's world, so no process commits the next tick until all
-	// have.
-	Future<Void> set_read_bar(int proc, uint32_t tick);
 	// Publish this process's live players in one ungated transaction: every ("prow",id) set to its current row, the
-	// departed cleared, and ("bar",proc) = tick. Ungated so the cross-process world is never left stale by the budget.
+	// departed cleared, and ("bar",proc) = tick as a last-published-tick marker a reader uses to age peers' ghosts.
+	// Ungated so the cross-process world is never left stale by the budget.
 	Future<bool> commit_prows(int proc,
 	                          uint32_t tick,
 	                          const std::vector<std::pair<uint32_t, const uint8_t*>>& rows,
 	                          const std::vector<uint32_t>& gone);
-	// Process 0 marks the fresh world ready after reset; the others wait before they read or warm.
-	Future<Void> mark_ready();
-	Future<bool> wait_ready(double secs);
 	// Build and issue a block's commit at read version rv (rv < 0: the client's own
 	// read version). Non-blocking: it stages the mutations and conflict ranges and
 	// kicks off commit(); finish awaits the result.
