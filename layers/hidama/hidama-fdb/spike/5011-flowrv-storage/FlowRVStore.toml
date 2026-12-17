@@ -1,4 +1,0 @@
-[[test]]
-testTitle = 'FlowRVStoreTest'
-    [[test.workload]]
-    testName = 'FlowRVStore'

@@ -1,2 +1,0 @@
-// Fixture: a file outside the owned directories that includes an owned file needs a row too.
-#include "fdbserver/netphys/Island.h"

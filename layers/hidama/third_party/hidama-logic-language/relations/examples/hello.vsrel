@@ -1,5 +1,0 @@
-// A plain KHR_interactivity graph: on start, log 1 + 2. It uses nothing of VSEKAI_interactivity_relations.
-on start:
-  var sum = 0
-  sum := add(1, 2)
-  log("1 + 2 = {sum}")

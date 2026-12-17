@@ -1,8 +1,0 @@
-g++:-O0                      FP=1baa69742adb193f FLT=b31f0e1b9f55a64e
-g++:-O2                      FP=1baa69742adb193f FLT=b31f0e1b9f55a64e
-g++:-O3,-ffast-math          FP=1baa69742adb193f FLT=102416dda66139a0
-clang++:-O0                  FP=1baa69742adb193f FLT=b31f0e1b9f55a64e
-clang++:-O2                  FP=1baa69742adb193f FLT=b31f0e1b9f55a64e
-clang++:-O3,-ffast-math      FP=1baa69742adb193f FLT=eb53e8cfb2240f5d
---- distinct FP digests: 1 (want 1)   distinct FLT digests: 3 (want >1) ---
-PASS: integer decode is build-invariant; float control diverges (control fails, as it must)
