@@ -143,8 +143,6 @@ public:
 	bool relay_enabled_ = true; // RZ.2: read peers' entities as ghosts each tick; --no-relay disables it (control)
 	static constexpr uint32_t BLOCK_STRIDE = 1u
 	                                         << 24; // each process's block ids live in [proc*STRIDE, (proc+1)*STRIDE)
-	uint64_t ghosts = 0, bar_misses = 0, ghost_stale = 0;
-	double union_ms = 0;
 
 private:
 	Udp& udp_;

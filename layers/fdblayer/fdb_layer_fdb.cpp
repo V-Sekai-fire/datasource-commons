@@ -109,12 +109,6 @@ void BlockTxn::clear_block_range(uint32_t lo, uint32_t hi) {
 void BlockTxn::guard_cells(int, uint32_t lo, uint32_t hi) {
 	ranges_.push_back({ tuple_key("cell", lo), tuple_key("cell", (int64_t)hi + 1) });
 }
-void BlockTxn::set_prow(uint32_t id, const uint8_t* row40) {
-	ops_.push_back({ false, tuple_key("prow", id), std::string((const char*)row40, 40) });
-}
-void BlockTxn::clear_prow(uint32_t id) {
-	ops_.push_back({ true, tuple_key("prow", id), "" });
-}
 void BlockTxn::set_ent(uint32_t morton, uint32_t owner, uint32_t gid, const std::string& value) {
 	ops_.push_back({ false, tuple_key_ent(morton, owner, gid), value });
 }
@@ -339,45 +333,6 @@ Future<int64_t> FdbLayer::read_version() {
 	co_return (int64_t) version;
 }
 
-Future<bool> FdbLayer::commit_prows(int proc,
-                                    uint32_t tick,
-                                    const std::vector<std::pair<uint32_t, const uint8_t*>>& rows,
-                                    const std::vector<uint32_t>& gone) {
-	Transaction transaction(db_);
-	uint8_t bar[4];
-	std::memcpy(bar, &tick, 4);
-	while (true) {
-		Error caught = success();
-		bool failed = false;
-		try {
-			for (const std::pair<uint32_t, const uint8_t*>& row : rows)
-				transaction.set(makeKey(tuple_key("prow", row.first)), ValueRef(row.second, 40));
-			for (uint32_t id : gone)
-				transaction.clear(makeKey(tuple_key("prow", id)));
-			transaction.set(makeKey(tuple_key("bar", proc)), ValueRef(bar, 4));
-			co_await transaction.commit();
-			co_return true;
-		} catch (Error& e) {
-			if (cancelled(e))
-				throw;
-			caught = e;
-			failed = true;
-		}
-		if (failed) {
-			bool onErrorFailed = false;
-			try {
-				co_await transaction.onError(caught);
-			} catch (Error& e) {
-				if (cancelled(e))
-					throw;
-				onErrorFailed = true;
-			}
-			if (onErrorFailed)
-				co_return false;
-		}
-	}
-}
-
 Future<bool> FdbLayer::read_block(uint32_t b, std::string& out) {
 	out.clear();
 	Transaction transaction(db_);
@@ -405,23 +360,6 @@ Future<bool> FdbLayer::read_world(std::string& out) {
 	try {
 		// The gate's world is small (16 blocks of tiny values), so one unlimited read returns it whole; the
 		// audit this serves is the only reader, and a production reader of the union world would page on .more.
-		RangeResult result = co_await transaction.getRange(KeyRangeRef(begin, end), GetRangeLimits(), Snapshot::True);
-		for (const KeyValueRef& kv : result)
-			out.append((const char*)kv.value.begin(), kv.value.size());
-	} catch (Error& e) {
-		if (cancelled(e))
-			throw;
-		co_return false;
-	}
-	co_return true;
-}
-
-Future<bool> FdbLayer::read_prows(std::string& out) {
-	out.clear();
-	Transaction transaction(db_);
-	Key begin = makeKey(tuple_key("prow"));
-	Key end = strinc(begin);
-	try {
 		RangeResult result = co_await transaction.getRange(KeyRangeRef(begin, end), GetRangeLimits(), Snapshot::True);
 		for (const KeyValueRef& kv : result)
 			out.append((const char*)kv.value.begin(), kv.value.size());
