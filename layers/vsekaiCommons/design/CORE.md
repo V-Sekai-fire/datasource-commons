@@ -182,7 +182,10 @@ Two judges stand in for players and for correctness.
 ## Capacity and passing
 
 The competition scores a concurrent-player ramp: the highest player count that holds for five minutes under
-the pass-marks at the tick rate (see [INVENTORY.md](INVENTORY.md) → Definitions). The capacity claim meets it
+the pass-marks at 20 ticks/s: tick jitter p95 < 50 ms and p99 < 100 ms; input latency (MOVE → ack, USE →
+RESULT) p95 < 100 ms and p99 < 150 ms; ≥ 99% connected, missed + dropped < 0.5%, and ≥ 99.9% of HELLOs welcomed
+within 2 s; ≥ 99.9% of vis-checks passed and ≤ 0.01% of records beyond 155.5 units; ≤ 0.2% of rules wrong; and
+≤ 100 KB or ≤ 100 datagrams per player per second. The capacity claim meets it
 as a model plus a desk measurement, not a brute leaderboard run — a player is one owned entity, so the per-tick
 cost here is a player-capacity model that predicts where the ramp caps. A tick costs
 `step(owned) + AOI(owned × neighbours-in-halo-0) + halo-read(the concentric tile-halos) + commit(changed
