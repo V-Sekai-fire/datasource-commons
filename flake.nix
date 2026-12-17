@@ -459,6 +459,12 @@
         cmakeFlags = [
           "-DNETPHYS_INCLUDE_ROOT=${netphysFlowHeaders}"
           "-DNETPHYS_FZ_ROOT=${netphysFlowFz}"
+          # fz links OpenSSL for QUIC crypto and this project finds OpenSSL itself, so point it at both
+          # nixpkgs outputs the way the root build does: FindOpenSSL finds the version but not libcrypto.
+          "-DOPENSSL_ROOT_DIR=${pkgs.openssl.dev}"
+          "-DOPENSSL_INCLUDE_DIR=${pkgs.openssl.dev}/include"
+          "-DOPENSSL_CRYPTO_LIBRARY=${pkgs.lib.getLib pkgs.openssl}/lib/libcrypto.so"
+          "-DOPENSSL_SSL_LIBRARY=${pkgs.lib.getLib pkgs.openssl}/lib/libssl.so"
         ];
       };
 
