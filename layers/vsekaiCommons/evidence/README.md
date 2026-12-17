@@ -20,8 +20,10 @@ A record states:
 
 ## Scope of the current instruments
 
-- `web/run_fdb_gate.sh` measures whether Slice 1 runs end to end, the sustained TICK_END rate (the
-  authoritative tick rate), and that the keyspace is populated and the tick row advances. These are direct.
+- `web/run_two_copy_gate.sh` and `web/run_relay_gate.sh` exercise the FDB-backed server end to end on a real
+  cluster: instanceable copies each committing their own key-range, and the RZ.2 cross-copy relay. (The
+  single-process browser playthrough, `run_fdb_gate.sh` plus the ws-bridge scaffold, was unshipped with the
+  move to the HTTP/3 transport.)
 - `web/measure_fdb.sh` samples FoundationDB's `status json` latency probe (commit, read, and read-version),
   the ratekeeper limit, and transaction rates over time. The latency probe is FoundationDB's own synthetic
   transaction, refreshed periodically, so it reflects cluster commit latency under the present load. It is
