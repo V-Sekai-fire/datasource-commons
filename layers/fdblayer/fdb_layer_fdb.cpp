@@ -93,10 +93,6 @@ void BlockTxn::clear_blocks_from(uint32_t b) {
 void BlockTxn::clear_block_range(uint32_t lo, uint32_t hi) {
 	ops_.push_back({ true, tuple_key("block", lo), tuple_key("block", hi) });
 }
-void BlockTxn::set_bar(int proc, uint32_t tick) {
-	std::string value((const char*)&tick, 4);
-	ops_.push_back({ false, tuple_key("bar", proc), std::move(value) });
-}
 void BlockTxn::guard_cells(int, uint32_t lo, uint32_t hi) {
 	ranges_.push_back({ tuple_key("cell", lo), tuple_key("cell", (int64_t)hi + 1) });
 }
@@ -324,59 +320,6 @@ Future<int64_t> FdbLayer::read_version() {
 	co_return (int64_t) version;
 }
 
-Future<uint32_t> FdbLayer::read_bar_min(const char* kind, int nproc) {
-	Transaction transaction(db_);
-	uint32_t minimum = UINT32_MAX;
-	try {
-		for (int proc = 0; proc < nproc; proc++) {
-			Optional<Value> value = co_await transaction.get(makeKey(tuple_key(kind, proc)));
-			if (!value.present())
-				co_return 0;
-			uint32_t tick;
-			std::memcpy(&tick, value.get().begin(), 4);
-			if (tick < minimum)
-				minimum = tick;
-		}
-	} catch (Error& e) {
-		if (cancelled(e))
-			throw;
-		co_return 0;
-	}
-	co_return minimum;
-}
-
-Future<Void> FdbLayer::set_read_bar(int proc, uint32_t tick) {
-	Transaction transaction(db_);
-	uint8_t bytes[4];
-	std::memcpy(bytes, &tick, 4);
-	while (true) {
-		Error caught = success();
-		bool failed = false;
-		try {
-			transaction.set(makeKey(tuple_key("rbar", proc)), ValueRef(bytes, 4));
-			co_await transaction.commit();
-			co_return;
-		} catch (Error& e) {
-			if (cancelled(e))
-				throw;
-			caught = e;
-			failed = true;
-		}
-		if (failed) {
-			bool onErrorFailed = false;
-			try {
-				co_await transaction.onError(caught);
-			} catch (Error& e) {
-				if (cancelled(e))
-					throw;
-				onErrorFailed = true;
-			}
-			if (onErrorFailed)
-				co_return;
-		}
-	}
-}
-
 Future<bool> FdbLayer::commit_prows(int proc,
                                     uint32_t tick,
                                     const std::vector<std::pair<uint32_t, const uint8_t*>>& rows,
@@ -414,54 +357,6 @@ Future<bool> FdbLayer::commit_prows(int proc,
 				co_return false;
 		}
 	}
-}
-
-Future<Void> FdbLayer::mark_ready() {
-	Transaction transaction(db_);
-	uint8_t one = 1;
-	while (true) {
-		Error caught = success();
-		bool failed = false;
-		try {
-			transaction.set(makeKey(tuple_key("ready")), ValueRef(&one, 1));
-			co_await transaction.commit();
-			co_return;
-		} catch (Error& e) {
-			if (cancelled(e))
-				throw;
-			caught = e;
-			failed = true;
-		}
-		if (failed) {
-			bool onErrorFailed = false;
-			try {
-				co_await transaction.onError(caught);
-			} catch (Error& e) {
-				if (cancelled(e))
-					throw;
-				onErrorFailed = true;
-			}
-			if (onErrorFailed)
-				co_return;
-		}
-	}
-}
-
-Future<bool> FdbLayer::wait_ready(double secs) {
-	double deadline = now() + secs;
-	while (now() < deadline) {
-		Transaction transaction(db_);
-		try {
-			Optional<Value> value = co_await transaction.get(makeKey(tuple_key("ready")));
-			if (value.present())
-				co_return true;
-		} catch (Error& e) {
-			if (cancelled(e))
-				throw;
-		}
-		co_await delay(0.05);
-	}
-	co_return false;
 }
 
 Future<bool> FdbLayer::read_block(uint32_t b, std::string& out) {

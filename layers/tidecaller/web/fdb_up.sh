@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
-# SETUP (not a test): stand up a one-process FoundationDB cluster (memory engine) and configure it, leaving it
-# running. The database is created once here, by fdbcli (`configure new single memory`); the test
-# (run_fdb_gate.sh) then runs against it without re-provisioning. Prints `CLUSTER_FILE=<path>`. Tear down with
-# fdb_down.sh.
+# SETUP (not a test): stand up a FoundationDB cluster (memory engine, triple redundancy) and configure it,
+# leaving it running. The database is created once here, by fdbcli (`configure new triple memory`); the test
+# (run_fdb_gate.sh / run_two_copy_gate.sh) then runs against it without re-provisioning. Prints
+# `CLUSTER_FILE=<path>`. Tear down with fdb_down.sh.
+#
+# The cluster is three fdbserver processes, each a coordinator. FDB is crash-fault-tolerant, not Byzantine,
+# so this is the minimum consensus quorum that tolerates one crash (2f+1 with f=1 = 3), the smallest cluster
+# on which the strict-serializability claim is exercised against a real resolver/coordinator quorum rather
+# than a degenerate single process.
 #
 # Usage:  fdb_up.sh [work-dir]            (default /tmp/tidepool-gate/fdb)
 #   FDBSERVER / FDBCLI may override the binaries; by default they are resolved from the flake.
-#   FDB_PORT overrides the coordinator port (default 4689).
+#   FDB_PORT overrides the base coordinator port (default 4689); the three processes take it and the next two.
 set -u -o pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"            # layers/tidecaller/web
@@ -21,27 +26,37 @@ FDBCLI="${FDBCLI:-$(nf fdbcli)/bin/fdbcli}"
 [ -x "$FDBSERVER" ] || { echo "FDB_UP_FAIL (no fdbserver at $FDBSERVER)"; exit 1; }
 [ -x "$FDBCLI" ]    || { echo "FDB_UP_FAIL (no fdbcli at $FDBCLI)"; exit 1; }
 
-rm -rf "$WORK" && mkdir -p "$WORK/data" "$WORK/logs"
-# One coordinator = this process. fdbserver rewrites the cluster file once coordination is live.
-echo "gate:gate@127.0.0.1:$PORT" > "$CF"
-"$FDBSERVER" -p "127.0.0.1:$PORT" -C "$CF" -d "$WORK/data" -L "$WORK/logs" >"$WORK/fdbserver.log" 2>&1 &
-PID=$!
-echo "$PID" > "$WORK/fdbserver.pid"
+rm -rf "$WORK" && mkdir -p "$WORK/logs"
+# All three processes are coordinators; list them in the cluster file up front so a fresh cluster elects its
+# coordination quorum among them. fdbserver rewrites the file once coordination is live.
+echo "gate:gate@127.0.0.1:$PORT,127.0.0.1:$((PORT + 1)),127.0.0.1:$((PORT + 2))" > "$CF"
+
+PIDS=()
+for i in 0 1 2; do
+	mkdir -p "$WORK/data$i"
+	# Distinct zone/machine localities so the replication policy can place the triple replicas across the
+	# processes; without them FDB sees one machine, cannot satisfy triple, and the cluster never goes healthy.
+	"$FDBSERVER" -p "127.0.0.1:$((PORT + i))" -C "$CF" -d "$WORK/data$i" -L "$WORK/logs" \
+		--locality-zoneid "z$i" --locality-machineid "m$i" >"$WORK/fdbserver$i.log" 2>&1 &
+	PIDS+=($!)
+done
+printf '%s\n' "${PIDS[@]}" > "$WORK/fdbserver.pid"
+PID0="${PIDS[0]}"
 
 # A fresh, unconfigured cluster blocks `status minimal`, so configure directly (fdbcli creates the database),
 # retrying until it takes; re-running `configure new` once created prints "already", which ends the loop.
 sleep 2
 for i in $(seq 1 20); do
-	kill -0 "$PID" 2>/dev/null || { echo "FDB_UP_FAIL (fdbserver died)"; tail "$WORK/fdbserver.log"; exit 1; }
-	timeout 20 "$FDBCLI" -C "$CF" --exec "configure new single memory" >"$WORK/configure.log" 2>&1
+	kill -0 "$PID0" 2>/dev/null || { echo "FDB_UP_FAIL (fdbserver died)"; tail "$WORK/fdbserver0.log"; exit 1; }
+	timeout 20 "$FDBCLI" -C "$CF" --exec "configure new triple memory" >"$WORK/configure.log" 2>&1
 	grep -qiE 'created|already|exists|configured' "$WORK/configure.log" && break
 	sleep 2
 done
-for i in $(seq 1 30); do
+for i in $(seq 1 40); do
 	if timeout 6 "$FDBCLI" -C "$CF" --exec "status minimal" 2>/dev/null | grep -qi 'available'; then HEALTHY=1; break; fi
 	sleep 1
 done
-[ -n "${HEALTHY:-}" ] || { echo "FDB_UP_FAIL (cluster not healthy)"; cat "$WORK/configure.log"; timeout 10 "$FDBCLI" -C "$CF" --exec "status" 2>&1 | tail -30; exit 1; }
+[ -n "${HEALTHY:-}" ] || { echo "FDB_UP_FAIL (cluster not healthy)"; cat "$WORK/configure.log"; timeout 10 "$FDBCLI" -C "$CF" --exec "status" 2>&1 | tail -40; exit 1; }
 
 echo "CLUSTER_FILE=$CF"
-echo "FDB_UP_OK (pid=$PID, work=$WORK)"
+echo "FDB_UP_OK (3 coordinators, triple memory, pids=${PIDS[*]}, work=$WORK)"
