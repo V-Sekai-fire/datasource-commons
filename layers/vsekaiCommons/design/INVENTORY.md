@@ -41,7 +41,10 @@ more islands over more FoundationDB roles. This is a design with one measured da
 - [ ] The cost of recovery: how long a transaction-system recovery stalls every island, and whether that is within tolerance. → kill an `fdbserver` process mid-run.
 - [ ] The per-tick mutation-volume ceiling, before commit size or time breaks the tick budget or the transaction limits (about 10 MB, with a 100 KB value cap). → a density sweep.
 - [ ] Whether `fdbcli` built from the with-hidama tree behaves identically to the former hidama-free build. → the `configure` step of the gate.
-- [ ] Slice 1b: `--proc` and `--nproc` into `World`, then the union-world merge so an instance sees the players of another. → build Slice 1b.
+- [x] Slice 1b increment 1: `--proc`/`--nproc` recruit instanceable copies against one cluster, the barrier primitives are removed from the seam (coordination is transactions, not markers), and the two-copy gate (`run_two_copy_gate.sh`) is green on a 3-coordinator quorum. `ee53188488`. `[verified]`
+- [ ] Comingling across copies, demonstrated: an entity authoritative on one copy seen by another. The old union-world merge is superseded — comingling now rides the RelZone geometric-authority model (an entity is authoritative on whichever copy owns its Morton key range; peers enter as halo ghosts). → RZ.1–RZ.2.
+- [ ] Authority is geometric (RelZone), no proc-0 privilege: boundaries are FDB data, not a hardcoded function. The fabric ghost and its causal stamp are the **canonical** 100-byte `EntityPacket` and the u64 HLC (48 bits ms + 16 bits counter), per `EntityPacket.lean`/`Hlc.lean` and `contract-entity-packet` — stored stock-readable as tuple attributes, the wire packet produced at the edge. This replaces a bespoke model: the earlier `relzone.hpp` variation was reverted (`5150e9a8d9`). → RZ.0–RZ.3. `[design]`
+- [ ] The gate cluster moves off `memory` to `ssd-rocksdb-v1` (both `memory` and `ssd` are blocklisted, no fallback): `fdbserver`/`fdbcli` are being rebuilt `-DWITH_ROCKSDB=ON` from the vendored, pinned `rocksdb v11.1.2` tarball (flake wiring done, hermetic build running), and the two existing gates must re-green on the new engine before it is settled. → RZ.pre. `[design]`
 - [ ] The process model past instanceable copies, and when `tidecaller/` and `vsekaiCommons/` drain to empty. `[design]`
 - [ ] The second port: the client-facing HTTP/3 (QUIC) webserver, versus the current raw-UDP and ws-to-UDP bridge. `[design]`
 
@@ -58,7 +61,8 @@ Surprises are most likely on surfaces the current setup cannot show.
 ## Next measurements
 
 1. [x] `run_fdb_gate.sh`: Slice 1 end to end against real FoundationDB (referee, browser, and keyspace readback) — passed 2026-12-16 at commit `c813c88fb6` ([evidence](../evidence/20261216-slice1-end-to-end.md)). The cluster is a plain `configure new single memory`, so the pass also confirms the custom layer needs nothing fork-specific — a necessary condition for comingling with upstream 8.0.1, though not a demonstration of it.
-2. [ ] `run_fdb_cluster.sh`: show that roles instance beyond the `single` floor.
-3. [ ] A commit-latency probe: the 99th and 99.9th percentiles against one tick.
-4. [ ] Slice 1b: N instances, with two instances seeing each other.
-5. [ ] The hostile sweep: ramp islands and roles, kill a process mid-run, and record the tail and the recovery stall. This turns the claim into evidence or refutes it.
+2. [x] `run_fdb_cluster.sh`: roles instance beyond the `single` floor — the gate now stands up a 3-coordinator quorum. `[verified]`
+3. [ ] RZ.pre: cut the gate cluster to `ssd-rocksdb-v1` (`fdbserver` rebuilt `WITH_ROCKSDB=ON`) and re-green the two existing gates on it, so an engine latency change is never read as an RZ regression.
+4. [ ] A commit-latency probe: the 99th and 99.9th percentiles against one tick.
+5. [ ] Slice 1b: N instances, with two seeing each other. Increment 1 (recruit by `--proc`/`--nproc`, two-copy gate green) is done; the remaining cross-copy sighting is now the RelZone geometric-authority + halo-ghost path (RZ.1–RZ.2), not a union merge.
+6. [ ] The hostile sweep: ramp islands and roles, kill a process mid-run, and record the tail and the recovery stall. This turns the claim into evidence or refutes it.
