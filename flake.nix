@@ -31,6 +31,14 @@
         url = "https://github.com/ToruNiina/toml11/archive/v3.8.1.tar.gz";
         sha256 = "6a3d20080ecca5ea42102c078d3415bef80920f6c4ea2258e87572876af77849";
       };
+      # RocksDB for the ssd-rocksdb-v1 storage engine (fdbserver only; memory/ssd are blocklisted for the
+      # gate). WITH_ROCKSDB's ExternalProject fetches this at build time from GitHub; the build sandbox has no
+      # network, so the pinned v11.1.2 tarball (version + sha from cmake/RocksDBVersion.cmake) is vendored here
+      # and the download URL rewritten to it, the same tactic the boost/fmt/msgpack pins use.
+      rocksdbTar = pkgs.fetchurl {
+        url = "https://github.com/facebook/rocksdb/archive/refs/tags/v11.1.2.tar.gz";
+        sha256 = "3aba946031d27734eeea68ced7dd6f46629ba23a7b49945eb29aea68d1595311";
+      };
 
       # Shared by the hermetic derivation AND the `nix develop` shell so a shell-driven build
       # configures with byte-identical flags — same Release build, no -ffast-math/-ffp-contract=fast —
@@ -220,6 +228,15 @@
       fdbToolsDrv = fdbTree.overrideAttrs (old: {
         pname = "foundationdb-vsekai-fdbtools";
         ninjaFlags = [ "fdbserver" "fdbcli" ];
+        # Unlike libfdb_c, this server carries the RocksDB engine (the gate configures ssd-rocksdb-v1; the
+        # memory and ssd engines are blocklisted). FindRocksDB sees no system copy — none is in buildInputs —
+        # so CompileRocksDB's ExternalProject builds the vendored, pinned v11.1.2 tarball (lz4 is already a
+        # buildInput; WITH_GFLAGS/ZSTD/SNAPPY/ZLIB are off in RocksDB_CMAKE_ARGS, so nothing else is fetched).
+        cmakeFlags = (builtins.filter (flag: flag != "-DWITH_ROCKSDB=OFF") old.cmakeFlags) ++ [ "-DWITH_ROCKSDB=ON" ];
+        postPatch = old.postPatch + ''
+          substituteInPlace cmake/CompileRocksDB.cmake \
+            --replace-fail 'https://github.com/facebook/rocksdb/archive/refs/tags/v''${ROCKSDB_VERSION}.tar.gz' 'file://${rocksdbTar}'
+        '';
         installPhase = ''
           runHook preInstall
           mkdir -p "$out/bin"
