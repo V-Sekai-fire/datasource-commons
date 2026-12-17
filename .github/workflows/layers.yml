@@ -45,3 +45,8 @@ jobs:
 
       - name: Every layer touches FoundationDB
         run: python3 .github/scripts/check_layers_are_fdb.py
+
+      # The burn-down's record half is generated from git history. A committed chart that no longer matches
+      # the history it claims to show is a chart nobody trusts.
+      - name: The burn-down record matches git
+        run: python3 .github/scripts/gen_burndown.py --check
