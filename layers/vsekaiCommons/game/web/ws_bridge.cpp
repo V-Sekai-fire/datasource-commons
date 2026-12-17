@@ -185,7 +185,7 @@ struct OwnedBuffer : SendBuffer {
 // buffer takes per call, so one write is not one frame.
 Future<Void> writeFrame(Reference<IConnection> connection, std::string frame) {
 	OwnedBuffer buffer(frame);
-	loop {
+	while (true) {
 		int written = connection->write(&buffer);
 		if (buffer.bytes_unsent() <= 0) {
 			co_return Void();
@@ -235,12 +235,12 @@ Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort
 		TraceEvent("WsBridgeOpen", id).detail("Peer", connection->getPeerAddress().toString()).detail("UdpPort", udpPort);
 	}
 
-	Reference<IUDPSocket> udp = wait(connection->createUDPSocket(NetworkAddress("127.0.0.1", udpPort)));
+	Reference<IUDPSocket> udp = co_await INetworkConnections::net()->createUDPSocket(NetworkAddress("127.0.0.1", udpPort));
 	uint8_t dgram[65536];
 
 	// Both directions at once: the browser's frames to the authority, the authority's datagrams back.
 	Future<Void> toAuthority = [&, udp]() -> Future<Void> {
-		loop {
+		while (true) {
 			co_await connection->onReadable();
 			int n = connection->read(dgram, dgram + sizeof(dgram));
 			if (n <= 0) {
@@ -270,7 +270,7 @@ Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort
 	}();
 
 	Future<Void> toBrowser = [&, udp]() -> Future<Void> {
-		loop {
+		while (true) {
 			NetworkAddress sender;
 			int n = co_await udp->receiveFrom(dgram, dgram + sizeof(dgram), &sender);
 			if (n <= 0) {
@@ -290,7 +290,7 @@ Future<Void> serve(uint16_t wsPort, uint16_t udpPort) {
 	Reference<IListener> listener = INetworkConnections::net()->listen(NetworkAddress("0.0.0.0", wsPort));
 	TraceEvent("WsBridgeListen").detail("WebSocketPort", wsPort).detail("UdpPort", udpPort);
 	UID id = deterministicRandom()->randomUniqueID();
-	loop {
+	while (true) {
 		Reference<IConnection> connection = co_await listener->accept();
 		// One connection at a time on this bridge: the world's first port serves the first browser, and a
 		// second connection waits. The client reconnects, which is what a browser does anyway.
