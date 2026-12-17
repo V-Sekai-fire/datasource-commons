@@ -1034,8 +1034,15 @@ EOF
           pkgs.llvmPackages_21.lld
           pkgs.llvmPackages_21.bintools-unwrapped
           pkgs.prek
+          pkgs.sccache
           clangFormat19
         ];
+
+        # CMake reads these at configure time, so a `cmake -B build` in this shell compiles through
+        # sccache: the objects of an untouched translation unit come from the cache instead of being
+        # compiled again. The hermetic build does not see them, so its derivation and hashes are unchanged.
+        CMAKE_C_COMPILER_LAUNCHER = "sccache";
+        CMAKE_CXX_COMPILER_LAUNCHER = "sccache";
 
         DOTNET_CLI_TELEMETRY_OPTOUT = "1";
         DOTNET_NOLOGO = "1";
