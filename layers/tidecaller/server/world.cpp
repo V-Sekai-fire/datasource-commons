@@ -1,5 +1,6 @@
 #include <unordered_map>
 #include "world.hpp"
+#include "fabric.hpp"
 #include "../../morton/morton_tree.hpp"
 // scan_run_gen.h is C11 (uint32_t *restrict buffers); C++ spells restrict __restrict.
 #define restrict __restrict
@@ -1054,6 +1055,16 @@ void World::run_block(size_t b) {
 			t.set_name(ids_[i], names_[i]);
 			row_new_[i] = false;
 		}
+		// RZ.1: publish the entity as a stock-readable fabric row (fabric.hpp), overwritten in place each tick.
+		// Position maps game units to micrometres (provisional 1 unit = 1 mm); the HLC advances with the tick;
+		// owner is this copy. This is the authoritative set a halo/browser reads as EntityPackets.
+		fabric::Packet entity;
+		entity.gid = ids_[i];
+		entity.position[0] = (int64_t)(xs_[i] * 1000.0);
+		entity.position[1] = (int64_t)(ys_[i] * 1000.0);
+		entity.classOwner = (1u << 24) | (uint32_t)proc_;
+		entity.hlc = fabric::hlc::pack(fabric::hlc::Clock{ (uint64_t)tick, 0 });
+		t.set_ent((uint32_t)proc_, ids_[i], fabric::encodeEntityValue(entity));
 	}
 	// The crossings this block homes: released when the destination comes
 	// earlier in (colour, index) and committed, else kept until it has.
@@ -1094,8 +1105,10 @@ Future<Void> World::commit_start() {
 	colour_blocks();
 	BlockTxn& w = txns_[(size_t)blocks_total_];
 	w.clear(); // reused every tick like the block txns: drop the prior tick's staged ops before staging this one's
-	for (uint32_t id : gone_)
+	for (uint32_t id : gone_) {
 		w.clear_name(id);
+		w.clear_ent((uint32_t)proc_, id); // the departed entity's fabric row goes with its name
+	}
 	w.clear_block_range((uint32_t)(proc_ * BLOCK_STRIDE + blocks_total_),
 	                    (uint32_t)((proc_ + 1) * BLOCK_STRIDE)); // only our own stale blocks
 	gone_.clear();

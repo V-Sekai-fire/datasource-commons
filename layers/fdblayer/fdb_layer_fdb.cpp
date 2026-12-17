@@ -82,6 +82,19 @@ std::string tuple_key(const char* kind, int64_t id) {
 	return tuple.pack().toString();
 }
 
+// The fabric entity row key, ("tidepool", "ent", owner, gid): the stock-readable EntityPacket attributes
+// (fabric.hpp encodes the value). Keyed by owner and gid so a copy overwrites its own entity in place each
+// tick with no stale row; the Morton code travels in the value for now (moving it into the key for spatial
+// range reads is the next increment).
+std::string tuple_key_ent(uint32_t owner, uint32_t gid) {
+	Tuple tuple;
+	tuple.append(sr("tidepool"), /*utf8=*/true);
+	tuple.append(sr("ent"), /*utf8=*/true);
+	tuple.append((int64_t)owner);
+	tuple.append((int64_t)gid);
+	return tuple.pack().toString();
+}
+
 // ---- BlockTxn: stage a tick's mutations as ("tidepool", kind, id) rows ----
 
 void BlockTxn::set_block(uint32_t b, std::string packed) {
@@ -101,6 +114,12 @@ void BlockTxn::set_prow(uint32_t id, const uint8_t* row40) {
 }
 void BlockTxn::clear_prow(uint32_t id) {
 	ops_.push_back({ true, tuple_key("prow", id), "" });
+}
+void BlockTxn::set_ent(uint32_t owner, uint32_t gid, const std::string& value) {
+	ops_.push_back({ false, tuple_key_ent(owner, gid), value });
+}
+void BlockTxn::clear_ent(uint32_t owner, uint32_t gid) {
+	ops_.push_back({ true, tuple_key_ent(owner, gid), "" });
 }
 void BlockTxn::set_name(uint32_t id, const std::string& name) {
 	ops_.push_back({ false, tuple_key("name", id), name });
