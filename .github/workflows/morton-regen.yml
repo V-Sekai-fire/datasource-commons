@@ -1,7 +1,7 @@
 name: morton-regen
 
-# The Morton spatial layer's C (layers/morton/morton2d_gen, scan_run_gen, row_gen) is generated from the
-# Lean specs under layers/morton/lean through Trust-Lean's proved printer. This job regenerates it and fails
+# The Morton key space (layers/vsekaiCommons/morton) is generated from the
+# Lean specs under layers/vsekaiCommons/morton/lean through Trust-Lean's proved printer. This job regenerates it and fails
 # on any difference from the committed files, so the checked-in C can never drift from the spec that proves
 # it. It runs the Lean toolchain through the flake's .#morton-lean dev shell (elan + git); elan and lake
 # download the toolchain and the mathlib/TrustLean closure at run time, and ~/.elan and the lake build are
@@ -12,7 +12,7 @@ on:
     branches:
       - main
     paths:
-      - 'layers/morton/**'
+      - 'layers/vsekaiCommons/morton/**'
       - 'flake.nix'
       - 'flake.lock'
       - '.github/workflows/morton-regen.yml'
@@ -64,15 +64,15 @@ jobs:
         with:
           path: |
             ~/.elan
-            layers/morton/lean/.lake
-          key: morton-lean-${{ runner.os }}-${{ hashFiles('layers/morton/lean/lean-toolchain', 'layers/morton/lean/lake-manifest.json', 'layers/morton/lean/lakefile.lean') }}
+            layers/vsekaiCommons/morton/lean/.lake
+          key: morton-lean-${{ runner.os }}-${{ hashFiles('layers/vsekaiCommons/morton/lean/lean-toolchain', 'layers/vsekaiCommons/morton/lean/lake-manifest.json', 'layers/vsekaiCommons/morton/lean/lakefile.lean') }}
           restore-keys: |
             morton-lean-${{ runner.os }}-
 
       - name: Regenerate the Morton C from the Lean specs
         run: |
           nix develop --print-build-logs .#morton-lean --command bash -euo pipefail -c '
-            cd layers/morton/lean
+            cd layers/vsekaiCommons/morton/lean
             lake build
             lake env lean --run Export.lean ..
           '
@@ -80,9 +80,9 @@ jobs:
       - name: The committed C matches the spec (fail on drift)
         run: |
           if ! git diff --exit-code -- \
-            layers/morton/morton2d_gen.c layers/morton/morton2d_gen.h \
-            layers/morton/scan_run_gen.c layers/morton/scan_run_gen.h \
-            layers/morton/row_gen.c layers/morton/row_gen.h; then
-            echo "::error::layers/morton generated C is out of sync with the Lean spec. Run, in layers/morton/lean: lake build && lake env lean --run Export.lean .." >&2
+            layers/vsekaiCommons/morton/morton2d_gen.c layers/vsekaiCommons/morton/morton2d_gen.h \
+            layers/vsekaiCommons/morton/scan_run_gen.c layers/vsekaiCommons/morton/scan_run_gen.h \
+            layers/vsekaiCommons/morton/row_gen.c layers/vsekaiCommons/morton/row_gen.h; then
+            echo "::error::layers/vsekaiCommons/morton generated C is out of sync with the Lean spec. Run, in layers/vsekaiCommons/morton/lean: lake build && lake env lean --run Export.lean .." >&2
             exit 1
           fi

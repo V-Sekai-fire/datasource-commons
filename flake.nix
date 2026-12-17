@@ -368,20 +368,13 @@
       tidepoolFire = pkgs.stdenv.mkDerivation {
         pname = "tidepool-fire";
         version = "0.1.0";
-        # The V-Sekai Commons game layer and the two layers its sources reach into: fdblayer puts the
-        # rows in FoundationDB, and morton supplies the key space. The game's own code (wire, json,
-        # tidecore, tidepool, tickpool, udp) lives inside the layer that uses it, not beside it.
+        # One layer: the V-Sekai Commons contract (design/), the rows in FoundationDB (fdb/), the
+        # Morton key space (morton/) and the game on them (game/).
         src = pkgs.lib.fileset.toSource {
           root = ./.;
-          fileset = pkgs.lib.fileset.unions [
-            ./layers/tidecaller
-            ./layers/fdblayer
-            # morton's generated C and header, but not lean/ — the Lean specs regenerate that C (a CI
-            # concern), they are not a build input, and lean's .lake build tree must stay out of the source.
-            (pkgs.lib.fileset.difference ./layers/morton ./layers/morton/lean)
-          ];
+          fileset = pkgs.lib.fileset.difference ./layers/vsekaiCommons ./layers/vsekaiCommons/morton/lean;
         };
-        cmakeDir = "../layers/tidecaller";
+        cmakeDir = "../layers/vsekaiCommons/game";
         nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
         buildInputs = [ self.packages.${system}.fdb-runtime ];
       };
