@@ -47,57 +47,6 @@ frame loop runs in the in-memory GuestRV guest. Inputs committed during tick *t*
 a commit has a full tick to land and never sits on a frame deadline. The world scales by instancing systems:
 more islands over more FoundationDB roles. This is a design with one measured datum, not a proven result.
 
-## Settled (the detail lives in the linked evidence)
-
-**Stage 1 — a single dedicated server authoritative on FoundationDB, real clients playing — is proven** (VIS
-green, the world's fabric written to FDB as stock-readable rows). The groundwork the later stages stand on:
-
-- The `FdbLayer` was a no-op in-memory stub; Slice 1 replaced it with a real NativeAPI + Tuple-layer backend
-  (`fdb_layer_fdb.cpp`), an ordinary FoundationDB 8.0 client (protocol B080, API 800) with no fork-specific
-  symbols; layers compose through the keyspace, not by linking. Slice 1 runs end to end on a real cluster
-  (referee exit 0, browser plays, keyspace populated) and on a stock-API cluster with no fork features active.
-  ([slice1 evidence](../evidence/20261216-slice1-end-to-end.md))
-- `fdbserver`/`fdbcli` build from one derivation; `fdbcli` links no fork symbols. Determinism is bit-identical
-  re-step (key-ordered reads, `std::vector` iteration). Hardware is a Ryzen 7 3800X (AVX2 ceiling, `-mavx`, no
-  FMA, bit-identical FP). `[repo]` `[verified]`
-- The gate cluster runs on `ssd-rocksdb-v1` (both `memory` and `ssd` blocklisted): `fdbserver`/`fdbcli` built
-  `-DWITH_ROCKSDB=ON` from the pinned `rocksdb v11.1.2`, on a 3-coordinator `triple` quorum (`fdb_up.sh`,
-  default 4 processes — triple needs ≥4 to re-replicate after a loss).
-- **Capacity inputs (single shard, `tide_mako` on the rocksdb quorum)**: ~1,000–1,340 commits/s ≈ ~50–67k
-  entity-updates/s; commit latency P99 ~17 ms at 8 committers rising to ~68 ms at 64; the scaling curve is
-  strongly sublinear (64× committers → ~2.6× throughput) and the ratekeeper never throttles — the first limit
-  is single-shard commit-pipeline latency, not a subsystem. The per-tick ceiling is time-bound (~1,000–1,200
-  mutations per commit at 20 tps), not size-bound. ([single-shard evidence](../evidence/20261216-single-shard-capacity.md))
-- **Recovery cost**: killing one `fdbserver` halts all commits cluster-wide for ~3–4 s (the whole transaction
-  system re-recruits), so instancing copies buys authority independence, not failure isolation. Within the
-  tick-jitter mark only if the client masks it (see the recovery-freeze item in the backlog).
-- **Cross-copy capacity on isolated cores**: N single-threaded copies pinned one-per-core lift the aggregate
-  only 816 → 1,032 commits/s for N = 1 → 8, and 8-on-1-core matches 8-on-8 — the wall is the single shard's
-  commit pipeline, not client cores; cross-owner conflict reaches 21% at N = 8 (shared Morton cells), so
-  scaling needs disjoint spatial key-ranges. ([isolated-core evidence](../evidence/20261216-isolated-core-capacity.md))
-- **Instanceable copies (Slice 1b inc 1)**: `--proc`/`--nproc` recruit copies against one cluster; coordination
-  is transactions, not barriers; the two-copy gate is green (`run_two_copy_gate.sh`). `ee53188488`.
-- **Authority is key-range ownership (RelZone)**: a copy owns a contiguous `[lo,hi)` range of the shared
-  Morton-keyed keyspace — like an FDB role owning a shard — whose boundaries are FDB data. The fabric ghost
-  and its causal stamp are the canonical 100-byte `EntityPacket` and the u64 HLC, stored stock-readable as
-  tuple attributes (`EntityPacket.lean`/`Hlc.lean`/`contract-entity-packet`), the wire packet produced at the
-  edge; `Hlc.recv` makes takeover monotone (upstream PR #107, reconciled at `c65bec8bb6`).
-- **RZ.0** — the canonical fabric contracts live in `server/fabric.hpp` (the 100-byte codec, the HLC, the ent-
-  row tuple codec), agreeing with the Lean spec by golden test, not by including hidama's codec
-  (`FABRIC_RZ0_PASS`, `d77786701a`). **RZ.1** — the server publishes each live player as a stock-readable,
-  Morton-keyed ent row `("tidepool","ent",morton,owner,gid)`, cleared on a cell change in the same commit, one
-  row per gid after a crossing (`e879fa6952`, `8a6906369a`). **RZ.2 relay** — each copy reads peers' ent rows
-  read-only and relays them as halo ghosts (newest per gid by HLC); a copy-0 client renders a copy-1 player,
-  and the `--no-relay` control leaves it blind (`run_relay_gate.sh` RELAY_GATE_PASS, `00c5cab337`). **RZ.3 inc
-  1** — the `Player` sim-row codec (`server/sim_row.hpp`) round-trips a player bit-identically for the
-  `("tidepool","sim",owner,gid)` handoff row, with three planted controls (`SIM_ROW_RZ3_PASS`).
-- **Transport** — the fz QUIC/WebTransport stack's crypto is aligned to OpenSSL (FDB's own library), gated
-  deterministic under the simulator (`628bee4017`); the tidepool WebTransport wiring is still open (below).
-- **Unshipped for the lift** — the dead prow-union path in the FDB layer (`4a2df3f1d8`), the lifted
-  `layers/use` (the cua desktop SDK) and `layers/hidama` subrepos (`6172073f94`; their content lives upstream
-  at `V-Sekai-fire/interactor-cua-driver` and `V-Sekai-fire/hidama-netphysd`), and the transitional ws-to-UDP
-  browser-gate scaffold (`serve.py`/`browser_gate.py`/`run_gates.sh`/`run_fdb_gate.sh`, `d030cb49b8`).
-
 ## Open backlog
 
 - [ ] **Sub-island stage, RZ.3 — handoff.** A player's authority migrates across copies as its key crosses a
