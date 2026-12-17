@@ -6,6 +6,12 @@
 # own OpenSSL; cert validity is still verified deterministically under the Flow simulator -- the handshake's
 # verifier is pinned to a fixed logical clock (fz_set_fixed_time -> X509_VERIFY_PARAM_set_time), not the wall
 # clock. mbedTLS is still built here for netphysd's metrics TLS client until it too moves to OpenSSL.
+# fz's CMake stands alone: a project may add this directory without the fork's root CMakeLists, and the
+# root is what otherwise finds OpenSSL for everyone. Define the imported target here, so both work.
+if(NOT TARGET OpenSSL::SSL)
+  find_package( OpenSSL REQUIRED )
+endif()
+
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/fz_mbedtls.cmake)
 
 add_library(fz_ca STATIC src/ca/fz_ca.cpp src/ca/fz_entropy.cpp src/ca/fz_simtime.cpp)
