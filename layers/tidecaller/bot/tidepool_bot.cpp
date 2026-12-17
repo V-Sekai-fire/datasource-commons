@@ -167,6 +167,7 @@ struct Referee {
 	uint32_t newestTick = 0;
 	uint32_t evaluatedThrough = 0;
 	bool firstTickSeen = false;
+	uint32_t maxSeenId = 0; // the highest entity id seen in any S_STATE: a peer copy's ghost has an id >= 2^24
 
 	Rate welcomed, movement, moveAcks, hotspot, useResult, useBalance, earlyUse, layerProbe, datagramSize, frames;
 	Rate visibilityNear, visibilityFar, beyond, informedFirst;
@@ -394,6 +395,7 @@ struct Referee {
 			float recordY = reader.get<float>();
 			reader.get<uint8_t>();
 			view.seen[id] = { recordX, recordY };
+			maxSeenId = std::max(maxSeenId, id);
 			informedFirst.record(bot.informed.count(id) != 0);
 		}
 	}
@@ -677,6 +679,9 @@ struct Referee {
 		    .detail("Verdict", oddsOk ? "Pass" : "Fail");
 		all &= oddsOk;
 		TraceEvent(all ? SevInfo : SevWarnAlways, "TidepoolBotVerdict").detail("Conformant", all);
+		// RZ.2 relay: the highest entity id any of this referee's bots saw. Ids are owner-partitioned (proc in the
+		// high 8 bits), so a value >= 2^24 is a peer copy's entity seen as a relay ghost -- the cross-copy sighting.
+		TraceEvent("TidepoolBotSeen").detail("MaxSeenId", maxSeenId).detail("ForeignSeen", maxSeenId >= (1u << 24));
 		return all;
 	}
 };

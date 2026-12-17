@@ -96,7 +96,9 @@ World::World(uint64_t seed, TerrainMap map, Udp& udp, FdbLayer& fdb, TickPool& p
 
 // ---- players ----
 
-void World::add_player(Session* s, const std::string& name) {
+// A slot with every per-slot array sized for it, for the caller to fill. Shared by add_player and the relay
+// ghost so the two never diverge in what they size.
+size_t World::acquire_slot() {
 	size_t slot;
 	if (!free_.empty()) {
 		slot = free_.back();
@@ -112,6 +114,19 @@ void World::add_player(Session* s, const std::string& name) {
 		ent_morton_.push_back(-1);
 		home_.push_back(-1), cur_.push_back(-1), home_rec_.push_back({}), pend_rec_.push_back({});
 	}
+	return slot;
+}
+
+// Owner-partition the id space (proc in the high 8 bits) so ids are globally unique across copies: a ghost
+// keeps the peer's own id, colliding with neither this copy's players nor the wire. proc 0 still starts at 1.
+void World::set_instance(int proc, int nproc) {
+	proc_ = proc;
+	nproc_ = nproc;
+	next_id_ = ((uint32_t)proc << 24) + 1;
+}
+
+void World::add_player(Session* s, const std::string& name) {
+	size_t slot = acquire_slot();
 	uint32_t id = next_id_++;
 	double x = 0, y = 0;
 	for (int i = 0; spawn_gather_ && i < 64; i++) { // stress: every player at one gathering point (--spawn-gather)
@@ -190,6 +205,106 @@ void World::remove_player(size_t slot) {
 	v.vis.clear(), v.out.clear(), v.events.clear(), v.unrel.clear();
 	free_.push_back(slot);
 	online--;
+}
+
+// Place or refresh a ghost: a peer's entity as a slot this copy's viewers see but that it never simulates or
+// writes (no Player, so colour_blocks skips it). The 13-byte record is filled as run_block fills an owned one.
+void World::ghost_materialize(uint32_t gid, float x, float y) {
+	std::unordered_map<uint32_t, size_t>::iterator found = ghost_slot_.find(gid);
+	size_t slot;
+	if (found != ghost_slot_.end()) {
+		slot = found->second;
+	} else {
+		slot = acquire_slot();
+		ghost_slot_[gid] = slot;
+		names_[slot].clear(); // the fabric row carries no name
+		if (born_.size() <= slot) {
+			born_.resize(slot + 1, 0);
+		}
+		born_[slot] = tick;
+	}
+	alive_[slot] = true;
+	players_[slot].reset();
+	ids_[slot] = gid;
+	xs_[slot] = x, ys_[slot] = y;
+	states_[slot] = prev_states_[slot] = pack_state(coast::VESSEL_FOOT, ACT_IDLE);
+	layers_[slot] = coast::LAYER_FOOT;
+	boat_lv_[slot] = 0;
+	move_seq_[slot] = 0;
+	dirs_[slot] = { 0.0f, 0.0f };
+	chat_idx_[slot] = NO_INDEX;
+	next_event_[slot] = NO_INDEX;
+	row_new_[slot] = false;
+	changed_[slot] = false;
+	ent_morton_[slot] = -1;
+	home_[slot] = -1;
+	std::array<uint8_t, STATE_RECORD>& record = recs_[slot];
+	std::memcpy(&record[0], &gid, 4);
+	std::memcpy(&record[4], &x, 4);
+	std::memcpy(&record[8], &y, 4);
+	record[12] = states_[slot];
+}
+
+// Release a ghost's slot. Unlike remove_player it leaves online and the ent-clear lists alone: a ghost was never
+// an owned player, and its ent row belongs to the copy that owns it.
+void World::ghost_free(uint32_t gid) {
+	std::unordered_map<uint32_t, size_t>::iterator found = ghost_slot_.find(gid);
+	if (found == ghost_slot_.end()) {
+		return;
+	}
+	size_t slot = found->second;
+	ghost_slot_.erase(found);
+	alive_[slot] = false;
+	players_[slot].reset();
+	ent_morton_[slot] = -1;
+	ids_[slot] = 0;
+	View& view = views_[slot];
+	view.vis.clear(), view.out.clear(), view.events.clear(), view.unrel.clear();
+	free_.push_back(slot);
+}
+
+// The relay/halo read (RZ.2): a copy reads peers' committed fabric rows and shows them to its own viewers as
+// ghosts, newest per gid by HLC. Read-only, so it never feeds a write. A lone copy has no peers and does nothing.
+Future<Void> World::relay_read() {
+	if (nproc_ <= 1 || !relay_enabled_) {
+		co_return;
+	}
+	std::vector<EntRow> rows;
+	bool read = co_await fdb_.read_ents(rows);
+	if (!read) {
+		co_return;
+	}
+	std::unordered_map<uint32_t, fabric::Packet> newest; // the freshest row per peer gid; our own are not ghosts
+	for (EntRow& row : rows) {
+		if (row.owner == (uint32_t)proc_) {
+			continue;
+		}
+		fabric::Packet packet =
+		    fabric::decodeEntityValue(StringRef((const uint8_t*)row.value.data(), (int)row.value.size()), row.gid);
+		std::unordered_map<uint32_t, fabric::Packet>::iterator held = newest.find(row.gid);
+		// The packed HLC orders as the Clock does (pack is monotone), so the u64 compares directly.
+		if (held == newest.end() || held->second.hlc < packet.hlc) {
+			newest[row.gid] = packet;
+		}
+	}
+	std::unordered_set<uint32_t> present;
+	for (std::pair<const uint32_t, fabric::Packet>& peer : newest) {
+		float x = (float)((double)peer.second.position[0] / 1000.0); // micrometres back to the provisional unit
+		float y = (float)((double)peer.second.position[1] / 1000.0);
+		ghost_materialize(peer.first, x, y);
+		present.insert(peer.first);
+	}
+	// A ghost the read no longer carries has left this copy's view: its owner cleared or stopped publishing it.
+	std::vector<uint32_t> departed;
+	for (std::pair<const uint32_t, size_t>& ghost : ghost_slot_) {
+		if (present.count(ghost.first) == 0) {
+			departed.push_back(ghost.first);
+		}
+	}
+	for (uint32_t gid : departed) {
+		ghost_free(gid);
+	}
+	co_return;
 }
 
 void World::on_open(Session* s) {
@@ -1120,8 +1235,8 @@ Future<Void> World::commit_start() {
 	for (uint32_t id : gone_) {
 		w.clear_name(id);
 	}
-	for (auto& g : ent_gone_) { // the departed entity's fabric row goes with its name, at the Morton it last held
-		w.clear_ent(g.second, (uint32_t)proc_, g.first);
+	for (std::pair<uint32_t, uint32_t>& departed : ent_gone_) { // clear each at the Morton it last held, with its name
+		w.clear_ent(departed.second, (uint32_t)proc_, departed.first);
 	}
 	ent_gone_.clear();
 	w.clear_block_range((uint32_t)(proc_ * BLOCK_STRIDE + blocks_total_),
@@ -1894,6 +2009,7 @@ Future<Void> World::step() {
 	}
 	auto t0 = std::chrono::steady_clock::now();
 	sweep_pending();
+	co_await relay_read(); // RZ.2: peers' fabric entities become ghosts before the grid and views build this tick
 	co_await commit_start(); // the blocks: move, encode, start their commits
 	auto ts = std::chrono::steady_clock::now();
 	simulate();

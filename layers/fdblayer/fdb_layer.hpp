@@ -67,6 +67,15 @@ private:
 	int64_t rv_ = -1; // the colour read version this block committed at (-1: none)
 };
 
+// A fabric entity row read back: the key fields (Morton, owner, gid), parsed from the tuple key because gid and
+// owner live only there, and the still-encoded value for the caller to decode with the fabric codec.
+struct EntRow {
+	uint32_t morton = 0;
+	uint32_t owner = 0;
+	uint32_t gid = 0;
+	std::string value;
+};
+
 class FdbLayer {
 public:
 	// Opens the cluster file ("" = the default cluster file) through NativeAPI.
@@ -125,6 +134,9 @@ public:
 	Future<bool> read_world(std::string& out);
 	// Read the per-player row space (("tidepool","prow",*)): one 40-byte value a live player, every process's.
 	Future<bool> read_prows(std::string& out);
+	// Read the fabric entity subspace (("tidepool","ent",*)) as parsed rows, read-only (a snapshot: never feeds a
+	// write). The relay/halo read -- a copy materialises peers' entities as ghosts from it. false: FDB did not answer.
+	Future<bool> read_ents(std::vector<EntRow>& out);
 
 private:
 	// Stage a block's mutations and conflict ranges onto its transaction (also on
