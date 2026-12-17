@@ -36,11 +36,6 @@ public:
 	// ("tidepool", "cell", lo..hi), so two blocks of one colour that share a
 	// cell conflict, and FDB refuses the later one.
 	void guard_cells(int proc, uint32_t lo, uint32_t hi);
-	// The per-player row space (("tidepool","prow",id) -> 40-byte row): one key a player, overwritten every tick, so a
-	// reader of the union world (another process) always sees the current row, with no braid kept-copies or stale
-	// blocks.
-	void set_prow(uint32_t id, const uint8_t* row40);
-	void clear_prow(uint32_t id);
 	// The fabric entity row (("tidepool","ent",morton,owner,gid) -> the stock-readable EntityPacket attributes,
 	// encoded by fabric.hpp): Morton-keyed so a zone's set and a halo band are range reads. One key an entity;
 	// an entity that changes cell clears its old Morton key as it sets the new one, or a stale row lingers.
@@ -97,13 +92,6 @@ public:
 	// (taken after the previous colour committed). With it, two blocks of one
 	// colour that write the same row always conflict, whatever their timing.
 	Future<int64_t> read_version();
-	// Publish this process's live players in one ungated transaction: every ("prow",id) set to its current row, the
-	// departed cleared, and ("bar",proc) = tick as a last-published-tick marker a reader uses to age peers' ghosts.
-	// Ungated so the cross-process world is never left stale by the budget.
-	Future<bool> commit_prows(int proc,
-	                          uint32_t tick,
-	                          const std::vector<std::pair<uint32_t, const uint8_t*>>& rows,
-	                          const std::vector<uint32_t>& gone);
 	// Build and issue a block's commit at read version rv (rv < 0: the client's own
 	// read version). Non-blocking: it stages the mutations and conflict ranges and
 	// kicks off commit(); finish awaits the result.
@@ -132,8 +120,6 @@ public:
 	// Read every block's rows back (the whole world) at a fresh read version. false: FDB would not answer.
 	int64_t world_read_ms = 10; // step 10a: a one-shot read bounded well under the 40 ms a tick may block
 	Future<bool> read_world(std::string& out);
-	// Read the per-player row space (("tidepool","prow",*)): one 40-byte value a live player, every process's.
-	Future<bool> read_prows(std::string& out);
 	// Read the fabric entity subspace (("tidepool","ent",*)) as parsed rows, read-only (a snapshot: never feeds a
 	// write). The relay/halo read -- a copy materialises peers' entities as ghosts from it. false: FDB did not answer.
 	Future<bool> read_ents(std::vector<EntRow>& out);
