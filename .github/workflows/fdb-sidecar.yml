@@ -75,9 +75,23 @@ jobs:
 
       - name: status minimal reports the database available
         run: |
-          status=$(timeout 60 ./result-1/bin/fdbcli -C "$RUNNER_TEMP/fdb/fdb.cluster" --exec 'status minimal')
-          echo "$status"
-          [[ "$status" == *"The database is available."* ]]
+          cli=./result-1/bin/fdbcli
+          cluster="$RUNNER_TEMP/fdb/fdb.cluster"
+          # A database reports available before it has settled, and the settled wording ends the sentence
+          # with a period while an unsettled one adds ", but has issues". Poll for the settled wording so
+          # a slow recruit is not a failure, and print the full status past the deadline so the log names
+          # the issue rather than leaving a string match to guess at.
+          status=""
+          for _ in $(seq 1 24); do
+            status=$(timeout 60 "$cli" -C "$cluster" --exec 'status minimal')
+            echo "$status"
+            [[ "$status" == *"The database is available."* ]] && break
+            sleep 5
+          done
+          if [[ "$status" != *"The database is available."* ]]; then
+            timeout 60 "$cli" -C "$cluster" --exec 'status details' || true
+            exit 1
+          fi
 
       - name: Keep the server logs
         if: failure()
