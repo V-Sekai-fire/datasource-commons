@@ -1,4 +1,0 @@
-build/
-guest.elf
-*.o
-*.so

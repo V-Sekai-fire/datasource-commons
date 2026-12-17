@@ -1,4 +1,0 @@
-build/
-host
-*.elf
-*.o

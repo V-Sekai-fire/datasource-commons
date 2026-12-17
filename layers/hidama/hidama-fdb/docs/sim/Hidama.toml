@@ -1,6 +1,0 @@
-[[test]]
-testTitle = 'HidamaTest'
-
-    [[test.workload]]
-    testName = 'Hidama'
-    nodeCount = 200

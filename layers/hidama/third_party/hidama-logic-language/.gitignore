@@ -1,5 +1,0 @@
-/build/
-/result*
-
-# vsrel_diagrams --all output (published by .github/workflows/pages.yml)
-relations/diagrams/
