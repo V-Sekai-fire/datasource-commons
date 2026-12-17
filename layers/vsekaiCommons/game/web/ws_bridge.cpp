@@ -34,7 +34,9 @@
 // The handshake is RFC 6455: Sec-WebSocket-Accept is base64(SHA1(key + the fixed GUID)). The client's
 // frames are masked and the server's are not. A bridge that drops a connection without saying so looks
 // like a dead server, so every connection logs what it carried.
+#include "fdbclient/NativeAPI.h"
 #include "flow/flow.h"
+#include "flow/Platform.h"
 #include "flow/genericactors.h"
 #include "flow/IConnection.h"
 #include "flow/IUDPSocket.h"
@@ -237,7 +239,7 @@ Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort
 		TraceEvent("WsBridgeOpen", id).detail("Peer", connection->getPeerAddress().toString()).detail("UdpPort", udpPort);
 	}
 
-	Reference<IUDPSocket> udp = co_await INetworkConnections::net()->createUDPSocket(NetworkAddress(IPAddress(STANDARD_NETWORK_LIST_PORT == 0 ? 0x7F000001 : 0x7F000001), udpPort, false, false));
+	Reference<IUDPSocket> udp = co_await INetworkConnections::net()->createUDPSocket(NetworkAddress(IPAddress(0x7F000001), udpPort, false, false));
 	uint8_t dgram[65536];
 
 	// Both directions at once: the browser's frames to the authority, the authority's datagrams back.
@@ -262,7 +264,7 @@ Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort
 					continue;
 				}
 				co_await udp->sendTo(frame.payload.data(), frame.payload.data() + frame.payload.size(),
-				                     NetworkAddress(IPAddress(STANDARD_NETWORK_LIST_PORT == 0 ? 0x7F000001 : 0x7F000001), udpPort, false, false));
+				                     NetworkAddress(IPAddress(0x7F000001), udpPort, false, false));
 				sent += frame.payload.size();
 			}
 			if (consumed > 0) {
