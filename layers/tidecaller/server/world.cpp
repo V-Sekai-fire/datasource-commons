@@ -109,6 +109,7 @@ void World::add_player(Session* s, const std::string& name) {
 		boat_lv_.push_back(0), layers_.push_back(0), dirs_.push_back({ 0, 0 }), chat_idx_.push_back(NO_INDEX);
 		recs_.push_back({}), changed_.push_back(false), players_.emplace_back(), views_.emplace_back();
 		row_new_.push_back(false);
+		ent_morton_.push_back(-1);
 		home_.push_back(-1), cur_.push_back(-1), home_rec_.push_back({}), pend_rec_.push_back({});
 	}
 	uint32_t id = next_id_++;
@@ -142,6 +143,7 @@ placed:
 	dirs_[slot] = { 0, 0 };
 	chat_idx_[slot] = NO_INDEX;
 	row_new_[slot] = true;
+	ent_morton_[slot] = -1; // no fabric row written for this freshly placed player yet
 	home_[slot] = -1;
 	if (born_.size() <= slot)
 		born_.resize(slot + 1, 0);
@@ -172,6 +174,10 @@ void World::remove_player(size_t slot) {
 	players_[slot].reset();
 	gone_.push_back(ids_[slot]);
 	prow_gone_.push_back(ids_[slot]);
+	if (ent_morton_[slot] >= 0) { // clear its fabric row at the Morton it last held, then forget it
+		ent_gone_.push_back({ ids_[slot], (uint32_t)ent_morton_[slot] });
+		ent_morton_[slot] = -1;
+	}
 	owned_ids_.erase(ids_[slot]);
 	if (history_vis_ == 3)
 		vgone_.push_back({ (uint32_t)slot, ids_[slot], tick });
@@ -1055,16 +1061,22 @@ void World::run_block(size_t b) {
 			t.set_name(ids_[i], names_[i]);
 			row_new_[i] = false;
 		}
-		// RZ.1: publish the entity as a stock-readable fabric row (fabric.hpp), overwritten in place each tick.
-		// Position maps game units to micrometres (provisional 1 unit = 1 mm); the HLC advances with the tick;
-		// owner is this copy. This is the authoritative set a halo/browser reads as EntityPackets.
+		// RZ.1: publish the entity as a stock-readable, Morton-keyed fabric row (fabric.hpp). Position maps game
+		// units to micrometres (provisional 1 unit = 1 mm); the HLC advances with the tick; owner is this copy.
+		// This is the authoritative set a halo/browser reads as EntityPackets. Because the Morton code is in the
+		// key, a move to a new cell clears the prior key in the same commit, so no stale row survives the move.
+		uint32_t cellMorton = (uint32_t)(bkeys_[j] >> 32);
 		fabric::Packet entity;
 		entity.gid = ids_[i];
 		entity.position[0] = (int64_t)(xs_[i] * 1000.0);
 		entity.position[1] = (int64_t)(ys_[i] * 1000.0);
 		entity.classOwner = (1u << 24) | (uint32_t)proc_;
 		entity.hlc = fabric::hlc::pack(fabric::hlc::Clock{ (uint64_t)tick, 0 });
-		t.set_ent((uint32_t)proc_, ids_[i], fabric::encodeEntityValue(entity));
+		if (ent_morton_[i] >= 0 && (uint32_t)ent_morton_[i] != cellMorton) {
+			t.clear_ent((uint32_t)ent_morton_[i], (uint32_t)proc_, ids_[i]);
+		}
+		t.set_ent(cellMorton, (uint32_t)proc_, ids_[i], fabric::encodeEntityValue(entity));
+		ent_morton_[i] = (int64_t)cellMorton;
 	}
 	// The crossings this block homes: released when the destination comes
 	// earlier in (colour, index) and committed, else kept until it has.
@@ -1107,8 +1119,11 @@ Future<Void> World::commit_start() {
 	w.clear(); // reused every tick like the block txns: drop the prior tick's staged ops before staging this one's
 	for (uint32_t id : gone_) {
 		w.clear_name(id);
-		w.clear_ent((uint32_t)proc_, id); // the departed entity's fabric row goes with its name
 	}
+	for (auto& g : ent_gone_) { // the departed entity's fabric row goes with its name, at the Morton it last held
+		w.clear_ent(g.second, (uint32_t)proc_, g.first);
+	}
+	ent_gone_.clear();
 	w.clear_block_range((uint32_t)(proc_ * BLOCK_STRIDE + blocks_total_),
 	                    (uint32_t)((proc_ + 1) * BLOCK_STRIDE)); // only our own stale blocks
 	gone_.clear();

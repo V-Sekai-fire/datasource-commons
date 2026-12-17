@@ -82,14 +82,17 @@ std::string tuple_key(const char* kind, int64_t id) {
 	return tuple.pack().toString();
 }
 
-// The fabric entity row key, ("tidepool", "ent", owner, gid): the stock-readable EntityPacket attributes
-// (fabric.hpp encodes the value). Keyed by owner and gid so a copy overwrites its own entity in place each
-// tick with no stale row; the Morton code travels in the value for now (moving it into the key for spatial
-// range reads is the next increment).
-std::string tuple_key_ent(uint32_t owner, uint32_t gid) {
+// The fabric entity row key, ("tidepool", "ent", morton, owner, gid): the stock-readable EntityPacket
+// attributes (fabric.hpp encodes the value). Morton leads so the key sorts by position -- a zone's
+// authoritative set and a halo band are contiguous range reads, and a crossing is a key move. The owner
+// disambiguates two entities that share a cell; gid is the entity identity. Because the Morton code is in the
+// key, an entity that changes cell must clear its old key as it sets the new one (the caller tracks the prior
+// Morton per slot), or a stale row lingers at the vacated cell.
+std::string tuple_key_ent(uint32_t morton, uint32_t owner, uint32_t gid) {
 	Tuple tuple;
 	tuple.append(sr("tidepool"), /*utf8=*/true);
 	tuple.append(sr("ent"), /*utf8=*/true);
+	tuple.append((int64_t)morton);
 	tuple.append((int64_t)owner);
 	tuple.append((int64_t)gid);
 	return tuple.pack().toString();
@@ -115,11 +118,11 @@ void BlockTxn::set_prow(uint32_t id, const uint8_t* row40) {
 void BlockTxn::clear_prow(uint32_t id) {
 	ops_.push_back({ true, tuple_key("prow", id), "" });
 }
-void BlockTxn::set_ent(uint32_t owner, uint32_t gid, const std::string& value) {
-	ops_.push_back({ false, tuple_key_ent(owner, gid), value });
+void BlockTxn::set_ent(uint32_t morton, uint32_t owner, uint32_t gid, const std::string& value) {
+	ops_.push_back({ false, tuple_key_ent(morton, owner, gid), value });
 }
-void BlockTxn::clear_ent(uint32_t owner, uint32_t gid) {
-	ops_.push_back({ true, tuple_key_ent(owner, gid), "" });
+void BlockTxn::clear_ent(uint32_t morton, uint32_t owner, uint32_t gid) {
+	ops_.push_back({ true, tuple_key_ent(morton, owner, gid), "" });
 }
 void BlockTxn::set_name(uint32_t id, const std::string& name) {
 	ops_.push_back({ false, tuple_key("name", id), name });
