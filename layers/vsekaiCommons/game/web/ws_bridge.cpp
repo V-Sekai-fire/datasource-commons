@@ -37,6 +37,8 @@
 #include "flow/flow.h"
 #include "flow/genericactors.h"
 #include "flow/IConnection.h"
+#include "flow/IUDPSocket.h"
+#include "flow/NetworkAddress.h"
 #include "flow/serialize.h"
 #include "flow/Trace.h"
 
@@ -188,7 +190,7 @@ Future<Void> writeFrame(Reference<IConnection> connection, std::string frame) {
 	while (true) {
 		int written = connection->write(&buffer);
 		if (buffer.bytes_unsent() <= 0) {
-			co_return Void();
+			co_return;
 		}
 		co_await connection->onWritable();
 	}
@@ -205,14 +207,14 @@ Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort
 		                         reinterpret_cast<uint8_t*>(const_cast<char*>(buffer.data())) + buffer.size());
 		if (n <= 0) {
 			TraceEvent("WsBridgeClosed", id).detail("Phase", "Handshake").detail("Sent", sent).detail("Received", received);
-			return Void();
+			co_return;
 		}
 		buffer.resize(buffer.size() - 4096 + n);
 		auto end = findHeadEnd(buffer);
 		if (end == std::string::npos) {
 			if (buffer.size() > (64 << 10)) {
 				TraceEvent(SevWarnAlways, "WsBridgeNoUpgrade", id).detail("Bytes", buffer.size());
-				return Void();
+				co_return;
 			}
 			continue;
 		}
@@ -221,7 +223,7 @@ Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort
 		auto keyAt = head.find("Sec-WebSocket-Key:");
 		if (keyAt == std::string::npos) {
 			TraceEvent(SevWarnAlways, "WsBridgeNoKey", id);
-			return Void();
+			co_return;
 		}
 		size_t keyStart = head.find(':', keyAt) + 2;
 		size_t keyEnd = head.find("\r\n", keyStart);
@@ -235,7 +237,7 @@ Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort
 		TraceEvent("WsBridgeOpen", id).detail("Peer", connection->getPeerAddress().toString()).detail("UdpPort", udpPort);
 	}
 
-	Reference<IUDPSocket> udp = co_await INetworkConnections::net()->createUDPSocket(NetworkAddress("127.0.0.1", udpPort));
+	Reference<IUDPSocket> udp = co_await INetworkConnections::net()->createUDPSocket(NetworkAddress(IPAddress(STANDARD_NETWORK_LIST_PORT == 0 ? 0x7F000001 : 0x7F000001), udpPort, false, false));
 	uint8_t dgram[65536];
 
 	// Both directions at once: the browser's frames to the authority, the authority's datagrams back.
@@ -244,7 +246,7 @@ Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort
 			co_await connection->onReadable();
 			int n = connection->read(dgram, dgram + sizeof(dgram));
 			if (n <= 0) {
-				co_return Void();
+				co_return;
 			}
 			std::string chunk(reinterpret_cast<const char*>(dgram), n);
 			buffer += chunk;
@@ -253,14 +255,14 @@ Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort
 				buffer.erase(0, consumed);
 				consumed = 0;
 				if (frame.opcode == OP_CLOSE) {
-					co_return Void();
+					co_return;
 				}
 				if (frame.opcode == OP_PING) {
 					co_await writeFrame(connection, encodeFrame(OP_PONG, frame.payload.data(), frame.payload.size()));
 					continue;
 				}
 				co_await udp->sendTo(frame.payload.data(), frame.payload.data() + frame.payload.size(),
-				                     NetworkAddress("127.0.0.1", udpPort));
+				                     NetworkAddress(IPAddress(STANDARD_NETWORK_LIST_PORT == 0 ? 0x7F000001 : 0x7F000001), udpPort, false, false));
 				sent += frame.payload.size();
 			}
 			if (consumed > 0) {
@@ -274,7 +276,7 @@ Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort
 			NetworkAddress sender;
 			int n = co_await udp->receiveFrom(dgram, dgram + sizeof(dgram), &sender);
 			if (n <= 0) {
-				co_return Void();
+				co_return;
 			}
 			co_await writeFrame(connection, encodeFrame(OP_BIN, dgram, n));
 			received += n;
@@ -283,11 +285,11 @@ Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort
 
 	co_await waitForAll(std::vector<Future<Void>>{toAuthority, toBrowser});
 	TraceEvent("WsBridgeClosed", id).detail("Sent", sent).detail("Received", received);
-	co_return Void();
+	co_return;
 }
 
 Future<Void> serve(uint16_t wsPort, uint16_t udpPort) {
-	Reference<IListener> listener = INetworkConnections::net()->listen(NetworkAddress("0.0.0.0", wsPort));
+	Reference<IListener> listener = INetworkConnections::net()->listen(NetworkAddress(IPAddress(0), wsPort, false, false));
 	TraceEvent("WsBridgeListen").detail("WebSocketPort", wsPort).detail("UdpPort", udpPort);
 	UID id = deterministicRandom()->randomUniqueID();
 	while (true) {
