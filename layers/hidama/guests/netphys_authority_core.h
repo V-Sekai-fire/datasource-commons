@@ -83,6 +83,23 @@ static inline int rf_commit(int op, uint32_t player, uint32_t zone, uint32_t gid
 		mode = MODE_RELEASE; /* no staged writes */
 	} else {
 		authkey(clock, TAG_CLOCK, zone, gid);
+		if (op == OP_GRAB) {
+			/* Takeover-monotone (Hlc.recv): a claim may seize a cube last stamped by a different
+			   holder whose clock ran ahead of ours. Adopt that stored clock as our floor so the new
+			   stamp strictly exceeds it; otherwise a newest-tick-wins receiver could drop the real
+			   newer update. g_hlc++ alone is monotone only within one node, not across holders.
+			   (Mask/shift only: rv64i has no mul/div.) */
+			uint8_t prev[8];
+			if (prim_get(clock, 9, prev, 8) == 8) {
+				uint64_t stored = 0;
+				for (int i = 0; i < 8; i++) {
+					stored = (stored << 8) | prev[i];
+				}
+				if (stored >= g_hlc) {
+					g_hlc = stored;
+				}
+			}
+		}
 		g_hlc++;
 		for (int i = 0; i < 8; i++)
 			hlc[i] = (uint8_t)(g_hlc >> (56 - (i << 3)));
@@ -98,8 +115,10 @@ static inline int rf_commit(int op, uint32_t player, uint32_t zone, uint32_t gid
    conflict>0 is deliberately NOT a pass condition: in the deterministic Sim2 scheduler an instance may
    never race a shared cube (its local conflict==0) and that is expected, not a failure. OCC conflict>0
    under contention is proven by the native mock (injected concurrency), not required of every sim
-   instance. HLC-monotonic and holder-only-release hold by construction + referee: g_hlc only ever
-   increments, and release is MODE_RELEASE which the referee allows only when holder==writer. */
+   instance. HLC-monotonic holds within a node because g_hlc only ever increments, and across holders
+   because a claim first adopts the cube's stored clock as its floor (Hlc.recv, above) so its stamp
+   exceeds the prior holder's. Holder-only-release holds because release is MODE_RELEASE, which the
+   referee allows only when holder==writer. */
 static int netphys_run(netphys_tally* t) {
 	t->committed = t->denied = t->conflict = t->grabs = t->keeps = t->releases = t->forks = 0;
 	uint32_t s = 0x9e3779b9u;
