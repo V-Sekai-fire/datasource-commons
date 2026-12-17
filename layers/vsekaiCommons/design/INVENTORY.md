@@ -60,6 +60,7 @@ more islands over more FoundationDB roles. This is a design with one measured da
 - [x] The commit-latency floor is neither a knob nor a scaling axis; no configuration reduces a single durable commit below a few milliseconds on a replicated cluster. `[verified]`
 - [x] The hardware is a Ryzen 7 3800X, with AVX2 as the ceiling and no AVX-512; the build targets `-march=x86-64 -mavx`, free of FMA, so floating point stays bit-identical across machines for the determinism gate. `[verified]`
 - [x] Gate tooling exists (`run_fdb_gate.sh` and `run_fdb_cluster.sh`), and the pre-FDB baseline gate passed in this environment. `[verified]`
+- [ ] Unship features in datasource-foundationdb-layers for lift.
 
 ## Known unknowns
 
