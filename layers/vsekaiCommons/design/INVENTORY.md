@@ -93,10 +93,13 @@ green, the world's fabric written to FDB as stock-readable rows). The groundwork
   `("tidepool","sim",owner,gid)` handoff row, with three planted controls (`SIM_ROW_RZ3_PASS`).
 - **Transport** — the fz QUIC/WebTransport stack's crypto is aligned to OpenSSL (FDB's own library), gated
   deterministic under the simulator (`628bee4017`); the tidepool WebTransport wiring is still open (below).
+- **Unshipped for the lift** — the dead prow-union path in the FDB layer (`4a2df3f1d8`), the lifted
+  `layers/use` (the cua desktop SDK) and `layers/hidama` subrepos (`6172073f94`; their content lives upstream
+  at `V-Sekai-fire/interactor-cua-driver` and `V-Sekai-fire/hidama-netphysd`), and the transitional ws-to-UDP
+  browser-gate scaffold (`serve.py`/`browser_gate.py`/`run_gates.sh`/`run_fdb_gate.sh`, `d030cb49b8`).
 
 ## Open backlog
 
-- [ ] Unship features in `datasource-foundationdb-layers` for lift. `[design]`
 - [ ] **Sub-island stage, RZ.3 — handoff.** A player's authority migrates across copies as its key crosses a
   range boundary, while its session and outbound port stay pinned to its connect copy (the session/authority
   split + input queue). The sim-row codec has landed (Settled); a bot-specific server path is blocklisted, so
@@ -106,10 +109,11 @@ green, the world's fabric written to FDB as stock-readable rows). The groundwork
   player's per-tick mutations against the ~1,000–1,200/commit budget. → the critical-path next step. `[design]`
 - [ ] The process model past instanceable copies, and when `tidecaller/` and `vsekaiCommons/` drain to empty.
   **Blocked on the process-model decision** (where the composition root lives once copies instance). `[design]`
-- [ ] **The second port: client-facing HTTP/3 (QUIC)/WebTransport**, replacing the raw-UDP + ws-to-UDP bridge.
-  The fz QUIC crypto is aligned to OpenSSL and gated (Settled); **remaining**: the tidepool WebTransport wiring
-  — server connection demultiplexer, the reliable/unreliable datagram lanes, the browser and bot clients, then
-  cut over from UDP. A later phase out of the current authority work. `[design]`
+- [ ] **The second port: client-facing HTTP/3 (QUIC)/WebTransport.** Raw UDP is the only transport now — the
+  ws-to-UDP bridge was unshipped (Settled), so the browser has no transport until this port lands. The fz QUIC
+  crypto is aligned to OpenSSL and gated (Settled); **remaining**: the tidepool WebTransport wiring — server
+  connection demultiplexer, the reliable/unreliable datagram lanes, and the browser (`web/app.js`, still
+  speaking WebSocket) and bot clients. A later phase out of the current authority work. `[design]`
 - [ ] **The recovery freeze is masked, demonstrated.** The client dead-reckons from the packet `vel`/`accel`
   across the ~3–4 s transaction-system recovery, so a player sees motion rather than a hard freeze, and the
   server reconciles on resume. **Blocked on a client-prediction build** (the browser avatar does not dead-
