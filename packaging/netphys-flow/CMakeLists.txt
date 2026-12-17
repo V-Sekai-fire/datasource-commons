@@ -12,11 +12,19 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(FdbRuntime CONFIG REQUIRED)
 
+# A -D flag names either root; the dev shells export them as environment variables, so a bare cmake in
+# the tree configures too.
 if(NOT NETPHYS_INCLUDE_ROOT)
-  message(FATAL_ERROR "set NETPHYS_INCLUDE_ROOT to the tree root that holds fdbserver/netphys")
+  set(NETPHYS_INCLUDE_ROOT "$ENV{NETPHYS_INCLUDE_ROOT}")
 endif()
 if(NOT NETPHYS_FZ_ROOT)
-  message(FATAL_ERROR "set NETPHYS_FZ_ROOT to the tree's contrib/fz")
+  set(NETPHYS_FZ_ROOT "$ENV{NETPHYS_FZ_ROOT}")
+endif()
+if(NOT NETPHYS_INCLUDE_ROOT)
+  message(FATAL_ERROR "set NETPHYS_INCLUDE_ROOT, or its environment variable, to the tree root that holds fdbserver/netphys")
+endif()
+if(NOT NETPHYS_FZ_ROOT)
+  message(FATAL_ERROR "set NETPHYS_FZ_ROOT, or its environment variable, to the tree's contrib/fz")
 endif()
 
 # The space's WebTransport edge, compiled from the tree: fz, whose CMake stands alone, and the two translation

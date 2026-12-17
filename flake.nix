@@ -977,6 +977,52 @@ EOF
         );
       };
 
+      # nix develop .#netphys-flow — iterate on packaging/netphys-flow, the standalone project another
+      # repository builds against .#fdb-runtime. It configures the same way CI does, with the include root,
+      # the fz root and the two nixpkgs OpenSSL outputs already set, so `cmake`/`ninja` here reproduce the
+      # .#netphysd-flow build without restating its flags.
+      netphysFlowShell = pkgs.mkShell {
+        name = "fdb-netphys-flow";
+        inputsFrom = [ fdbRuntime ];
+        NETPHYS_INCLUDE_ROOT = toString ./.;
+        # The .#fdb-runtime the programs link, so CMAKE_PREFIX_PATH is a variable and not a store path
+        # the dev has to look up.
+        FDB_RUNTIME_PREFIX = fdbRuntime;
+        NETPHYS_FZ_ROOT = "${contrib/fz}";
+        NETPHYS_FLOW_OPENSSL_FLAGS = toString [
+          "-DOPENSSL_ROOT_DIR=${pkgs.openssl.dev}"
+          "-DOPENSSL_INCLUDE_DIR=${pkgs.openssl.dev}/include"
+          "-DOPENSSL_CRYPTO_LIBRARY=${pkgs.lib.getLib pkgs.openssl}/lib/libcrypto.so"
+          "-DOPENSSL_SSL_LIBRARY=${pkgs.lib.getLib pkgs.openssl}/lib/libssl.so"
+        ];
+        shellHook = ''
+          # The flake's ./., a frozen source snapshot, is the right root for a build of the flake itself
+          # and the wrong one for iterating: a dev in the checkout wants the files they are editing. Point
+          # both roots at the checkout when the shell was started inside one.
+          if [ -d packaging/netphys-flow ] && [ -d contrib/fz ]; then
+            export NETPHYS_INCLUDE_ROOT="$PWD"
+            export NETPHYS_FZ_ROOT="$PWD/contrib/fz"
+          fi
+          echo "NETPHYS_INCLUDE_ROOT=$NETPHYS_INCLUDE_ROOT"
+          echo "NETPHYS_FZ_ROOT=$NETPHYS_FZ_ROOT"
+          cat <<'FLOW'
+          ── netphys-flow dev shell ─────────────────────────────────────────────────────
+          The standalone netphysd: packaging/netphys-flow, configured the way another repo
+          configures it — find_package(FdbRuntime), no fdbserver.
+
+            cmake -G Ninja -B build-flow -S packaging/netphys-flow \
+              -DCMAKE_PREFIX_PATH="$FDB_RUNTIME_PREFIX" $NETPHYS_FLOW_OPENSSL_FLAGS
+            ninja -C build-flow
+
+          $NETPHYS_INCLUDE_ROOT and $NETPHYS_FZ_ROOT are already exported, so a bare
+          `cmake -B build-flow -S packaging/netphys-flow` finds both, and $FDB_RUNTIME_PREFIX
+          names the .#fdb-runtime they link. For the ASan twin, point it at .#fdb-runtime-asan's
+          store path instead: fdb::client then carries AddressSanitizer to these programs.
+          ───────────────────────────────────────────────────────────────────────────────
+          FLOW
+        '';
+      };
+
       # Fast incremental dev loop. Same toolchain and inputs as `fdb` (inputsFrom pulls in its
       # stdenv gcc-16, cmake/ninja/pkg-config/git/which/dotnet-sdk_9/python-with-jinja2, and
       # openssl/lz4/zlib/jemalloc with their NIX_CFLAGS_COMPILE), so a `ninja` build in the shell
@@ -1032,6 +1078,11 @@ EOF
                libfdb_c instead:  ninja -C build lib/libfdb_c.so
 
           build/ persists across shells, branches and rebases, so only touched TUs rebuild.
+
+          netphysd and the proofs under fdbserver/netphys/tools are EXCLUDE_FROM_ALL targets of the
+          same build/, so name them:  ninja -C build netphysd   |   ninja -C build resident_proof
+          The STANDALONE netphysd (packaging/netphys-flow, against .#fdb-runtime) has its own shell:
+          nix develop .#netphys-flow
 
           Dep sources: step 1 fetches boost/fmt/msgpack/toml11 (the exact pinned versions) over
           the network. For an offline/store-backed configure, run `fdb-use-local-deps` FIRST — it
@@ -1121,6 +1172,7 @@ EOF
         format = formatShell;
         tidy = tidyShell;
         morton-lean = mortonLeanShell;
+        netphys-flow = netphysFlowShell;
       };
 
       # hidamaPaths as paths relative to the root, for .github/scripts/check_library_leaves_out_hidama.py.

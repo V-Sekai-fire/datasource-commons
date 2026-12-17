@@ -47,6 +47,47 @@ the sandbox). The dev shell exposes the same pins as `$BOOST_TARBALL`, `$FMT_TAR
   derivation's `postPatch`. It edits tracked cmake files — revert with
   `git checkout cmake/ CMakeLists.txt`.
 
+## The netphysd loop
+
+`netphysd` and the proofs under `fdbserver/netphys/tools/` are ninja targets of the same `build/`
+tree, and both are `EXCLUDE_FROM_ALL`, so name them:
+
+```sh
+nix develop
+cmake -G Ninja -B build -S . $FDB_CMAKE_FLAGS      # once, as above
+ninja -C build netphysd                            # the sidecar
+ninja -C build resident_proof silent_island_proof  # a proof
+```
+
+`fdbserver/netphys/run_local.sh` brings the sidecar up against a fresh local single-node cluster and
+takes its binaries from this `build/` (`BUILD=` overrides the path).
+
+The **standalone** netphysd — the project another repository builds against `.#fdb-runtime`, and the
+one `.github/workflows/netphys-flow.yml` builds — configures a different project, so it has its own
+shell:
+
+```sh
+nix develop .#netphys-flow
+cmake -G Ninja -B build-flow -S packaging/netphys-flow \
+  -DCMAKE_PREFIX_PATH="$FDB_RUNTIME_PREFIX" $NETPHYS_FLOW_OPENSSL_FLAGS
+ninja -C build-flow && ./build-flow/netphys_flow_proof
+```
+
+The shell exports `$NETPHYS_INCLUDE_ROOT`, `$NETPHYS_FZ_ROOT` and `$FDB_RUNTIME_PREFIX`, and points
+the first two at the checkout when you start it inside the repo. Both `packaging/netphys-flow` and
+its `sim/` twin read those two from the environment when no `-D` flag names them, so a bare
+`cmake -B build-flow -S packaging/netphys-flow` configures too.
+
+## The other shells
+
+| Shell | What it is for |
+|---|---|
+| `nix develop` | the fdbserver and libfdb_c loop above |
+| `nix develop .#netphys-flow` | the standalone netphysd against `.#fdb-runtime` |
+| `nix develop .#format` | `prek run --all-files`, with the clang-format 19 `format.yml` uses |
+| `nix develop .#tidy` | clang-tidy 21 over the compile database `tidy.yml` builds |
+| `nix develop .#morton-lean` | regenerate the committed Morton C from `layers/morton/lean` |
+
 ## Dev shell vs. the gate — keep them separate
 
 | | Use | Command |
