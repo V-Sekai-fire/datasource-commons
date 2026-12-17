@@ -189,7 +189,7 @@ and the client renders it.
 | Guests       | Game-logic guests are **Lean4 MicroC** (proved in Lean, emitted to C, no Lean runtime); the physics guest is **AVBD** (`interactor-avbd-guest`, rv64gc) for interactability — grab/drag, holds, meshing-pen manipulation. The authoritative guest machine is **rv64imac**. |
 | Artifacts    | Every guest ELF the system runs is a **pinned GitHub release** of its source repo, consumed sha-checked — the drive travels, so the release is the durable artifact.                                                                                                       |
 | Build        | The client library builds from the nix flake (`.#libfdb_c`); `fdbserver` builds with cmake/ninja in the nix devShell. Both are long gcc-16 compiles, run as systemd oneshots.                                                                                              |
-| Content edge | OCI/ORAS artifacts of casync chunks (`FdbChunkStore`), served over HTTP/3. A content edge and a cheap-VPS run are backlog, confirmed at the point of use.                                                                                                                   |
+| Content edge | OCI/ORAS artifacts of casync chunks (`FdbChunkStore`), served over HTTP/3. A content edge and a cheap-VPS run are backlog, confirmed at the point of use.                                                                                                                  |
 | Desk         | Work lands in the monorepo root tree, never inside `engine/` (read-only vendored Godot). Nothing the work needs lives only off the travelling `/mnt/fire` drive.                                                                                                           |
 
 The monorepo is full-stack: `engine/` (Godot 4.8, read-only), `client/`, `guests/{avbd,lean}`,
@@ -354,14 +354,14 @@ still passes and, where it touches the simulator, is BUGGIFY-green.
   the web-novel to light-novel to manga to anime ladder: free origination, a measured demand signal, then each
   bigger production tier gated on the demand the prior tier proved. The ladder, tier by tier:
 
-  | Tier | What it is here |
-  |---|---|
-  | **Origination** (free) | SCULPT → COMMIT → SAVE AND SHARE: anyone publishes a content artifact for free (§2.3). |
-  | **Demand signal** | the **Like** (§2.5) — give-only, positive-only appreciation — surfaced through the feed and density map; the measure of what is wanted. |
-  | **Curated release** (paid) | a well-Liked build earns a higher-fidelity production pass, sold as an update-release drop. |
-  | **Adaptation** | others build on and remix the artifact — casync dedup makes derivation cheap (§2.3). |
-  | **The featured event** | the most-Liked, demand-validated creations graduate into **the party** (§2.4), the world-wide live event. |
-  | **Merch** | physical figures and kits of popular avatars and builds. |
+  | Tier                       | What it is here                                                                                                                         |
+  | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+  | **Origination** (free)     | SCULPT → COMMIT → SAVE AND SHARE: anyone publishes a content artifact for free (§2.3).                                                  |
+  | **Demand signal**          | the **Like** (§2.5) — give-only, positive-only appreciation — surfaced through the feed and density map; the measure of what is wanted. |
+  | **Curated release** (paid) | a well-Liked build earns a higher-fidelity production pass, sold as an update-release drop.                                             |
+  | **Adaptation**             | others build on and remix the artifact — casync dedup makes derivation cheap (§2.3).                                                    |
+  | **The featured event**     | the most-Liked, demand-validated creations graduate into **the party** (§2.4), the world-wide live event.                               |
+  | **Merch**                  | physical figures and kits of popular avatars and builds.                                                                                |
 
   Each tier is gated on demand, the way the §6 slice plan is gated on the gate. A creation climbs only as far
   as the Likes carry it, so production spend always trails proven want. The recurring curated-release layer is
