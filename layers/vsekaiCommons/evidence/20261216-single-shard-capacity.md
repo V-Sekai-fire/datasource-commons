@@ -7,6 +7,12 @@ for the one-shared-world authority: client-measured commit-latency percentiles, 
 the first resource to saturate, the per-tick mutation-volume ceiling, and the recovery stall — all gathered
 with `tide_mako`, the tidepool-fabric load client, against the `ssd-rocksdb-v1` quorum.
 
+**Scope note (metric).** The benchmark ramp is a **concurrent-player count** held under the pass-marks at
+20 ticks/s (see `INVENTORY.md` → Definitions), run with the tide client. Everything here is a **write-pipeline
+input** to that ramp: `commits/s` is the transaction rate, and `mutations/s` is the challenge's
+**entity-updates/s** (= batch × commits/s). The commit-latency percentiles feed the tick-jitter and
+input-latency pass-marks. These bound where the player count caps; they are not the score.
+
 ## Inventory items resolved
 
 - The 99th / 99.9th-percentile commit latency beyond one lightly loaded island.
