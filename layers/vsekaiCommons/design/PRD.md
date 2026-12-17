@@ -341,8 +341,21 @@ The Phase 1 slice plan lands the draw first: the migratable tick kernel (done), 
 seen-by-everyone, save-and-share, social co-presence, the per-entity-cost lever, the full ECALL ABI
 (`StoreTuple`, with `getRange` / `clear` on tuple keys), then the rest of the garrison loop and VR as a mode,
 then an optional native launcher. Alongside them run the CUA play-through bot (with its planted control), the
-flat and web client, and the telemetry and dot-map recorder. Each item lands only when the CUA play-through
-still passes and, where it touches the simulator, is BUGGIFY-green.
+web client, and the telemetry and dot-map recorder. Each item lands only when the CUA play-through still
+passes and, where it touches the simulator, is BUGGIFY-green.
+
+### The client path
+
+**The web client is the client.** The one being morphed onto the Commons layer is `game/web/app.js`, the
+zero-install front door: it connects, joins the world, and draws what the authority sends. Every item in the
+slice plan is judged by what that client can do, because it is what a player reaches without an install.
+
+**The native client is paused.** No work on a Godot or desktop-native client while the web client is the
+path: no native renderer, no native input, no native launcher. The optional native launcher stays last in the
+plan, and VR is a mode of the same codebase, not a second client to build now.
+
+The two clients share the authority and the wire, never the renderer. A feature that needs a native
+capability waits for the web client to prove the feature first.
 
 ## 8. Positioning and sustainability
 
