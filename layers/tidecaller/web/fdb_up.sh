@@ -11,21 +11,25 @@
 # The cluster is three coordinators (minimum consensus). FDB is crash-fault-tolerant, not Byzantine, so
 # three is the smallest coordination quorum that tolerates one crash (2f+1 with f=1 = 3) and exercises the
 # strict-serializability claim against a real resolver/coordinator quorum rather than a degenerate single
-# process. FDB_PROCS sets the total fdbserver process count (default 3, the three coordinators alone); set it
-# higher to give triple redundancy spare capacity, so losing one process re-replicates and auto-recovers
-# rather than stalling (a 3-process triple cluster cannot place 3 replicas after a loss, by design).
+# process. The coordinator quorum (3) is separate from the triple replication factor (3 copies), which is in
+# turn separate from the process count: a count that only equals the factor is healthy but cannot heal. With
+# exactly 3 processes a triple cluster places its 3 replicas across the 3 and is healthy, but after one loss
+# has only 2 homes for 3 replicas, so it cannot re-replicate and stalls degraded until the process returns.
+# FDB_PROCS is the total fdbserver process count; the default 4 is 3 coordinators + 1 spare, the smallest that
+# re-replicates and auto-recovers one loss. 3 is allowed (a lean correctness gate) but cannot self-heal.
 #
 # Usage:  fdb_up.sh [work-dir]            (default /tmp/tidepool-gate/fdb)
 #   FDBSERVER / FDBCLI may override the binaries; by default they are resolved from the flake.
 #   FDB_PORT overrides the base coordinator port (default 4689); processes take it and the next ones.
-#   FDB_PROCS sets the total process count (default 3; the first three are always the coordinators).
+#   FDB_PROCS sets the total process count (default 4 = 3 coordinators + 1 spare; the first three are the
+#   coordinators). The floor is 3 (healthy but cannot self-heal a loss); >= 4 re-replicates after a loss.
 set -u -o pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"            # layers/tidecaller/web
 REPO="$(cd "$HERE/../../.." && pwd)"             # repo root
 WORK="${1:-/tmp/tidepool-gate/fdb}"
 PORT="${FDB_PORT:-4689}"
-PROCS="${FDB_PROCS:-3}"
+PROCS="${FDB_PROCS:-4}" # 3 coordinators + 1 spare: the smallest triple cluster that re-replicates one loss
 [ "$PROCS" -ge 3 ] || { echo "FDB_UP_FAIL (FDB_PROCS must be >= 3 for triple + three coordinators)"; exit 1; }
 CF="$WORK/fdb.cluster"
 
