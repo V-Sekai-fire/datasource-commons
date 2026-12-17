@@ -41,6 +41,10 @@ public:
 	// blocks.
 	void set_prow(uint32_t id, const uint8_t* row40);
 	void clear_prow(uint32_t id);
+	// The fabric entity row (("tidepool","ent",owner,gid) -> the stock-readable EntityPacket attributes, encoded
+	// by fabric.hpp): one key an entity, overwritten each tick, so a stock reader sees the current world.
+	void set_ent(uint32_t owner, uint32_t gid, const std::string& value);
+	void clear_ent(uint32_t owner, uint32_t gid);
 	void set_name(uint32_t id, const std::string& name);
 	void clear_name(uint32_t id);
 	void set_tick(const uint8_t* row, size_t n);
