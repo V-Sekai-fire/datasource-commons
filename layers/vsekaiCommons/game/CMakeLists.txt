@@ -22,6 +22,15 @@ install(TARGETS tidepool_server RUNTIME DESTINATION bin)
 install(DIRECTORY web data DESTINATION share/tidepool-fire)
 install(FILES terrain.txt DESTINATION share/tidepool-fire)
 
+# The browser's line: WebSocket in, UDP out. The authority is a UDP server whose rows are in FoundationDB
+# and a browser cannot speak UDP, so this terminates WebSocket on one TCP port through Flow's own listener
+# and connections, and forwards the frame stream to the authority's first port untouched.
+add_executable(ws_bridge web/ws_bridge.cpp)
+target_compile_features(ws_bridge PRIVATE cxx_std_20)
+target_compile_options(ws_bridge PRIVATE -O2)
+target_link_libraries(ws_bridge PRIVATE fdb::client)
+install(TARGETS ws_bridge RUNTIME DESTINATION bin)
+
 # RZ.0 gate: the canonical fabric codec (fabric.hpp) round-tripped against the golden vectors
 # and the Hlc.lean guards, with planted controls. Links fdb::client only for the Tuple layer.
 add_executable(fabric_test server/fabric_test.cpp)
