@@ -276,6 +276,7 @@ include(CompileBoost)
 include(GetFmt)
 include(GetMsgpack)
 add_subdirectory(contrib)
+add_subdirectory(contrib/fz)  # fz WebTransport/QUIC libs for the netphys workloads
 add_subdirectory(flow)
 add_subdirectory(fdbrpc)
 add_subdirectory(fdbctl)
@@ -297,6 +298,14 @@ if(WITH_PYTHON AND WITH_C_BINDING)
                                        # x-compiling.
     add_subdirectory(bindings)
   endif()
+endif()
+# Plan I: the libnetphys layer + the netphysd sealed sidecar. Additive -- fdbserver.cpp is untouched;
+# the gate meets libnetphys only via workloads/CMakeLists.txt. After bindings so fdb_c exists; after
+# contrib/fz so fz_ca/fz_quic exist. libnetphys (static) is in the default build; netphysd is
+# EXCLUDE_FROM_ALL so it never perturbs the fdbserver gate.
+# The libfdb_c build leaves this directory out of its source (flake.nix), so its absence is not an error.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/fdbserver/netphys")
+  add_subdirectory(fdbserver/netphys)
 endif()
 if(WITH_DOCUMENTATION)
   add_subdirectory(documentation)

@@ -1,0 +1,327 @@
+name: netphys
+
+# Builds the netphysd sidecar and runs every netphys gate that needs no live FoundationDB, on each PR,
+# merge-queue entry, push to main and manual dispatch. The v-sekai-fire Cachix cache (cachix-action) keeps
+# the store paths built here, so a run whose sources match an earlier run substitutes them instead of
+# rebuilding, and a build pushes its outputs back for the next run (reads work without a token; pushes need
+# CACHIX_AUTH_TOKEN, absent on fork PRs).
+
+on:
+  pull_request:
+    branches:
+      - main
+  merge_group:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+# One group per workflow, keyed by pull request when there is one and by commit SHA
+# otherwise: a PR that updates cancels the previous run of every workflow at once (the
+# group is stable across the PR's pushes), while a push to main or a merge-queue run of
+# a commit the PR checks already evaluated joins that commit's group instead of repeating
+# the suite for a known commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  netphysd-seal:
+    name: netphysd-seal
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 150
+    steps:
+      - name: Checkout code
+        uses: V-Sekai-fire/gha-actions/checkout@e2d2ec7deee83dc986478cf9eb8daf25df1731a9 # v5.0.1
+
+      - name: Install Nix
+        uses: V-Sekai-fire/gha-actions/install-nix-action@08843801a4d78f43ef7476cfc89e2b7798322595 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: V-Sekai-fire/gha-actions/cachix-action@23fbb69bfc99d300ae5d836258f50a5b6310bce1 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      # Second cache level: the Nix store itself, in GHA's cache, keyed by the lock file. Nix store paths
+      # are content-addressed by their inputs, so a prefix restore can only serve paths that still match
+      # their hash -- a stale entry is never substituted, it is simply not found. Cachix stays the first
+      # level (the shared, warmable cache); this level keeps a PR from re-downloading the world when
+      # Cachix misses or its token is absent.
+      - name: Cache the Nix store
+        uses: V-Sekai-fire/gha-actions/cache@42aa96095d696bff0ca6d65475025aadf7a730e9 # v4.2.3
+        with:
+          path: /nix
+          key: nixstore-${{ runner.os }}-${{ hashFiles('flake.lock') }}
+          restore-keys: |
+            nixstore-${{ runner.os }}-
+
+      # The repository carries only the fork's overlay; Apple's tree is fetched by the flake. The seal
+      # gate appends a byte to flow/Error.cpp as its planted control, so lay the composed source over
+      # the checkout first, as the tidy job does.
+      - name: Lay the composed source over the checkout
+        run: |
+          SRC=$(nix build --no-link --print-out-paths .#libfdb_c.src)
+          cp -a "$SRC"/. .
+          chmod -R u+w .
+
+      # A PR that touches only hidama code must not rebuild libfdb_c or the Flow runtime. In a scratch
+      # worktree, a byte appended to every hidama file must keep the derivation paths of .#libfdb_c,
+      # .#fdb-runtime and .#fdb-runtime-asan and move those of .#fdbserver and .#netphysd. Its planted
+      # control, a byte appended to flow/Error.cpp, must move all three. It evaluates and builds nothing.
+      - name: libfdb_c and the Flow runtime do not depend on hidama sources
+        run: python3 .github/scripts/check_library_leaves_out_hidama.py
+
+      - name: Build .#netphysd
+        run: nix build --print-build-logs '.#netphysd' -o result-netphysd
+
+      - name: Every library netphysd needs resolves
+        run: |
+          readelf -d result-netphysd/bin/netphysd | grep -E 'NEEDED|RUNPATH'
+          # libm and the loader are glibc's split of the libc family, not new dependencies. OpenSSL is
+          # fz's QUIC crypto: the same library FoundationDB links, so the seal still names nothing new.
+          allowed='libfdb_c.so libssl.so.3 libcrypto.so.3 libc.so.6 libm.so.6 ld-linux-x86-64.so.2'
+          readelf -d result-netphysd/bin/netphysd | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' > needed.txt
+          unexpected=$(grep -vxF -f <(printf '%s\n' $allowed) needed.txt || true)
+          if [ -n "$unexpected" ]; then echo "unexpected NEEDED entries:" $unexpected; exit 1; fi
+          LD_TRACE_LOADED_OBJECTS=1 result-netphysd/bin/netphysd | tee libraries.txt
+          if grep -q 'not found' libraries.txt; then exit 1; fi
+
+      - name: netphysd starts, serves and exits without a cluster
+        run: |
+          state="$RUNNER_TEMP/netphysd"
+          mkdir -p "$state"
+          head -c 32 /dev/urandom | base64 -w0 > "$state/ca-seed.b64"
+          NETPHYSD_RUN_SECONDS=3 NETPHYSD_CLUSTER_FILE="$state/absent.cluster" \
+            NETPHYSD_CERT_DIR="$state" NETPHYSD_CA_SEED_FILE="$state/ca-seed.b64" \
+            timeout 60 result-netphysd/bin/netphysd 2>&1 | tee netphysd.log
+          grep -q 'serving WebTransport' netphysd.log
+
+      - name: netphysd takes its node id from NETPHYSD_MACHINE_ID
+        run: |
+          state="$RUNNER_TEMP/netphysd-machine-id"
+          mkdir -p "$state"
+          head -c 32 /dev/urandom | base64 -w0 > "$state/ca-seed.b64"
+          run_netphysd() {
+            NETPHYSD_RUN_SECONDS=3 NETPHYSD_CLUSTER_FILE="$state/absent.cluster" \
+              NETPHYSD_CERT_DIR="$state" NETPHYSD_CA_SEED_FILE="$state/ca-seed.b64" \
+              timeout 60 result-netphysd/bin/netphysd "$@" 2>&1
+          }
+          # With a machine id and no node id, the node id comes from the machine id.
+          env NETPHYSD_LEASE=1 NETPHYSD_MACHINE_ID=ci-runner "$(command -v bash)" -c \
+            "$(declare -f run_netphysd); state='$state'; run_netphysd" | tee machine-id.log || true
+          grep -q 'netphysd: node id [0-9]* from NETPHYSD_MACHINE_ID' machine-id.log
+          # Planted control: lease mode with neither variable must name the error and exit non-zero.
+          status=0
+          env NETPHYSD_LEASE=1 "$(command -v bash)" -c \
+            "$(declare -f run_netphysd); state='$state'; run_netphysd" > control.log 2>&1 || status=$?
+          cat control.log
+          if [ "$status" -eq 0 ]; then echo "control: lease mode without a node id exited 0"; exit 1; fi
+          grep -q 'netphysd: lease mode (NETPHYSD_LEASE=1) needs a node id' control.log
+
+      # seed links libfdb_c like netphysd, so it builds here, where libfdb_c is already in the store.
+      - name: Build the seeder (.#seed) and start it
+        run: |
+          nix build --print-build-logs '.#seed' -o result-seed
+          bash .github/scripts/check_binary_starts.sh result-seed/bin/seed
+
+  netphys-tools:
+    name: netphys-tools
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: V-Sekai-fire/gha-actions/checkout@e2d2ec7deee83dc986478cf9eb8daf25df1731a9 # v5.0.1
+
+      # Needs no Nix build, so it runs first and a missing inventory row fails the job in seconds.
+      - name: Key inventory lists every key netphys builds
+        run: |
+          python3 .github/scripts/check_netphys_key_inventory.py --self-test
+          python3 .github/scripts/check_netphys_key_inventory.py
+
+      - name: netphys sources name no hosting vendor
+        run: |
+          python3 .github/scripts/check_netphys_vendor_names.py --self-test
+          python3 .github/scripts/check_netphys_vendor_names.py
+
+      - name: Install Nix
+        uses: V-Sekai-fire/gha-actions/install-nix-action@08843801a4d78f43ef7476cfc89e2b7798322595 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: V-Sekai-fire/gha-actions/cachix-action@23fbb69bfc99d300ae5d836258f50a5b6310bce1 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      # Second cache level: the Nix store itself, in GHA's cache, keyed by the lock file. Nix store paths
+      # are content-addressed by their inputs, so a prefix restore can only serve paths that still match
+      # their hash -- a stale entry is never substituted, it is simply not found. Cachix stays the first
+      # level (the shared, warmable cache); this level keeps a PR from re-downloading the world when
+      # Cachix misses or its token is absent.
+      - name: Cache the Nix store
+        uses: V-Sekai-fire/gha-actions/cache@42aa96095d696bff0ca6d65475025aadf7a730e9 # v4.2.3
+        with:
+          path: /nix
+          key: nixstore-${{ runner.os }}-${{ hashFiles('flake.lock') }}
+          restore-keys: |
+            nixstore-${{ runner.os }}-
+
+      - name: Build the netphys tools (.#netphys-tools)
+        run: nix build --print-build-logs '.#netphys-tools' -o result-tools
+
+      - name: lease_differential
+        run: result-tools/bin/lease_differential
+
+      - name: merge_differential
+        run: result-tools/bin/merge_differential
+
+      - name: route_differential
+        run: result-tools/bin/route_differential
+
+      - name: proximity_differential
+        run: result-tools/bin/proximity_differential
+
+      - name: scene_rows_proof
+        run: result-tools/bin/scene_rows_proof
+
+      - name: silent_island_proof
+        run: result-tools/bin/silent_island_proof
+
+      - name: ghost_differential
+        run: result-tools/bin/ghost_differential
+
+      - name: throw_across_proof
+        run: result-tools/bin/throw_across_proof
+
+      - name: ghost_replay_proof
+        run: result-tools/bin/ghost_replay_proof
+
+      - name: predict_differential (the position predictor against Predict.lean's vectors)
+        run: result-tools/bin/predict_differential fdbserver/netphys/tools/predict_golden.csv
+
+      - name: store_tuple_differential (the store v1 tuple codec against the spec's corpus)
+        run: result-tools/bin/store_tuple_differential fdbserver/netphys/tools/store-tuple-v1.txt
+
+      - name: store_catalog_differential (the store v1 catalog against the spec's rows corpus)
+        run: result-tools/bin/store_catalog_differential fdbserver/netphys/tools/store-rows-v1.txt
+
+      - name: casync_programs_differential (the casync chunker and caibx against the spec's programs corpus)
+        run: result-tools/bin/casync_programs_differential fdbserver/netphys/tools/store-programs-v1.txt
+
+      - name: flowrv_differential corpus (FP ops and fflags/frm/fcsr access against the reference interpreter)
+        run: result-tools/bin/flowrv_differential corpus 20000
+
+      - name: flowrv_differential control (a planted loss of fflags must be caught)
+        run: result-tools/bin/flowrv_differential control 2000
+
+      - name: drive_spin_proof (a drive sleeps while its transaction is in flight, with a datagram queued)
+        run: result-tools/bin/drive_spin_proof
+
+      - name: server_gauges_proof (known ticks give the expected gauges; a granted node posts them byte for byte)
+        run: result-tools/bin/server_gauges_proof check
+
+      - name: server_gauges_proof control (a dropped step max is caught; a node with no grant sends nothing)
+        run: result-tools/bin/server_gauges_proof control
+
+      # .#seed links libfdb_c, so it builds in netphysd-seal beside netphysd. Here nothing needs libfdb_c: on a
+      # cache miss this job used to build it from scratch for 15-24 minutes.
+      - name: Build the bring-up client (.#netphys-wtclient) and start it
+        run: |
+          nix build --print-build-logs '.#netphys-wtclient' -o result-wtclient
+          bash .github/scripts/check_binary_starts.sh result-wtclient/bin/netphys_wtclient
+
+      - name: Build the load client (.#netphys-loadclient)
+        run: nix build --print-build-logs '.#netphys-loadclient' -o result-loadclient
+
+      - name: netphys_loadclient self-test (session count and pacing against a loopback stub)
+        timeout-minutes: 5
+        run: result-loadclient/bin/netphys_loadclient self-test
+
+      - name: Build the resident AVBD guest ELF (.#avbd-guest)
+        run: nix build --print-build-logs '.#avbd-guest' -o result-guest
+
+      - name: resident_proof determinism (double run, bit-identical per-tick digests)
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/cube.elf determinism
+
+      - name: flowrv_differential guest (the resident guest bit-identical to the reference interpreter)
+        timeout-minutes: 10
+        run: result-tools/bin/flowrv_differential guest result-guest/share/cube.elf
+
+      - name: flowrv_differential fenv (at most 1 host fenv call per 1000 guest instructions)
+        timeout-minutes: 10
+        run: result-tools/bin/flowrv_differential fenv result-guest/share/cube.elf
+
+      - name: resident_proof broadcast (a tick's frames come from memory and dead-reckon onto the island's path)
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/cube.elf broadcast
+
+      - name: resident_proof hold lease (a released or silent hold lets its cube fall)
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/cube.elf holdlease
+
+      - name: resident_proof release (a RELEASE hands back the controls with the hold)
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/cube.elf release
+
+      - name: resident_proof throw (a throw leaves the hand at the velocity its pushes carry)
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/cube.elf throw
+
+      # Runs even when a step above failed, so one run reports every resident gate.
+      - name: resident_proof holdsample (a thinned hand stream drives the cube along the every-tick path)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/cube.elf holdsample
+
+      - name: flowrv_kanren_differential gate (the resident guest as microKanren rules, bit-identical to FlowRV)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: result-tools/bin/flowrv_kanren_differential result-guest/share/cube.elf gate 300
+
+      - name: flowrv_kanren_differential control (a swapped branch and ADD-as-SUB in the rules must diverge)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: result-tools/bin/flowrv_kanren_differential result-guest/share/cube.elf control 300
+
+      - name: resident_proof holdfeed (netphysd feeds each push as a sample; a ghost replays it and takes over)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/cube.elf holdfeed
+
+      - name: resident_proof heldframes (a held cube's frames carry its hand's velocity, with no spike at a push)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/cube.elf heldframes
+
+      - name: resident_proof spin (a prop's frame carries its angular velocity)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/cube.elf spin
+
+      - name: resident_proof holdinsolver (a knock on a held cube decays over ticks; the cube follows the hand)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/cube.elf holdinsolver
+
+      # Last, and run even when a step above failed, so one run reports the feed's gate and the resident ones.
+      - name: space_feed_proof
+        if: ${{ !cancelled() }}
+        run: result-tools/bin/space_feed_proof fdbserver/netphys/tools/heartbeat_golden.csv

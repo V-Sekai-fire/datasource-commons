@@ -1,13 +1,35 @@
 name: clang-format
 
 on:
+  # The job reformats the whole tree, so run it when a C/C++ file or a .clang-format rule file
+  # changes; a PR touching neither cannot fail it and is skipped.
   pull_request:
     branches:
       - main
       - release-8.0
+    paths:
+      - '**/*.c'
+      - '**/*.cpp'
+      - '**/*.h'
+      - '**/*.hpp'
+      - '.clang-format'
+      - '**/.clang-format'
+      - '.pre-commit-config.yaml'
+      - 'flake.nix'
+      - 'flake.lock'
+      - '.github/workflows/format.yml'
 
 permissions:
   contents: read
+
+# One group per workflow, keyed by pull request when there is one and by commit SHA
+# otherwise: a PR that updates cancels the previous run of every workflow at once (the
+# group is stable across the PR's pushes), while a push to main or a merge-queue run of
+# a commit the PR checks already evaluated joins that commit's group instead of repeating
+# the suite for a known commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   clang-format:
@@ -15,22 +37,24 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        uses: V-Sekai-fire/gha-actions/checkout@e2d2ec7deee83dc986478cf9eb8daf25df1731a9 # v5.0.1
         with:
           # by default PR virtual "merge" commit is checked-out
           ref: ${{ github.event.pull_request.head.sha }}
 
-      - name: tool versions
-        run: |
-          sudo apt-get update
-          sudo apt-get install clang-format-19
+      - name: Install Nix
+        uses: V-Sekai-fire/gha-actions/install-nix-action@08843801a4d78f43ef7476cfc89e2b7798322595 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
 
+      - name: Cachix binary cache
+        uses: V-Sekai-fire/gha-actions/cachix-action@23fbb69bfc99d300ae5d836258f50a5b6310bce1 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      # The clang-format hook of the root .pre-commit-config.yaml, with prek and clang-format 19 from the
+      # flake. `.:` keeps the run to the root config; the vendored subrepos carry their own.
       - name: clang-format
-        # skip contrib dir, find all files named *.c/h/cpp/hpp,
-        # run clang-format 19.x on each file, in-place modifications
-        run: |
-          find . -name contrib -prune -or -type f \
-                 '(' -name \*.c -or -name \*.cpp -or -name \*.h -or -name \*.hpp ')' \
-                 -exec clang-format-19 -i '{}' \;
-
-          git diff --exit-code
+        run: nix develop .#format --command prek run --all-files --show-diff-on-failure .:clang-format

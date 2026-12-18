@@ -1,0 +1,109 @@
+level=[124 0] K=1 T=1 ms=0.109 pass=3/3 same_as_T1=yes
+level=[124 0] K=2 T=1 ms=0.105 pass=3/3 same_as_T1=yes
+level=[124 0] K=2 T=2 ms=0.088 pass=3/3 same_as_T1=yes
+level=[124 0] K=2 T=4 ms=0.163 pass=3/3 same_as_T1=yes
+level=[124 0] K=4 T=1 ms=0.105 pass=3/3 same_as_T1=yes
+level=[124 0] K=4 T=2 ms=0.109 pass=3/3 same_as_T1=yes
+level=[124 0] K=4 T=4 ms=0.098 pass=3/3 same_as_T1=yes
+level=[124 0] K=8 T=1 ms=0.111 pass=3/3 same_as_T1=yes
+level=[124 0] K=8 T=2 ms=0.099 pass=3/3 same_as_T1=yes
+level=[124 0] K=8 T=4 ms=0.107 pass=3/3 same_as_T1=yes
+level=[124 0] K=16 T=1 ms=0.116 pass=3/3 same_as_T1=yes
+level=[124 0] K=16 T=2 ms=0.101 pass=3/3 same_as_T1=yes
+level=[124 0] K=16 T=4 ms=0.271 pass=3/3 same_as_T1=yes
+level=[64 6] K=1 T=1 ms=0.277 pass=3/3 same_as_T1=yes
+level=[64 6] K=2 T=1 ms=0.289 pass=3/3 same_as_T1=yes
+level=[64 6] K=2 T=2 ms=0.290 pass=3/3 same_as_T1=yes
+level=[64 6] K=2 T=4 ms=0.326 pass=3/3 same_as_T1=yes
+level=[64 6] K=4 T=1 ms=0.320 pass=3/3 same_as_T1=yes
+level=[64 6] K=4 T=2 ms=0.267 pass=3/3 same_as_T1=yes
+level=[64 6] K=4 T=4 ms=0.297 pass=3/3 same_as_T1=yes
+level=[64 6] K=8 T=1 ms=0.350 pass=3/3 same_as_T1=yes
+level=[64 6] K=8 T=2 ms=0.287 pass=3/3 same_as_T1=yes
+level=[64 6] K=8 T=4 ms=0.303 pass=3/3 same_as_T1=yes
+level=[64 6] K=16 T=1 ms=0.381 pass=3/3 same_as_T1=yes
+level=[64 6] K=16 T=2 ms=0.316 pass=3/3 same_as_T1=yes
+level=[64 6] K=16 T=4 ms=0.363 pass=3/3 same_as_T1=yes
+level=[125 6] K=1 T=1 ms=0.597 pass=3/3 same_as_T1=yes
+level=[125 6] K=2 T=1 ms=0.625 pass=3/3 same_as_T1=yes
+level=[125 6] K=2 T=2 ms=0.620 pass=3/3 same_as_T1=yes
+level=[125 6] K=2 T=4 ms=0.671 pass=3/3 same_as_T1=yes
+level=[125 6] K=4 T=1 ms=0.674 pass=2/3 same_as_T1=yes
+level=[125 6] K=4 T=2 ms=0.552 pass=2/3 same_as_T1=yes
+level=[125 6] K=4 T=4 ms=0.647 pass=2/3 same_as_T1=yes
+level=[125 6] K=8 T=1 ms=0.754 pass=2/3 same_as_T1=yes
+level=[125 6] K=8 T=2 ms=0.629 pass=2/3 same_as_T1=yes
+level=[125 6] K=8 T=4 ms=0.646 pass=2/3 same_as_T1=yes
+level=[125 6] K=16 T=1 ms=0.824 pass=3/3 same_as_T1=yes
+level=[125 6] K=16 T=2 ms=0.752 pass=3/3 same_as_T1=yes
+level=[125 6] K=16 T=4 ms=0.694 pass=3/3 same_as_T1=yes
+level=[216 6] K=1 T=1 ms=1.108 pass=0/3 same_as_T1=yes
+level=[216 6] K=2 T=1 ms=1.160 pass=0/3 same_as_T1=yes
+level=[216 6] K=2 T=2 ms=1.135 pass=0/3 same_as_T1=yes
+level=[216 6] K=2 T=4 ms=1.188 pass=0/3 same_as_T1=yes
+level=[216 6] K=4 T=1 ms=1.258 pass=0/3 same_as_T1=yes
+level=[216 6] K=4 T=2 ms=1.019 pass=0/3 same_as_T1=yes
+level=[216 6] K=4 T=4 ms=1.487 pass=0/3 same_as_T1=yes
+level=[216 6] K=8 T=1 ms=1.398 pass=0/3 same_as_T1=yes
+level=[216 6] K=8 T=2 ms=1.145 pass=0/3 same_as_T1=yes
+level=[216 6] K=8 T=4 ms=1.093 pass=0/3 same_as_T1=yes
+level=[216 6] K=16 T=1 ms=1.524 pass=0/3 same_as_T1=yes
+level=[216 6] K=16 T=2 ms=1.248 pass=0/3 same_as_T1=yes
+level=[216 6] K=16 T=4 ms=1.218 pass=0/3 same_as_T1=yes
+== frontier at K=4 T=2 and K=8 T=4 (7 levels x 8 seeds, 3 defects)
+defect=0 level=[16 0] pass=8/8 ms=0.016
+defect=0 level=[4 5] pass=8/8 ms=0.013
+defect=0 level=[6 5] pass=8/8 ms=0.018
+defect=0 level=[8 5] pass=8/8 ms=0.017
+defect=0 level=[27 6] pass=8/8 ms=0.133
+defect=0 level=[64 6] pass=8/8 ms=0.283
+defect=0 level=[55 7] pass=8/8 ms=0.137
+defect=1 level=[16 0] pass=0/8 ms=0.005
+defect=1 level=[4 5] pass=0/8 ms=0.002
+defect=1 level=[6 5] pass=0/8 ms=0.002
+defect=1 level=[8 5] pass=0/8 ms=0.005
+defect=1 level=[27 6] pass=0/8 ms=0.030
+defect=1 level=[64 6] pass=0/8 ms=0.079
+defect=1 level=[55 7] pass=0/8 ms=0.039
+defect=2 level=[16 0] pass=0/8 ms=0.016
+defect=2 level=[4 5] pass=0/8 ms=0.009
+defect=2 level=[6 5] pass=0/8 ms=0.013
+defect=2 level=[8 5] pass=0/8 ms=0.014
+defect=2 level=[27 6] pass=0/8 ms=0.215
+defect=2 level=[64 6] pass=0/8 ms=0.568
+defect=2 level=[55 7] pass=0/8 ms=0.418
+defect=3 level=[16 0] pass=0/8 ms=0.032
+defect=3 level=[4 5] pass=0/8 ms=0.009
+defect=3 level=[6 5] pass=0/8 ms=0.013
+defect=3 level=[8 5] pass=0/8 ms=0.020
+defect=3 level=[27 6] pass=0/8 ms=0.077
+defect=3 level=[64 6] pass=0/8 ms=0.202
+defect=3 level=[55 7] pass=0/8 ms=0.162
+defect=0 level=[16 0] pass=8/8 ms=0.023
+defect=0 level=[4 5] pass=8/8 ms=0.015
+defect=0 level=[6 5] pass=8/8 ms=0.021
+defect=0 level=[8 5] pass=5/8 ms=0.028
+defect=0 level=[27 6] pass=8/8 ms=0.169
+defect=0 level=[64 6] pass=8/8 ms=0.344
+defect=0 level=[55 7] pass=8/8 ms=0.161
+defect=1 level=[16 0] pass=0/8 ms=0.007
+defect=1 level=[4 5] pass=0/8 ms=0.002
+defect=1 level=[6 5] pass=0/8 ms=0.003
+defect=1 level=[8 5] pass=0/8 ms=0.004
+defect=1 level=[27 6] pass=0/8 ms=0.032
+defect=1 level=[64 6] pass=0/8 ms=0.093
+defect=1 level=[55 7] pass=0/8 ms=0.042
+defect=2 level=[16 0] pass=0/8 ms=0.031
+defect=2 level=[4 5] pass=0/8 ms=0.018
+defect=2 level=[6 5] pass=0/8 ms=0.023
+defect=2 level=[8 5] pass=0/8 ms=0.027
+defect=2 level=[27 6] pass=0/8 ms=0.284
+defect=2 level=[64 6] pass=0/8 ms=0.698
+defect=2 level=[55 7] pass=0/8 ms=0.489
+defect=3 level=[16 0] pass=0/8 ms=0.058
+defect=3 level=[4 5] pass=0/8 ms=0.013
+defect=3 level=[6 5] pass=0/8 ms=0.018
+defect=3 level=[8 5] pass=0/8 ms=0.025
+defect=3 level=[27 6] pass=0/8 ms=0.095
+defect=3 level=[64 6] pass=0/8 ms=0.203
+defect=3 level=[55 7] pass=0/8 ms=0.184

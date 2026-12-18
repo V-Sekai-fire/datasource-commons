@@ -1,0 +1,199 @@
+name: fdb-runtime
+
+# Builds a probe program against .#fdb-runtime, the Flow runtime (flow, fdbrpc and fdbclient with the headers,
+# archives and flags they need) that other repositories build NativeAPI and Net2 programs with, and runs it.
+# The probe is its own CMake project and finds the runtime only through find_package(FdbRuntime CONFIG), as
+# those repositories do. The fdb-runtime-asan job does the same against .#fdb-runtime-asan, the runtime
+# compiled with AddressSanitizer, and checks that a planted read of freed memory is caught. The fdbserver-lib
+# job builds a simulation program against .#fdbserver-lib, fdbserver as a static library without the hidama
+# code, through find_package(FdbServer CONFIG), and runs that program's own workload under the simulator.
+
+on:
+  # Not a required check. On a pull request the ~10-19 min cold build runs only when a path that can
+  # change the .#fdb-runtime / probe derivation is touched; a PR outside this list (docs, CI, a
+  # netphys-only change -- netphys is excluded from the runtime's source) is still covered by the
+  # unconditional merge_group run before it merges. push to main stays unfiltered on purpose: it is
+  # what keeps main's nix cache warm for every PR, and this path list is not a complete superset of
+  # the derivation inputs (e.g. cmake/, fdbserver non-netphys, bindings/ also change the hash).
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'packaging/fdb-runtime/**'
+      - 'flow/**'
+      - 'fdbclient/**'
+      - 'fdbrpc/**'
+      # The store tuple codec is netphys code, but the fdbclient match below compiles it.
+      - 'fdbserver/netphys/StoreTuple.h'
+      - 'flake.nix'
+      - 'flake.lock'
+      - '.github/workflows/fdb-runtime.yml'
+  merge_group:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+# One group per workflow, keyed by pull request when there is one and by commit SHA
+# otherwise: a PR that updates cancels the previous run of every workflow at once (the
+# group is stable across the PR's pushes), while a push to main or a merge-queue run of
+# a commit the PR checks already evaluated joins that commit's group instead of repeating
+# the suite for a known commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fdb-runtime:
+    name: fdb-runtime
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 150
+    steps:
+      - name: Checkout code
+        uses: V-Sekai-fire/gha-actions/checkout@e2d2ec7deee83dc986478cf9eb8daf25df1731a9 # v5.0.1
+
+      - name: Install Nix
+        uses: V-Sekai-fire/gha-actions/install-nix-action@08843801a4d78f43ef7476cfc89e2b7798322595 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: V-Sekai-fire/gha-actions/cachix-action@23fbb69bfc99d300ae5d836258f50a5b6310bce1 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      # Second cache level: the Nix store itself, in GHA's cache, keyed by the lock file. Nix store paths
+      # are content-addressed by their inputs, so a prefix restore can only serve paths that still match
+      # their hash -- a stale entry is never substituted, it is simply not found. Cachix stays the first
+      # level (the shared, warmable cache); this level keeps a PR from re-downloading the world when
+      # Cachix misses or its token is absent.
+      - name: Cache the Nix store
+        uses: V-Sekai-fire/gha-actions/cache@42aa96095d696bff0ca6d65475025aadf7a730e9 # v4.2.3
+        with:
+          path: /nix
+          key: nixstore-${{ runner.os }}-${{ hashFiles('flake.lock') }}
+          restore-keys: |
+            nixstore-${{ runner.os }}-
+
+      - name: Build the probe against .#fdb-runtime (.#fdb-runtime-probe)
+        run: nix build --print-build-logs '.#fdb-runtime-probe' -o result-probe
+
+      - name: The probe runs Net2 and a NativeAPI read
+        run: timeout 60 result-probe/bin/fdb_runtime_probe "$RUNNER_TEMP"
+
+      - name: Build the store tuple match against .#fdb-runtime (.#store-tuple-fdbclient-match)
+        run: nix build --print-build-logs '.#store-tuple-fdbclient-match' -o result-tuple-match
+
+      - name: The store tuple codec packs as fdbclient's Tuple does
+        run: result-tuple-match/bin/store_tuple_fdbclient_match
+
+  fdb-runtime-asan:
+    name: fdb-runtime-asan
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 150
+    steps:
+      - name: Checkout code
+        uses: V-Sekai-fire/gha-actions/checkout@e2d2ec7deee83dc986478cf9eb8daf25df1731a9 # v5.0.1
+
+      - name: Install Nix
+        uses: V-Sekai-fire/gha-actions/install-nix-action@08843801a4d78f43ef7476cfc89e2b7798322595 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: V-Sekai-fire/gha-actions/cachix-action@23fbb69bfc99d300ae5d836258f50a5b6310bce1 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      # Second cache level: the Nix store itself, in GHA's cache, keyed by the lock file. Nix store paths
+      # are content-addressed by their inputs, so a prefix restore can only serve paths that still match
+      # their hash -- a stale entry is never substituted, it is simply not found. Cachix stays the first
+      # level (the shared, warmable cache); this level keeps a PR from re-downloading the world when
+      # Cachix misses or its token is absent.
+      - name: Cache the Nix store
+        uses: V-Sekai-fire/gha-actions/cache@42aa96095d696bff0ca6d65475025aadf7a730e9 # v4.2.3
+        with:
+          path: /nix
+          key: nixstore-${{ runner.os }}-${{ hashFiles('flake.lock') }}
+          restore-keys: |
+            nixstore-${{ runner.os }}-
+
+      - name: Build the probe against .#fdb-runtime-asan (.#fdb-runtime-asan-probe)
+        run: nix build --print-build-logs '.#fdb-runtime-asan-probe' -o result-asan-probe
+
+      - name: Under AddressSanitizer the probe runs Net2 and a NativeAPI read
+        run: timeout 60 result-asan-probe/bin/fdb_runtime_probe "$RUNNER_TEMP"
+
+      - name: AddressSanitizer stops a read of freed FastAlloc memory
+        run: |
+          # The planted control: if this read is not caught, the ASan gates built on this runtime catch nothing.
+          if timeout 60 result-asan-probe/bin/fdb_runtime_probe --touch-freed-memory 2> asan.log; then
+            cat asan.log; echo "the probe exited normally after reading freed memory"; exit 1
+          fi
+          grep -m1 'ERROR: AddressSanitizer: heap-use-after-free' asan.log
+
+  fdbserver-lib:
+    name: fdbserver-lib
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    # A cold build compiles all of fdbserver, about 300 translation units more than .#fdb-runtime.
+    timeout-minutes: 240
+    steps:
+      - name: Checkout code
+        uses: V-Sekai-fire/gha-actions/checkout@e2d2ec7deee83dc986478cf9eb8daf25df1731a9 # v5.0.1
+
+      - name: Install Nix
+        uses: V-Sekai-fire/gha-actions/install-nix-action@08843801a4d78f43ef7476cfc89e2b7798322595 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            # Some fdbserver translation units (ClusterController among them) each need several GB to compile;
+            # four at once exhaust the 16 GB runner and it is killed with a shutdown signal. ninja builds at
+            # NIX_BUILD_CORES, so hold it to two parallel compilers and run one derivation at a time.
+            cores = 2
+            max-jobs = 1
+
+      - name: Cachix binary cache
+        uses: V-Sekai-fire/gha-actions/cachix-action@23fbb69bfc99d300ae5d836258f50a5b6310bce1 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      # Second cache level: the Nix store itself, in GHA's cache, keyed by the lock file. Nix store paths
+      # are content-addressed by their inputs, so a prefix restore can only serve paths that still match
+      # their hash -- a stale entry is never substituted, it is simply not found. Cachix stays the first
+      # level (the shared, warmable cache); this level keeps a PR from re-downloading the world when
+      # Cachix misses or its token is absent.
+      - name: Cache the Nix store
+        uses: V-Sekai-fire/gha-actions/cache@42aa96095d696bff0ca6d65475025aadf7a730e9 # v4.2.3
+        with:
+          path: /nix
+          key: nixstore-${{ runner.os }}-${{ hashFiles('flake.lock') }}
+          restore-keys: |
+            nixstore-${{ runner.os }}-
+
+      - name: Build the simulation probe against .#fdbserver-lib (.#fdbserver-lib-probe)
+        run: nix build --print-build-logs '.#fdbserver-lib-probe' -o result-sim-probe
+
+      - name: The probe's own workload passes under the simulator
+        run: |
+          probe="$GITHUB_WORKSPACE/result-sim-probe"
+          mkdir -p "$RUNNER_TEMP/simulation" && cd "$RUNNER_TEMP/simulation"
+          timeout 900 "$probe/bin/fdbserver_lib_probe" -r simulation -s 1 -b off \
+            -f "$probe/share/fdbserver-lib-probe/FdbServerLibProbe.toml" | tee simulation.log
+          grep -F '1 tests passed; 0 tests failed.' simulation.log

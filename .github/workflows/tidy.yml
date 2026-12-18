@@ -6,41 +6,80 @@ name: clang-tidy
 # ... but > 95% of source files should pass.
 
 on:
+  # Only C/C++ changes can fail clang-tidy, so skip the whole job -- including its cmake/ninja
+  # configure -- on a PR that touches none.
   pull_request:
     branches:
       - main
       - release-8.0
+    paths:
+      - '**/*.c'
+      - '**/*.cpp'
+      - '**/*.h'
+      - '**/*.hpp'
+      - 'flake.nix'
+      - 'flake.lock'
+      - '.github/workflows/tidy.yml'
 
 permissions:
   contents: read
 
+# One group per workflow, keyed by pull request when there is one and by commit SHA
+# otherwise: a PR that updates cancels the previous run of every workflow at once (the
+# group is stable across the PR's pushes), while a push to main or a merge-queue run of
+# a commit the PR checks already evaluated joins that commit's group instead of repeating
+# the suite for a known commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   clang-tidy:
     runs-on: ubuntu-24.04
-    container:
-      image: foundationdb/build:rockylinux9-latest
+    # clang 21, clang-tidy 21, gRPC, protobuf and a JDK come from the flake's tidy shell.
+    defaults:
+      run:
+        shell: nix develop .#tidy --command bash -eo pipefail {0}
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        uses: V-Sekai-fire/gha-actions/checkout@e2d2ec7deee83dc986478cf9eb8daf25df1731a9 # v5.0.1
         with:
           # by default PR virtual "merge" commit is checked-out
           ref: ${{ github.event.pull_request.head.sha }}
           # get history of all branches so we can find merge-base
           fetch-depth: 0
 
+      - name: Install Nix
+        uses: V-Sekai-fire/gha-actions/install-nix-action@08843801a4d78f43ef7476cfc89e2b7798322595 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: V-Sekai-fire/gha-actions/cachix-action@23fbb69bfc99d300ae5d836258f50a5b6310bce1 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      # The repository carries only the fork's overlay; Apple's tree is fetched by the flake. clang-tidy
+      # configures cmake from the checkout, so lay the composed source over it first.
+      - name: Lay the composed source over the checkout
+        run: |
+          SRC=$(nix build --no-link --print-out-paths .#libfdb_c.src)
+          cp -a "$SRC"/. .
+          chmod -R u+w .
+
       - name: Configure build
         run: |
-          # git somehow worried that this repo was checked-out by a different user
-          git config --global --add safe.directory /__w/foundationdb/foundationdb
-
           mkdir -v build_output
           cd       build_output
 
-          # CXXFLAGS to work-around "fdb_c_options.g.h not found" by clang-tidy
-          CC=clang CXX=clang++ USE_LD=LLD USE_LIBCXX=1 \
-            CXXFLAGS=-I${PWD}/fdbclient/include/fdbclient \
-            cmake -S .. -G Ninja -D BUILD_AWS_BACKUP=ON -D BUILD_MAKO=ON -D CMAKE_EXPORT_COMPILE_COMMANDS=ON
+          # CXXFLAGS to work-around "fdb_c_options.g.h not found" by clang-tidy. The shell's clang uses
+          # libstdc++; USE_LIBCXX would add -stdlib=libc++ against it and break every parse.
+          USE_LD=LLD CXXFLAGS=-I${PWD}/fdbclient/include/fdbclient \
+            cmake -S .. -G Ninja $FDB_DEPENDENCY_CMAKE_FLAGS -D USE_LD=LLD -D USE_LIBCXX=OFF \
+              -D BUILD_AWS_BACKUP=ON -D BUILD_MAKO=ON -D CMAKE_EXPORT_COMPILE_COMMANDS=ON
 
           # Source-built Boost installs its headers during the external-project build.
           if ninja -t query boost_targetProject >/dev/null 2>&1; then
@@ -66,7 +105,6 @@ jobs:
 
       - name: clang-tidy
         # clang-tidy is roughly as slow as compiling per-file, so check only touched files
-        shell: bash
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
@@ -79,6 +117,13 @@ jobs:
             # EXCEPTIONS
             case "$FILE" in
               contrib/* ) continue ;;
+
+              # Vendored subrepo trees (git-subrepo); kept as upstream snapshots.
+              client/* ) continue ;;
+              guests/* ) continue ;;
+              hidama-design/* ) continue ;;
+              tools/* ) continue ;;
+              engine/* ) continue ;;
 
               # internal implementation header
               flow/include/flow/Coroutines.h     ) continue ;;
@@ -105,6 +150,16 @@ jobs:
               fdbserver/kvstore/ArtMutationBuffer.h ) continue ;;
 
               fdbrpc/AsyncFileKAIO.h ) continue ;;
+
+              # RISC-V sandbox guest sources: freestanding / cross-compiled translation units (raw
+              # a0/a7 ecall asm, or riscv64-only MuJoCo headers), not parseable as standalone host
+              # clang-tidy TUs -- they are built by their own clang cross-compile, not this build.
+              fdbserver/workloads/guests/* ) continue ;;
+
+              # Built by their own CMake projects against the exported runtime (.#fdb-runtime) or fdbserver
+              # (.#fdbserver-lib), or added to the build only by that export, so this build's compile
+              # database has no entry for them.
+              packaging/fdb-runtime/* | packaging/fdbserver-lib/* | packaging/netphys-flow/* ) continue ;;
             esac
 
             # only c++ source files

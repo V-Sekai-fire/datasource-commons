@@ -1,0 +1,122 @@
+name: fdb-sidecar
+
+# Builds .#fdbserver, .#fdbcli and .#libfdb_c, starts a one-process database from them and checks that
+# `fdbcli status minimal` reports it available: the FDB sidecar other repositories run in CI and dev.
+# This job is also the cache warmer: it runs unconditionally on every push to main, and its cachix-action
+# step pushes the three outputs to the v-sekai-fire cache, so a pull request downloads them instead of
+# compiling. The retired "cache the flake in cachix" workflow built and pushed the same three outputs on
+# the same trigger; one build, one push. The job writes the build time and the closure sizes to its
+# summary.
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'flake.nix'
+      - 'flake.lock'
+      - '.github/workflows/fdb-sidecar.yml'
+  merge_group:
+  push:
+    branches:
+      - main
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+# One group per workflow, keyed by pull request when there is one and by commit SHA
+# otherwise: a PR that updates cancels the previous run of every workflow at once (the
+# group is stable across the PR's pushes), while a push to main or a merge-queue run of
+# a commit the PR checks already evaluated joins that commit's group instead of repeating
+# the suite for a known commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fdb-sidecar:
+    name: fdb-sidecar
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 240
+    steps:
+      - name: Checkout code
+        uses: V-Sekai-fire/gha-actions/checkout@e2d2ec7deee83dc986478cf9eb8daf25df1731a9 # v5.0.1
+
+      - name: Install Nix
+        uses: V-Sekai-fire/gha-actions/install-nix-action@08843801a4d78f43ef7476cfc89e2b7798322595 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            # Building .#fdbserver, .#fdbcli and .#libfdb_c at once exhausts the 16 GB runner; hold it to two
+            # parallel compilers and one derivation at a time, as fdb-runtime.yml does.
+            cores = 2
+            max-jobs = 1
+
+      - name: Cachix binary cache
+        uses: V-Sekai-fire/gha-actions/cachix-action@23fbb69bfc99d300ae5d836258f50a5b6310bce1 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      # Second cache level: the Nix store itself, in GHA's cache, keyed by the lock file. Nix store paths
+      # are content-addressed by their inputs, so a prefix restore can only serve paths that still match
+      # their hash -- a stale entry is never substituted, it is simply not found. Cachix stays the first
+      # level (the shared, warmable cache); this level keeps a PR from re-downloading the world when
+      # Cachix misses or its token is absent.
+      - name: Cache the Nix store
+        uses: V-Sekai-fire/gha-actions/cache@42aa96095d696bff0ca6d65475025aadf7a730e9 # v4.2.3
+        with:
+          path: /nix
+          key: nixstore-${{ runner.os }}-${{ hashFiles('flake.lock') }}
+          restore-keys: |
+            nixstore-${{ runner.os }}-
+
+      - name: Build .#fdbserver, .#fdbcli and .#libfdb_c
+        run: |
+          start=$(date +%s)
+          nix build --print-build-logs '.#fdbserver' '.#fdbcli' '.#libfdb_c' -o result
+          echo "build or download: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          nix path-info --closure-size --human-readable ./result ./result-1 ./result-2 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Start a one-process database
+        run: |
+          data="$RUNNER_TEMP/fdb"
+          mkdir -p "$data/data" "$data/logs"
+          echo "sidecar:sidecar@127.0.0.1:4500" > "$data/fdb.cluster"
+          nohup ./result/bin/fdbserver -p 127.0.0.1:4500 -C "$data/fdb.cluster" \
+            -d "$data/data" -L "$data/logs" > "$data/fdbserver.out" 2>&1 &
+          timeout 120 ./result-1/bin/fdbcli -C "$data/fdb.cluster" --exec 'configure new single memory'
+
+      - name: status minimal reports the database available
+        run: |
+          cli=./result-1/bin/fdbcli
+          cluster="$RUNNER_TEMP/fdb/fdb.cluster"
+          # A database reports available before it has settled, and the settled wording ends the sentence
+          # with a period while an unsettled one adds ", but has issues". Poll for the settled wording so
+          # a slow recruit is not a failure, and print the full status past the deadline so the log names
+          # the issue rather than leaving a string match to guess at.
+          status=""
+          for _ in $(seq 1 24); do
+            status=$(timeout 60 "$cli" -C "$cluster" --exec 'status minimal')
+            echo "$status"
+            [[ "$status" == *"The database is available."* ]] && break
+            sleep 5
+          done
+          if [[ "$status" != *"The database is available."* ]]; then
+            timeout 60 "$cli" -C "$cluster" --exec 'status details' || true
+            exit 1
+          fi
+
+      - name: Keep the server logs
+        if: failure()
+        uses: V-Sekai-fire/gha-actions/upload-artifact@81920295853a9ded1460e006b1edb756ac99bb89 # v4.6.2
+        with:
+          name: fdb-sidecar-logs
+          path: ${{ runner.temp }}/fdb

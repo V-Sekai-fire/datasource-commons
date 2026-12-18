@@ -1,0 +1,8 @@
+# BuildKit reads this file, named <dockerfile>.dockerignore, for the matching Dockerfile.
+# Send only the repository's .git directory to the build context. The builder stage
+# clones that directory to get a clean checkout of the committed tree with line-feed
+# endings. This keeps the context small and keeps the Windows working tree out of it,
+# including its carriage-return line-feed endings, the build and result directories, and
+# the vendored tools directory.
+*
+!.git

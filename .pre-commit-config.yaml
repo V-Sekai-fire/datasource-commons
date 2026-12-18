@@ -12,3 +12,21 @@ repos:
     rev: f8e1b317742036ff11ff86356fd2b68147e169f7  # frozen: 5.0.4
     hooks:
     - id: flake8
+-   repo: local
+    hooks:
+    # clang-format-19 comes from the flake (nix develop .#format). contrib/ and the vendored subrepo trees
+    # are kept as upstream snapshots. clang-format guesses flow.h and fdbrpc.h to be Objective-C, which
+    # .clang-format has no style for, and fails on them.
+    - id: clang-format
+      name: clang-format
+      entry: clang-format-19 -i
+      language: system
+      types_or: [c, c++]
+      exclude: |
+          (?x)^(
+              (contrib|client|guests|hidama-design|tools|engine)/.*|
+              layers/(hidama|use)/.*|
+              layers/(vsekaiCommons/)?morton/.*_gen\.(c|h)|
+              flow/include/flow/flow\.h|
+              fdbrpc/include/fdbrpc/fdbrpc\.h
+          )$
