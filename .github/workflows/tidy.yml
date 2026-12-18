@@ -57,6 +57,14 @@ jobs:
           name: v-sekai-fire
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
+      # The repository carries only the fork's overlay; Apple's tree is fetched by the flake. clang-tidy
+      # configures cmake from the checkout, so lay the composed source over it first.
+      - name: Lay the composed source over the checkout
+        run: |
+          SRC=$(nix build --no-link --print-out-paths .#libfdb_c.src)
+          cp -a "$SRC"/. .
+          chmod -R u+w .
+
       - name: Configure build
         run: |
           mkdir -v build_output

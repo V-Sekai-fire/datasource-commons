@@ -9,9 +9,8 @@
  * STATUS: FILLED (Plan I Stage 3). The FENCE'd RV64GC interpreter is carved into FlowRV.h; RelEngine is
  * carved into RelEngine.h (templated over Txn); the authority (rebacApply / doGuardedCommit), the
  * relational query, the content-addressed guest-ELF asset fold, the 64 Hz world tick and the sans-io
- * fz_quic edge pump are the member bodies below. The de-risk (spike 5023) proved MuJoCo mj_step runs
- * bit-identically on this exact interpreter core; the physics determinism gate (NetphysCompute) now
- * proves it THROUGH the carved libnetphys.
+ * fz_quic edge pump are the member bodies below. The physics guest runs bit-identically on this exact
+ * interpreter core (resident_proof determinism, flowrv_differential guest).
  *
  * WHAT CARVED IN HERE (see CARVE_MAP.md for the full move/stay table):
  *   - the FlowRV rv64gc interpreter      -> FlowRV.h (verbatim decode/execute + the Linux-syscall bridge)

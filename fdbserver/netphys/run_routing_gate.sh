@@ -21,7 +21,7 @@ FDB_SERVER="${FDB_SERVER:-$FDB_BIN/fdbserver.linux.x86_64}"
 FDB_CLI="${FDB_CLI:-$FDB_BIN/fdbcli.linux.x86_64}"
 DATA_DIR="${DATA_DIR:-$PWD/routing-gate-run}"
 FDB_PORT="${FDB_PORT:-4802}"
-GUEST_ELF="${GUEST_ELF:-/mnt/fire/5-repository/netphys-guests/mjc_world_guest.elf}"
+GUEST_ELF="${GUEST_ELF:-result-avbd-guest/share/cube.elf}"
 SEED_ONLY="${SEED_ONLY:-0}"
 case "$SEED_ONLY" in 0|1) ;; *) echo "SEED_ONLY must be 0 or 1" >&2; exit 2 ;; esac
 ZONES="7777,7778,7801"
