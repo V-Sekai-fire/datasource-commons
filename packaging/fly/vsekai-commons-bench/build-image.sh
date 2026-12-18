@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Build the one-node vsekai-commons-bench authority image from the freshly-cached fork 8.0 binaries + the
-# on-drive MuJoCo guest. Adapted from hidama-fly-one-node/cube-sandbox-one-node/{stage.sh,Dockerfile};
+# Build the one-node garrison-bench authority image from the freshly-cached fork 8.0 binaries + the
+# AVBD guest (nix build .#avbd-guest -o result-avbd-guest). Adapted from
+# hidama-fly-one-node/cube-sandbox-one-node/{stage.sh,Dockerfile};
 # drops fdbmonitor (the entrypoint never calls it) and uses cached store paths instead of the WSL lab pins.
 set -euo pipefail
-LOG=/tmp/claude-1000/s/126684384935/scratchpad/vsekai-commons-image-build.log
+LOG=/tmp/claude-1000/s/126684384935/scratchpad/garrison-image-build.log
 exec > >(tee -a "$LOG") 2>&1
-echo "=== vsekai-commons image build started $(date -Is) ==="
+echo "=== garrison image build started $(date -Is) ==="
 
-CTX=/tmp/claude-1000/s/126684384935/scratchpad/vsekai-commons-image-ctx
-IMAGE=registry.fly.io/vsekai-commons-bench:one-node-cached-20261214
+CTX=/tmp/claude-1000/s/126684384935/scratchpad/garrison-image-ctx
+IMAGE=registry.fly.io/garrison-bench:one-node-cached-20261214
 FDBSERVER=/nix/store/4slsazihakfkml0z8rk52ws661bbzjas-foundationdb-vsekai-fdbserver-8.0.1
 FDBCLI=/nix/store/widyclx40xbaqm6i1rxc8c31xfdsbb3j-foundationdb-vsekai-fdbcli-8.0.1
 NETPHYSD=/nix/store/qn9ys61kr242j8gnz6lb6rr6zc8a7d1c-foundationdb-vsekai-netphysd-8.0.1
 SEED=/nix/store/lpqk520f77r92rp9igyy9cb10pf1qkdz-foundationdb-vsekai-seed-8.0.1
-GUEST=/mnt/fire/5-repository/netphys-guests/mjc_world_guest.elf
+GUEST=${GUEST:-result-avbd-guest/share/cube.elf}
 ONENODE=/mnt/fire/5-repository/hidama-fly-one-node/cube-sandbox-one-node
 
 rm -rf "$CTX"
@@ -22,7 +23,7 @@ ln -s "$FDBSERVER/bin/fdbserver" "$CTX/rootfs/opt/netphys/bin/fdbserver"
 ln -s "$NETPHYSD/bin/netphysd"   "$CTX/rootfs/opt/netphys/bin/netphysd"
 ln -s "$SEED/bin/seed"           "$CTX/rootfs/opt/netphys/bin/seed"
 ln -s "$FDBCLI/bin/fdbcli"       "$CTX/rootfs/opt/netphys/bin/fdbcli"
-cp "$GUEST" "$CTX/rootfs/opt/netphys/guest/mjc_world_guest.elf"
+cp "$GUEST" "$CTX/rootfs/opt/netphys/guest/cube.elf"
 : > "$CTX/rootfs/opt/netphys/scene.rows"
 printf 'fork cached-2026-12-14\nnetphysd %s\nseed %s\nfdbserver %s\nfdbcli %s\nguest %s\n' \
   "$NETPHYSD" "$SEED" "$FDBSERVER" "$FDBCLI" "$(sha256sum "$GUEST" | cut -d' ' -f1)" \

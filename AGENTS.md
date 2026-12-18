@@ -95,8 +95,8 @@ commits each tick under an island lease. What a change there has to keep in mind
   late is never made up. Measured off-live on 2026-12-07: an island in play takes 4–13 ms to step and
   12–14 ms to commit, so it runs at about 30–40 ticks/s (V-Sekai-fire/hidama-netphysd#74). The lever is
   overlapping tick N's commit with tick N+1's step, not more CPU.
-- **Edits to `NetphysCore.h` rebuild a lot.** The fdbserver workloads `NetphysServer.cpp` and
-  `NetphysCompute.cpp` include it, so a change there rebuilds far more than netphysd, locally and in CI. Put a
+- **Edits to `NetphysCore.h` rebuild a lot.** The fdbserver workload `NetphysServer.cpp` includes it, so a
+  change there rebuilds far more than netphysd, locally and in CI. Put a
   netphysd-only constant in `netphysd_main.cpp` or a new header.
 - **Compile with the flake's gcc 16.** An older system `c++` can fail with an internal compiler error inside
   `NetphysCore.h`; that says nothing about the change.

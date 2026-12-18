@@ -299,8 +299,8 @@
       });
 
       # The hidama code in this tree, named once: fz, netphys, and the workloads, test files and guests of
-      # FlowQuicUdp, FlowRVStore, HidamaWt, NetphysCompute, NetphysServer and RelEngine, with the Flow adapter
-      # that NetphysCompute and NetphysServer share. The cut moves it to the hidama-* repositories. Until then
+      # FlowQuicUdp, FlowRVStore, HidamaWt, NetphysServer and RelEngine, with the Flow adapter that
+      # NetphysServer uses. The cut moves it to the hidama-* repositories. Until then
       # the outputs built from hidamaFreeSource leave it out.
       hidamaPaths = [
         ./contrib/fz
@@ -319,8 +319,6 @@
         ./fdbserver/workloads/FlowRVStoreRebac.toml
         ./fdbserver/workloads/HidamaWt.cpp
         ./fdbserver/workloads/HidamaWt.toml
-        ./fdbserver/workloads/NetphysCompute.cpp
-        ./fdbserver/workloads/NetphysCompute.toml
         ./fdbserver/workloads/NetphysFlowTxn.h
         ./fdbserver/workloads/NetphysServer.cpp
         ./fdbserver/workloads/NetphysServer.toml
@@ -502,16 +500,6 @@
       # + the box frees; the ninja target names match fdbserver/netphys/CMakeLists.txt.
       # ================================================================================================
 
-      # .#mujoco-guest — the resident rv64gc MuJoCo guest ELF (mjc_world_guest.elf) that resident_proof and
-      # flowrv_differential drive. The riscv64 sysroot and MuJoCo 3.14.0 archives (ThinLTO bitcode from clang
-      # 23.1.1) come from interactor-mujoco-sandbox-demo-guest at a pinned revision; the clang 23 that links
-      # them is nixpkgs', in place of that repo's pixi env. Unwrapped clang: the nix wrapper would add host flags.
-      mujocoGuestDemo = pkgs.fetchFromGitHub {
-        owner = "V-Sekai-fire";
-        repo = "interactor-mujoco-sandbox-demo-guest";
-        rev = "6fec7717bc103fee373a48b0269123d1dedd1c96";
-        hash = "sha256-j3So21Y7oyEIcyoAbf/ukJ5h6SvyisEO4UlBD6ykO9I=";
-      };
       # .#godot-engine-source — the assembled engine the cube-sandbox guests are built against. It was
       # vendored at guests/godot (14,438 files, 7.9 M lines); it is a git-subrepo assembly of pinned
       # commits of V-Sekai-fire/godot-4-8-stable, so the tree lives as one pinned commit there and is
@@ -523,42 +511,15 @@
         hash = "sha256-oYo+zfOx/h6B2wCokUokWrGW+FLzy7Jag6nnv+wdmuA=";
       };
 
-      mujocoGuestToolchain = pkgs.symlinkJoin {
-        name = "mujoco-guest-toolchain";
-        paths = [
-          pkgs.llvmPackages_23.clang-unwrapped
-          pkgs.llvmPackages_23.lld
-          pkgs.llvmPackages_23.llvm
-        ];
+      # .#avbd-guest — the resident physics guest ELF (cube.elf, V-Sekai-fire/interactor-avbd-guest) that netphysd,
+      # resident_proof and flowrv_differential drive, pinned to a release asset by its sha256.
+      avbdGuestElf = pkgs.fetchurl {
+        url = "https://github.com/V-Sekai-fire/interactor-avbd-guest/releases/download/v0.0.0-20261215204909-16ebee14b824/cube.elf";
+        hash = "sha256-5KQxZC4ip6ZUhlzTBXs3v3KlK70yVmwbuWI0ygtxW/Y=";
       };
-      mujocoGuestDrv = pkgs.stdenvNoCC.mkDerivation {
-        pname = "mjc-world-guest";
-        version = "0-unstable";
-        src = pkgs.lib.fileset.toSource {
-          root = ./.;
-          fileset = pkgs.lib.fileset.unions [
-            ./fdbserver/workloads/guests/mjc_world_guest.c
-            ./fdbserver/workloads/guests/mjc_world_guest.build.sh
-            ./fdbserver/netphys/netphys_motion_sample.h
-            ./fdbserver/netphys/netphys_hand_track.h
-            ./fdbserver/netphys/netphys_rotation_codes.h
-          ];
-        };
-        dontConfigure = true;
-        buildPhase = ''
-          runHook preBuild
-          DEMO=${mujocoGuestDemo} GUEST_TOOLCHAIN_BIN=${mujocoGuestToolchain}/bin \
-            bash fdbserver/workloads/guests/mjc_world_guest.build.sh mjc_world_guest.elf
-          runHook postBuild
-        '';
-        installPhase = ''
-          runHook preInstall
-          install -Dm644 mjc_world_guest.elf "$out/share/mjc_world_guest.elf"
-          runHook postInstall
-        '';
-        dontStrip = true;
-        dontFixup = true;
-      };
+      avbdGuestDrv = pkgs.runCommand "avbd-guest-16ebee1" { } ''
+        install -Dm644 ${avbdGuestElf} "$out/share/cube.elf"
+      '';
 
       # .#libnetphys — the runtime-neutral layer static archive. buildInputs = contrib/fz (+ the guest
       # ELF data); EXCLUDES fdbclient/flow/fdbserver internals (templated-core). Proof: checks.sealLibnetphys.
@@ -1162,7 +1123,7 @@ EOF
         netphysd-flow-sim = netphysFlowSim;
         # Plan I layer outputs (sketch; see the derivations in the let block).
         godot-engine-source = godotEngineSource;
-        mujoco-guest = mujocoGuestDrv;
+        avbd-guest = avbdGuestDrv;
         libnetphys = libnetphysDrv;
         netphysd = netphysdDrv;
         seed = seedDrv;
