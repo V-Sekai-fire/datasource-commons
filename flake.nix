@@ -1119,6 +1119,9 @@ EOF
           The STANDALONE netphysd (packaging/netphys-flow, against .#fdb-runtime) has its own shell:
           nix develop .#netphys-flow
 
+          This checkout is the V-Sekai overlay: Apple's tree is fetched by the flake, so run
+          `fdb-use-upstream` before step 1 to merge it in (existing files are never overwritten).
+
           Dep sources: step 1 fetches boost/fmt/msgpack/toml11 (the exact pinned versions) over
           the network. For an offline/store-backed configure, run `fdb-use-local-deps` FIRST — it
           rewrites the 4 cmake URLs to the $*_TARBALL store paths (same as the hermetic postPatch;
@@ -1128,6 +1131,29 @@ EOF
           build:  nix build .#fdbserver   (same flags, sandboxed, reproducible).
           ──────────────────────────────────────────────────────────────────────────────
           LOOP
+
+          fdb-use-upstream() {
+            # This checkout carries only the V-Sekai overlay, so the directories the root
+            # CMakeLists.txt adds -- flow, fdbrpc, fdbclient, fdbserver's core subsystems, tests --
+            # are not in it and `cmake -S .` cannot configure. Merge the flake's combined tree
+            # (Apple's pinned release with this checkout's files over it) into the checkout.
+            # Existing files are never overwritten, so the overlay keeps its copies of the upstream
+            # files the fork modifies. Re-run after switching branches: the merge follows the tree.
+            local combined path
+            combined=$(nix build --extra-experimental-features 'nix-command flakes' \
+              --no-link --print-out-paths .#fdb-source) || return 1
+            cp -rn "$combined/." . || return 1
+            # The merged paths come from the store, so they arrive read-only and untracked. Make them
+            # writable, and keep them out of git status without editing the tracked .gitignore. What
+            # git reports is the whole set: a directory the overlay already carries partly (fdbserver,
+            # .github) lists its untracked members individually.
+            local exclude=.git/info/exclude path
+            while IFS= read -r path; do
+              chmod -R u+w "$path"
+              grep -qxF "/$path" "$exclude" || echo "/$path" >> "$exclude"
+            done < <(git status --porcelain | sed -n 's/^?? //p')
+            echo "Merged Apple's tree into the checkout from $combined."
+          }
 
           fdb-use-local-deps() {
             sed -i "s|https://archives.boost.io/release/1.89.0/source/boost_1_89_0.tar.bz2|file://$BOOST_TARBALL|" cmake/CompileBoost.cmake
@@ -1144,6 +1170,9 @@ EOF
         default = fdb;
         foundationdb = fdb;
         libfdb_c = fdb;
+        # The combined source tree the builds use: Apple's pinned tree with this repository's files
+        # over it. Exposed so a checkout can lay the same tree into itself (see `fdb-use-upstream`).
+        fdb-source = fdbSource;
         # Both come from the single combined build (bin/fdbserver + bin/fdbcli), so asking for the pair
         # compiles the shared tree once.
         fdb-tools = fdbToolsDrv;

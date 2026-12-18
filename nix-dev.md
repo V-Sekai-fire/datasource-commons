@@ -10,7 +10,8 @@ keeps a persistent incremental build tree and recompiles only the TUs you touche
 ```sh
 nix develop            # same toolchain + inputs as the hermetic build
 
-# once per worktree — configure into a persistent, gitignored build/ dir (outside the nix store):
+# once per checkout — merge Apple's tree in, then configure into a persistent, gitignored build/ dir:
+fdb-use-upstream
 cmake -G Ninja -B build -S . $FDB_CMAKE_FLAGS
 
 # after every edit — rebuilds only changed TUs (seconds, not 40 min):
@@ -20,6 +21,20 @@ ninja -C build lib/libfdb_c.so   # the client lib instead
 
 `build/` persists across shells, branches and rebases, so a rebuild touches only the changed
 translation units plus the final link. `build/` and `result*` are gitignored.
+
+## The checkout is the overlay
+
+The repository carries the V-Sekai files and the seventeen upstream files the fork modifies; Apple's
+tree at the pinned release is fetched by `flake.nix` (`upstreamFdbSource`) and laid over them at build
+time. So `flow/`, `fdbrpc/`, `fdbclient/`, fdbserver's core subsystems and `tests/` are absent from a
+fresh clone, and `cmake -S .` has nothing to add until they are there.
+
+`fdb-use-upstream` builds `.#fdb-source` — that same combined tree, as a store path — and merges it
+into the checkout with `cp -rn`, which never overwrites a file that is already there. The overlay's
+copies therefore win, and the merge leaves no diff in the tracked files. The paths it brings in are
+untracked, and it lists them in `.git/info/exclude` rather than in the tracked `.gitignore`, so
+`git status` stays clean. Re-run it after switching branches: the merge follows the tree, and a branch
+that changes an upstream file changes what the merge lays down.
 
 ## Why the shell matches the hermetic build
 
