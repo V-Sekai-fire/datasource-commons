@@ -5,14 +5,9 @@ name: guestrv
 # event, and the two runs of a seed print the same Unseed.
 
 on:
-  pull_request:
-    branches:
-      - main
-      - fix/flowrv-fp-unit
-  push:
-    branches:
-      - main
-      - fix/guestrv-*
+  # Manual only: .#fdbserver is a long cold gcc-16 build, too slow to gate every push or PR.
+  # Dispatch this gate from the Actions tab (or `gh workflow run guestrv.yml`) when a FlowRV /
+  # FlowRVStore change needs validating.
   workflow_dispatch: {}
 
 permissions:
