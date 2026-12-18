@@ -65,7 +65,7 @@ jobs:
       # nix store. The key tracks the toolchain pin and the dependency manifest; restore-keys lets an
       # unrelated spec edit restore the warm closure and recompile only what changed.
       - name: Cache Lean toolchain and lake build
-        uses: V-Sekai-fire/gha-actions/cache@42aa96095d696bff0ca6d65475025aadf7a730e9 # v4.2.3
+        uses: V-Sekai-fire/gha-actions/cache@29f2cbb9b3d6d446d47f5c85240a3eb6fea4b3f2 # v5.1.0
         with:
           path: |
             ~/.elan
