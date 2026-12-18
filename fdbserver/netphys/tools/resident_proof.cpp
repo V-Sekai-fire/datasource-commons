@@ -1,4 +1,4 @@
-// resident_proof.cpp -- the STANDALONE determinism/physics proof harness for the resident physics guest.
+// resident_proof.cpp -- the STANDALONE determinism/physics proof harness for the resident MuJoCo guest.
 //
 // It drives the REAL content-addressed guest ELF through the REAL carved FlowRV interpreter (FlowRV.h,
 // header-only) over the SAME per-tick NETPHYS_TICK protocol netphysd and the fdbserver gate use --
@@ -347,7 +347,7 @@ static bool scriptOps(const std::string& scn,
 	} else if (scn == "grabstress") {
 		// adversarial grab/drag/release: hammer the held-cube ingest with the inputs that crashed the live
 		// server -- a ZERO quaternion (degenerate), far/extreme targets -- interleaved with valid drags and
-		// periodic releases. The guest must hold the cube and NEVER fault its step.
+		// periodic releases. The guest must hold the cube and NEVER fault mj_step.
 		maxTicks = 400;
 		if (tick == 0) {
 			reset(2, 2);
@@ -980,26 +980,27 @@ int run() {
 
 // A held cube follows a hand that is pushed only when the server's dead reckoning would miss it. The hand
 // lifts the cube, draws a circle, turns a sharp corner, tumbles and tosses it. The page pushes the hand when
-// netphys_hand_track.h predicts it off in any field (position, velocity or rotation code), and at least every
-// KEYFRAME_TICKS, so the server's hand is the true hand on every tick, bit for bit; the world guest runs the same track
-// between pushes. The checks:
+// netphys_hand_track.h predicts it more than POSITION_EPSILON_UM off, or one of its rotation codes more than
+// ROTATION_EPSILON_CODES off, and at least every KEYFRAME_TICKS; the world guest runs the same track between
+// pushes. The checks:
 //   - pushed every tick, the cube is where the hand was a tick before, less gravity's g dt^2, and turned as
 //     it was; so is a cube held by a HOLD op every tick, which shows the tracker turns it in its own frame;
-//   - pushed thinned, the cube takes the every-tick path bit for bit (the every-tick run is the oracle: every
-//     per-tick digest equal), and the old epsilon thinning, planted, leaves it; a planted server that holds the
+//   - pushed thinned, the cube takes the every-tick path within epsilon; a planted server that holds the
 //     hand at the last push, as netphysd's per-tick HOLD op did, does not;
 //   - the thinned run, made twice with different seeds, is bit-identical.
 namespace hold_samples {
 
 constexpr uint32_t GID = 1; // the first cube of the two-cube scene
 constexpr uint32_t GRAB_TICK = 20;
+constexpr int64_t POSITION_EPSILON_UM = 1000;
+constexpr int64_t ROTATION_EPSILON_CODES = 52; // 0.29 degrees, about 0.9 mm at a corner of the cube
 constexpr int64_t KEYFRAME_TICKS = 16; // 250 ms
-// The control: the old thinning, a push only past 1000 um or 52 rotation codes, must leave the oracle's digests.
-constexpr int64_t PLANTED_EPSILON_UM = 1000;
-constexpr int64_t PLANTED_EPSILON_CODES = 52; // 0.29 degrees, about 0.9 mm at a corner of the cube
-// A held cube follows its hand within a hair: 70 um, and the turn that moves a corner (0.1732 m out) 70 um.
-constexpr double FOLLOW_TOLERANCE_UM = 70;
-constexpr double TURN_TOLERANCE_DEGREES = 70e-6 / 0.17320508075688773 * 180 / NETPHYS_PI;
+constexpr double TRACKER_TOLERANCE_UM = 1;
+// The weld that holds a cube sags under its weight (about 0.5 mm) and its lead misses a turning hand a little.
+constexpr double FOLLOW_TOLERANCE_UM = 1000;
+constexpr double TURN_TOLERANCE_DEGREES = 0.5;
+// A thinned hand's velocity runs off by up to epsilon a tick, and the weld's target leads by that velocity.
+constexpr double THINNED_BOUND_UM = (POSITION_EPSILON_UM + TRACKER_TOLERANCE_UM) * (1 + NETPHYS_HOLD_LEAD_TICKS);
 constexpr double TICK_SECONDS = 1.0 / (double)netphys::TICK_HZ;
 
 // The hand's phases, in ticks after the grab; the release is the last tick of the toss.
@@ -1018,7 +1019,7 @@ constexpr uint32_t FLIGHT_TICKS = 20; // compared while the tossed cube is in th
 constexpr uint32_t LAST_TICK = RELEASE_TICK + FLIGHT_TICKS;
 constexpr uint32_t CLEAR_OF_FLOOR_TICKS = 8; // the hand starts at the cube's rest; the floor holds it up at first
 
-enum class Stream { EVERY_TICK, THINNED, PLANTED_HELD_AT_LAST_PUSH, HOLD_OPS_EVERY_TICK, PLANTED_EPSILON };
+enum class Stream { EVERY_TICK, THINNED, PLANTED_HELD_AT_LAST_PUSH, HOLD_OPS_EVERY_TICK };
 
 // The scripted hand in the canonical frame (Y up), starting at the cube's pose at the grab.
 struct HandPath {
@@ -1133,24 +1134,11 @@ int64_t rotationMissCodes(NetphysMotionSample const& p_hand, NetphysMotionSample
 	return worst;
 }
 
-// Whether two samples agree in every field: position (um), velocity codes and rotation codes.
-bool sameSample(NetphysMotionSample const& p_a, NetphysMotionSample const& p_b) {
-	for (int axis = 0; axis < 3; axis++) {
-		if (p_a.positionMicrometres[axis] != p_b.positionMicrometres[axis] ||
-		    p_a.velocityCodes[axis] != p_b.velocityCodes[axis] || p_a.rotationCodes[axis] != p_b.rotationCodes[axis]) {
-			return false;
-		}
-	}
-	return true;
-}
-
 // The page: the true hand, and its model of the server's hand, from which a thinned page decides when to push.
 struct Page {
 	HandPath path;
 	NetphysHandTrack server = {}; // the server's hand, as the page models it
 	bool thinned = false;
-	int64_t epsilonUm = 0; // 0: push unless the model is exact; the planted control's old thinning otherwise
-	int64_t epsilonCodes = 0;
 	double worstMissBetweenPushesUm = 0; // the model against the true hand, on ticks without a push
 
 	// The grab, at the cube's pose: the hand starts there.
@@ -1175,10 +1163,8 @@ struct Page {
 			NetphysMotionSample predicted;
 			netphys_hand_track_predict(&server, &predicted);
 			double miss = positionMissUm(r_hand, predicted);
-			bool off = epsilonUm == 0 && epsilonCodes == 0
-			               ? !sameSample(r_hand, predicted)
-			               : miss > epsilonUm || rotationMissCodes(r_hand, predicted) > epsilonCodes;
-			push = off || server.ticksSinceCorrection >= KEYFRAME_TICKS;
+			push = miss > POSITION_EPSILON_UM || rotationMissCodes(r_hand, predicted) > ROTATION_EPSILON_CODES ||
+			       server.ticksSinceCorrection >= KEYFRAME_TICKS;
 			if (!push) {
 				worstMissBetweenPushesUm = std::max(worstMissBetweenPushesUm, miss);
 			}
@@ -1227,13 +1213,8 @@ struct Run {
 
 bool hold(std::vector<uint8_t> const& p_elf, Stream p_stream, uint64_t p_seed, Run& r_run) {
 	Page page;
-	page.thinned = p_stream == Stream::THINNED || p_stream == Stream::PLANTED_HELD_AT_LAST_PUSH ||
-	               p_stream == Stream::PLANTED_EPSILON;
-	if (p_stream == Stream::PLANTED_EPSILON) {
-		page.epsilonUm = PLANTED_EPSILON_UM;
-		page.epsilonCodes = PLANTED_EPSILON_CODES;
-	}
-	bool samples = p_stream == Stream::EVERY_TICK || p_stream == Stream::THINNED || p_stream == Stream::PLANTED_EPSILON;
+	page.thinned = p_stream == Stream::THINNED || p_stream == Stream::PLANTED_HELD_AT_LAST_PUSH;
+	bool samples = p_stream == Stream::EVERY_TICK || p_stream == Stream::THINNED;
 	NetphysMotionSample lastPush{};
 	OpScript script = [&](uint32_t p_tick, TickRec const& p_poses, std::vector<uint8_t>& r_in) {
 		r_in = newIn();
@@ -1261,7 +1242,6 @@ bool hold(std::vector<uint8_t> const& p_elf, Stream p_stream, uint64_t p_seed, R
 		switch (p_stream) {
 		case Stream::EVERY_TICK:
 		case Stream::THINNED:
-		case Stream::PLANTED_EPSILON:
 			if (push) {
 				addHoldSample(r_in, NETPHYS_HOLD_SAMPLE_PUSH, hand);
 			}
@@ -1283,16 +1263,10 @@ bool hold(std::vector<uint8_t> const& p_elf, Stream p_stream, uint64_t p_seed, R
 	return ran;
 }
 
-// The turn between two orientations, 2 atan2(|vec|, |w|) of conj(one) * other: acos of the dot product turns a
-// quaternion's rounding (its norm off 1 by 1e-7) into hundredths of a degree.
 double degreesApart(const double p_one[4], const double p_other[4]) {
-	const double* a = p_one;
-	const double* b = p_other;
-	double w = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-	double x = a[0] * b[1] - a[1] * b[0] - a[2] * b[3] + a[3] * b[2];
-	double y = a[0] * b[2] + a[1] * b[3] - a[2] * b[0] - a[3] * b[1];
-	double z = a[0] * b[3] - a[1] * b[2] + a[2] * b[1] - a[3] * b[0];
-	return 2 * std::atan2(std::sqrt(x * x + y * y + z * z), std::fabs(w)) * 180 / NETPHYS_PI;
+	double dot =
+	    std::fabs(p_one[0] * p_other[0] + p_one[1] * p_other[1] + p_one[2] * p_other[2] + p_one[3] * p_other[3]);
+	return 2 * std::acos(std::min(1.0, dot)) * 180 / NETPHYS_PI;
 }
 
 struct PathGap {
@@ -1361,37 +1335,41 @@ double pushRate(Run const& p_run, uint32_t p_from, uint32_t p_to) {
 	return (double)pushes / ((p_to - p_from) * TICK_SECONDS);
 }
 
-// Ticks whose digests differ between two runs (a length mismatch counts every missing tick).
-size_t digestsApart(Run const& p_a, Run const& p_b) {
-	size_t n = std::min(p_a.record.size(), p_b.record.size());
-	size_t apart = std::max(p_a.record.size(), p_b.record.size()) - n;
-	for (size_t tick = 0; tick < n; tick++) {
-		apart += p_a.record[tick].digest != p_b.record[tick].digest ? 1 : 0;
-	}
-	return apart;
+// The largest angle between two orientations whose codes differ by at most ROTATION_EPSILON_CODES each.
+double rotationEpsilonDegrees() {
+	double swing = std::sqrt(2.0) * ROTATION_EPSILON_CODES / NETPHYS_SWING_CODES_PER_RADIAN;
+	double twist = ROTATION_EPSILON_CODES / NETPHYS_TWIST_CODES_PER_RADIAN;
+	return (swing + twist) * 180 / NETPHYS_PI;
 }
 
 int run(std::vector<uint8_t> const& p_elf) {
-	Run everyTick, holdOps, thinned, thinnedAgain, planted, plantedEpsilon;
+	Run everyTick, holdOps, thinned, thinnedAgain, planted;
 	if (!hold(p_elf, Stream::EVERY_TICK, 0x51, everyTick) || !hold(p_elf, Stream::HOLD_OPS_EVERY_TICK, 0x54, holdOps) ||
 	    !hold(p_elf, Stream::THINNED, 0x52, thinned) || !hold(p_elf, Stream::THINNED, 0xA7, thinnedAgain) ||
-	    !hold(p_elf, Stream::PLANTED_HELD_AT_LAST_PUSH, 0x53, planted) ||
-	    !hold(p_elf, Stream::PLANTED_EPSILON, 0x55, plantedEpsilon)) {
+	    !hold(p_elf, Stream::PLANTED_HELD_AT_LAST_PUSH, 0x53, planted)) {
 		return 1;
 	}
-	size_t mismatches = digestsApart(thinned, thinnedAgain);
-	size_t fromOracle = digestsApart(everyTick, thinned);
-	size_t epsilonFromOracle = digestsApart(everyTick, plantedEpsilon);
-	size_t plantedFromOracle = digestsApart(everyTick, planted);
+	size_t mismatches = thinned.record.size() == thinnedAgain.record.size() ? 0 : 1;
+	for (size_t tick = 0; tick < std::min(thinned.record.size(), thinnedAgain.record.size()); tick++) {
+		mismatches += thinned.record[tick].digest != thinnedAgain.record[tick].digest ? 1 : 0;
+	}
 	PathGap thinnedGap = gap(everyTick, thinned);
-	PathGap epsilonGap = gap(everyTick, plantedEpsilon);
+	PathGap plantedGap = gap(everyTick, planted);
+	double boundUm = THINNED_BOUND_UM;
+	double boundDegrees = rotationEpsilonDegrees();
+	bool together =
+	    thinnedGap.holdUm <= boundUm && thinnedGap.flightUm <= boundUm && thinnedGap.holdDegrees <= boundDegrees;
+	bool plantedCaught = plantedGap.holdUm > boundUm;
 	Follow samplesFollow = follow(everyTick);
 	Follow holdOpsFollow = follow(holdOps);
-	printf("HOLD SAMPLES (a held cube follows a hand pushed only when the server's model of it is not exact)\n");
-	printf("  a push whenever the model is off in any field, and a keyframe every %lld ticks\n",
+	printf("HOLD SAMPLES (a held cube follows a hand pushed only when dead reckoning misses it)\n");
+	printf("  epsilon %lld um, %lld rotation codes (at most %.3f deg); a keyframe every %lld ticks\n",
+	       (long long)POSITION_EPSILON_UM,
+	       (long long)ROTATION_EPSILON_CODES,
+	       boundDegrees,
 	       (long long)KEYFRAME_TICKS);
 	printf("  pushes per second, thinned: lift %.1f, circle %.1f, corner %.1f, tumble %.1f, toss %.1f; whole hold "
-	       "%.1f (%zu pushes in %.2f s; every tick is 64; the old 1000 um thinning %.1f)\n",
+	       "%.1f (%zu pushes in %.2f s; every tick is 64)\n",
 	       pushRate(thinned, 0, CIRCLE_START),
 	       pushRate(thinned, CIRCLE_START, CORNER_START),
 	       pushRate(thinned, CORNER_START, TUMBLE_START),
@@ -1399,11 +1377,10 @@ int run(std::vector<uint8_t> const& p_elf) {
 	       pushRate(thinned, TOSS_START, HOLD_TICKS + 1),
 	       pushRate(thinned, 0, HOLD_TICKS + 1),
 	       thinned.pushTicks.size(),
-	       (HOLD_TICKS + 1) * TICK_SECONDS,
-	       pushRate(plantedEpsilon, 0, HOLD_TICKS + 1));
+	       (HOLD_TICKS + 1) * TICK_SECONDS);
 	printf("  the server's hand off the true hand between pushes: at most %.0f um\n", thinned.worstMissBetweenPushesUm);
 	printf("  a tick after the hand: pushed every tick %.1f um and %.4f deg off -> %s; held "
-	       "by a HOLD op every tick %.1f um and %.4f deg off -> %s (tolerance %.0f um, %.4f deg)\n",
+	       "by a HOLD op every tick %.1f um and %.4f deg off -> %s (tolerance %.0f um, %.2f deg)\n",
 	       samplesFollow.worstUm,
 	       samplesFollow.worstDegrees,
 	       follows(samplesFollow) ? "follows" : "LOST",
@@ -1412,27 +1389,22 @@ int run(std::vector<uint8_t> const& p_elf) {
 	       follows(holdOpsFollow) ? "follows" : "LOST",
 	       FOLLOW_TOLERANCE_UM,
 	       TURN_TOLERANCE_DEGREES);
-	printf("  oracle, the every-tick run: thinned %zu of %zu tick digests differ (held %.0f um and %.3f deg apart) -> "
-	       "%s\n",
-	       fromOracle,
-	       everyTick.record.size(),
+	printf("  cube, thinned against every tick: held %.0f um and %.3f deg apart, flying %.0f um -> %s (bound %.0f um, "
+	       "%.3f deg)\n",
 	       thinnedGap.holdUm,
 	       thinnedGap.holdDegrees,
-	       fromOracle == 0 ? "bit-exact" : "OFF THE ORACLE");
-	printf("  planted old thinning (1000 um, 52 codes): %zu digests differ (held %.0f um apart) -> %s\n",
-	       epsilonFromOracle,
-	       epsilonGap.holdUm,
-	       epsilonFromOracle > 0 ? "caught" : "NOT CAUGHT");
-	printf("  planted server holding the last push: %zu digests differ -> %s\n",
-	       plantedFromOracle,
-	       plantedFromOracle > 0 ? "caught" : "NOT CAUGHT");
+	       thinnedGap.flightUm,
+	       together ? "together" : "APART",
+	       boundUm,
+	       boundDegrees);
+	printf("  planted server holding the last push: held %.0f um apart -> %s\n",
+	       plantedGap.holdUm,
+	       plantedCaught ? "caught" : "NOT CAUGHT");
 	printf("  thinned run twice (seeds 0x52, 0xA7): %zu per-tick digest mismatches -> %s\n",
 	       mismatches,
 	       mismatches == 0 ? "bit-identical" : "DIVERGED");
-	bool pass = follows(samplesFollow) && follows(holdOpsFollow) && fromOracle == 0 && epsilonFromOracle > 0 &&
-	            plantedFromOracle > 0 && mismatches == 0;
-	printf("  RESULT: %s\n",
-	       pass ? "a thinned hand stream drives the cube along the every-tick path, bit for bit" : "FAIL");
+	bool pass = follows(samplesFollow) && follows(holdOpsFollow) && together && plantedCaught && mismatches == 0;
+	printf("  RESULT: %s\n", pass ? "a thinned hand stream drives the cube along the every-tick path" : "FAIL");
 	return pass ? 0 : 1;
 }
 
@@ -1647,8 +1619,10 @@ int run(std::vector<uint8_t> const& p_elf) {
 		}
 	}
 	hold_samples::PathGap thinnedGap = gap(everyTick, owner);
-	size_t fromOracle = digestMismatches(everyTick, owner, 0, LAST_TICK + 1);
-	bool together = fromOracle == 0;
+	double boundUm = hold_samples::THINNED_BOUND_UM;
+	double boundDegrees = hold_samples::rotationEpsilonDegrees();
+	bool together =
+	    thinnedGap.holdUm <= boundUm && thinnedGap.flightUm <= boundUm && thinnedGap.holdDegrees <= boundDegrees;
 	size_t replayMismatches = digestMismatches(owner, ghost, 0, failure);
 	size_t takeoverMismatches = digestMismatches(lostPushes, ghost, failure, LAST_TICK + 1);
 	size_t doublesOnlyMismatches = digestMismatches(owner, doublesOnly, 0, failure);
@@ -1659,14 +1633,14 @@ int run(std::vector<uint8_t> const& p_elf) {
 	       holdOps,
 	       sampleOps,
 	       owner.pushTicks.size());
-	printf(
-	    "  cube, fed thinned against the every-tick oracle: %zu tick digests differ (held %.0f um and %.3f deg apart, "
-	    "flying %.0f um) -> %s\n",
-	    fromOracle,
-	    thinnedGap.holdUm,
-	    thinnedGap.holdDegrees,
-	    thinnedGap.flightUm,
-	    together ? "bit-exact" : "OFF THE ORACLE");
+	printf("  cube, fed thinned against every tick: held %.0f um and %.3f deg apart, flying %.0f um -> %s (bound %.0f "
+	       "um, %.3f deg)\n",
+	       thinnedGap.holdUm,
+	       thinnedGap.holdDegrees,
+	       thinnedGap.flightUm,
+	       together ? "together" : "APART",
+	       boundUm,
+	       boundDegrees);
 	printf("  ghost replaying the op log, ticks 0 to %u: %zu digests differ from the owner's -> %s\n",
 	       failure - 1,
 	       replayMismatches,

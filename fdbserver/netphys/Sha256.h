@@ -3,7 +3,7 @@
  *
  * A single source of truth for the compact SHA-256 that was copy-pasted across netphysd (the fz_ca leaf
  * hash for serverCertificateHashes pinning), the cube-world seeder (content-addressing the guest ELF), and
- * the fdbserver gate (NetphysServer). Header-only, no flow / fdbclient dependency, so
+ * the fdbserver gate (NetphysServer / NetphysCompute). Header-only, no flow / fdbclient dependency, so
  * every consumer -- the sealed sidecar and the gate alike -- includes this one definition.
  *
  * Usage: netphys::Sha256 s; s.update(bytes, n); uint8_t digest[32]; s.finish(digest);
