@@ -63,6 +63,15 @@ jobs:
           restore-keys: |
             nixstore-${{ runner.os }}-
 
+      # The repository carries only the fork's overlay; Apple's tree is fetched by the flake. The seal
+      # gate appends a byte to flow/Error.cpp as its planted control, so lay the composed source over
+      # the checkout first, as the tidy job does.
+      - name: Lay the composed source over the checkout
+        run: |
+          SRC=$(nix build --no-link --print-out-paths .#libfdb_c.src)
+          cp -a "$SRC"/. .
+          chmod -R u+w .
+
       # A PR that touches only hidama code must not rebuild libfdb_c or the Flow runtime. In a scratch
       # worktree, a byte appended to every hidama file must keep the derivation paths of .#libfdb_c,
       # .#fdb-runtime and .#fdb-runtime-asan and move those of .#fdbserver and .#netphysd. Its planted
