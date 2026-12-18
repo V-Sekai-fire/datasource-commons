@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # run_local.sh — bring up netphysd against a fresh LOCAL single-node FoundationDB 8.0 cluster running
-# the real AVBD cube world, the way a hosted deploy will (immutable binary; certs + config injected at
+# the REAL MuJoCo cube world, the way a hosted deploy will (immutable binary; certs + config injected at
 # runtime; the CA signing seed sourced from OpenBao; the content-addressed guest ELF loaded from FDB).
 #
 # This is the Plan I Stage 5/6 local bring-up. Env (all overridable):
 #   DATA_DIR   scratch dir for the cluster + certs           (default: ./netphysd-run)
 #   FDB_PORT   loopback port for the cube-world fdbserver     (default: 4801; NOT 4700 = weftspun)
-#   GUEST_ELF  the resident AVBD guest ELF                    (default: result-avbd-guest/share/cube.elf, from nix build .#avbd-guest)
+#   GUEST_ELF  the durable MuJoCo guest ELF                   (default: /mnt/fire/5-repository/netphys-guests/mjc_world_guest.elf)
 #   BUILD      the warm build dir with the 8.0 binaries       (default: ../../build relative to this repo)
 #   MTLS       1 = mutual TLS (server-to-server), 0 = browser-facing pin-only (default: 1)
 #   BAO        1 = source the CA seed from OpenBao, 0 = local urandom seed (default: 1)
@@ -16,7 +16,7 @@ REPO="$(cd "$HERE/../.." && pwd)"
 BUILD="${BUILD:-$REPO/build}"
 DATA_DIR="${DATA_DIR:-$PWD/netphysd-run}"
 FDB_PORT="${FDB_PORT:-4801}"
-GUEST_ELF="${GUEST_ELF:-result-avbd-guest/share/cube.elf}"
+GUEST_ELF="${GUEST_ELF:-/mnt/fire/5-repository/netphys-guests/mjc_world_guest.elf}"
 MTLS="${MTLS:-1}"
 BAO="${BAO:-1}"
 # ZONES: comma-separated island zones this node hosts (Stage B). Default single zone 7777 == the prior
@@ -56,7 +56,7 @@ SHA=$(sha256sum "$GUEST_ELF" | cut -d' ' -f1)
 SEED_ZONES="$ZONES" LD_LIBRARY_PATH="$BUILD/lib" "$BUILD/bin/seed" "$CLUSTER" "$GUEST_ELF" || {
   echo "seed failed: build it with 'ninja -C $BUILD seed' in the dev shell"; }
 
-# 4. netphysd: immutable binary; everything injected via env/mount. Loads+steps the real AVBD world
+# 4. netphysd: immutable binary; everything injected via env/mount. Loads+steps the real MuJoCo world
 #    from FDB, serves WebTransport on :$((FDB_PORT_UDP)) with the discovery endpoint on +1.
 NETPHYSD_CLUSTER_FILE="$CLUSTER" \
 NETPHYSD_GUEST_SHA="$SHA" \

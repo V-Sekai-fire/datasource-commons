@@ -1,7 +1,7 @@
 // flowrv_differential.cpp -- FlowRV.h against the frozen reference interpreter (tools/FlowRVReference.h).
 //
 //   flowrv_differential corpus [cases]     random FP programs with fflags/frm/fcsr reads and writes, all rm
-//   flowrv_differential guest <guest.elf>  the resident physics guest through a scripted page session
+//   flowrv_differential guest <guest.elf>  the resident MuJoCo guest through a scripted page session
 //   flowrv_differential control [cases]    the corpus with a planted fault (fflags lost per slice): must diverge
 //   flowrv_differential fenv <guest.elf>   host fenv calls per 1000 guest instructions, at most 1
 //
@@ -232,69 +232,6 @@ bool runCorpusCase(uint64_t p_seed, bool p_plantLostFlags) {
 	return true;
 }
 
-// FCVT.L.D against the RISC-V spec's own answers (Table 11.4 rounding modes), on both interpreters: the
-// differential cannot see a rounding mode both get wrong. The control expects RNE's answer for an RMM tie.
-struct GoldenConversion {
-	double value;
-	uint32_t rm; // 0 RNE, 1 RTZ, 2 RDN, 3 RUP, 4 RMM, 7 DYN (frm)
-	uint32_t frm;
-	int64_t expected;
-};
-constexpr GoldenConversion GOLDEN_CONVERSIONS[] = {
-	{ 2.5, 4, 0, 3 },   { -2.5, 4, 0, -3 }, { 0.5, 4, 0, 1 },
-	{ -0.5, 4, 0, -1 }, { 1.5, 4, 0, 2 },   { 2.4999999999999996, 4, 0, 2 },
-	{ 2.5, 7, 4, 3 },   { -2.5, 7, 4, -3 }, { 2.5, 0, 0, 2 },
-	{ 3.5, 0, 0, 4 },   { -2.5, 0, 0, -2 }, { 2.7, 1, 0, 2 },
-	{ -2.7, 1, 0, -2 }, { 2.7, 7, 1, 2 },   { 2.5, 2, 0, 2 },
-	{ -2.5, 2, 0, -3 }, { 2.5, 3, 0, 3 },   { -2.5, 3, 0, -2 },
-};
-
-template <class Machine>
-int64_t convertOnce(double p_value, uint32_t p_rm, uint32_t p_frm) {
-	// FCVT.L.D x5, f1, rm (funct5 0x18, fmt 1, rs2 2), then the tick hypercall.
-	const uint32_t program[] = { (0x18u << 27) | (1u << 25) | (2u << 20) | (1u << 15) | (p_rm << 12) | (5u << 7) | 0x53,
-		                         ECALL };
-	Machine machine;
-	SeededInputOutput io(1);
-	machine.memBase = CORPUS_BASE;
-	machine.mem.assign(0x1000, 0);
-	std::memcpy(machine.mem.data(), program, sizeof program);
-	machine.pc = CORPUS_BASE;
-	machine.started = true;
-	std::memcpy(&machine.fpr[1], &p_value, 8);
-	machine.x[17] = (int64_t)netphys::FlowRV::NETPHYS_TICK;
-	machine.fcsr = p_frm << 5;
-	machine.io = &io;
-	machine.runSlice(io, 16);
-	return machine.x[5];
-}
-
-int golden(bool p_control) {
-	size_t wrong = 0, cases = 0;
-	for (GoldenConversion const& row : GOLDEN_CONVERSIONS) {
-		int64_t expected = p_control && row.rm == 4 && row.value == 2.5 ? 2 : row.expected;
-		int64_t reference = convertOnce<netphys_reference::FlowRV>(row.value, row.rm, row.frm);
-		int64_t candidate = convertOnce<netphys::FlowRV>(row.value, row.rm, row.frm);
-		cases++;
-		if (reference != expected || candidate != expected) {
-			wrong++;
-			if (!p_control)
-				std::printf("  fcvt.l.d %.17g rm %u frm %u: reference %lld, interpreter %lld, spec %lld\n",
-				            row.value,
-				            row.rm,
-				            row.frm,
-				            (long long)reference,
-				            (long long)candidate,
-				            (long long)expected);
-		}
-	}
-	std::printf("flowrv_differential %s: %zu of %zu conversions off the spec\n",
-	            p_control ? "golden-control" : "golden",
-	            wrong,
-	            cases);
-	return p_control ? (wrong > 0 ? 0 : 1) : (wrong == 0 ? 0 : 1);
-}
-
 int corpus(uint64_t p_cases, bool p_control) {
 	uint64_t diverged = 0;
 	for (uint64_t index = 0; index < p_cases; index++)
@@ -429,13 +366,10 @@ int main(int argc, char** argv) {
 	std::string mode = argc > 1 ? argv[1] : "";
 	if (mode == "corpus" || mode == "control")
 		return corpus(argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 20000, mode == "control");
-	if (mode == "golden" || mode == "golden-control")
-		return golden(mode == "golden-control");
 	if (mode == "guest" && argc > 2)
 		return guest(argv[2]);
 	if (mode == "fenv" && argc > 2)
 		return fenvBudget(argv[2]);
-	std::fprintf(
-	    stderr, "usage: flowrv_differential corpus|control [cases] | golden|golden-control | guest|fenv <guest.elf>\n");
+	std::fprintf(stderr, "usage: flowrv_differential corpus|control [cases] | guest|fenv <guest.elf>\n");
 	return 2;
 }

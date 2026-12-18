@@ -1,5 +1,5 @@
 // seed.cpp — seed the cube-world cluster via libfdb_c (the sealed seam):
-//   1. the physics guest ELF as the content-addressed asset relation ("asset","mujoco-guest",shaHex,idxBE8)
+//   1. the MuJoCo guest ELF as the content-addressed asset relation ("asset","mujoco-guest",shaHex,idxBE8)
 //      -> 1 KiB chunks, 64 per commit (~64 KiB), the exact keyspace RelEngine::foldChunks folds back.
 //   2. the initial cube world: TF transform bytes on authority tag 10, a 4x4 grid of 16 cubes.
 //   3. the REBAC relations for grab/throw/reset authority, as EDB facts (rules/facts as DATA).
@@ -99,7 +99,7 @@ static fdb_error_t keyPresent(FDBTransaction* tr, const std::string& key, bool& 
 
 int main(int argc, char** argv) {
 	const char* clusterFile = argc > 1 ? argv[1] : nullptr;
-	const char* elfPath = argc > 2 ? argv[2] : "result-avbd-guest/share/cube.elf";
+	const char* elfPath = argc > 2 ? argv[2] : "/mnt/fire/5-repository/netphys-guests/mjc_world_guest.elf";
 	check(fdb_select_api_version(FDB_API_VERSION), "select_api");
 	check(fdb_setup_network(), "setup_network");
 	std::thread net([]() { fdb_run_network(); });

@@ -6,7 +6,7 @@
 [subrepo]
 	remote = https://github.com/V-Sekai-fire/interactor-avbd-guest.git
 	branch = main
-	commit = 16ebee14b8242949590b45163211562f63cf00d9
-	parent = a3f92103d77c9e79aacf16786aedcdfa6f375973
+	commit = e329289eabc333d76f1c4269e0269942247e3155
+	parent = a570af68264cc1c2c3a8e18c59f53438fa00cfaf
 	method = merge
 	cmdver = 0.4.9

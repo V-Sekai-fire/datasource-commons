@@ -269,7 +269,7 @@ int main(int argc, char** argv) {
 	std::printf("[B GRAB cube 1 after RESET] -> %s  (world re-init confirmed)\n",
 	            rc >= 0 ? OUT_NAME[rc & 3] : "TIMEOUT");
 
-	// 8. both sessions keep receiving the periodic STATE feed (shared world, real guest poses).
+	// 8. both sessions keep receiving the periodic STATE feed (shared world, real MuJoCo poses).
 	int64_t posA[3] = { 0, 0, 0 };
 	int feedA = collectState(A, B, serverPort, 800, posA);
 	std::printf("[A STATE feed] received %d STATE packets; a cube pos = (%.3f, %.3f, %.3f) m\n",
