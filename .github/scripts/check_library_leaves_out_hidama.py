@@ -3,8 +3,8 @@
 
 .#libfdb_c, .#fdb-runtime and .#fdb-runtime-asan build without the hidama code (the flake's lib.hidamaPaths), so
 an edit to that code must keep their derivation paths. Then the binary cache keeps serving them, and no hidama
-change rebuilds FoundationDB. The check edits a scratch copy of HEAD's tracked files (git archive) and only
-evaluates derivation paths; it builds nothing.
+change rebuilds FoundationDB. The check edits a scratch copy of the checkout's files (HEAD's tracked files plus the
+untracked overlay the flake's source lays down) and only evaluates derivation paths; it builds nothing.
 
 1. Append a byte to every tracked file of every hidama path. The three outputs must keep their derivation paths,
    and .#fdbserver and .#netphysd, which compile the hidama code, must move, or the edit reached nothing.
@@ -105,10 +105,15 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as scratch:
         tree = Path(scratch) / "tree"
         tree.mkdir()
-        # A plain copy of the tracked files with a git index of its own, so the edits can be undone and nix
-        # reads it as a plain git tree, whatever the checkout is (a shallow clone, a merge ref). --force adds the
-        # tracked files that a .gitignore pattern matches too, so the copy tracks exactly what HEAD tracks.
-        subprocess.run(f"git -C '{root}' archive HEAD | tar -x -C '{tree}'", shell=True, check=True)
+        # A plain copy of the files with a git index of its own, so the edits can be undone and nix
+        # reads it as a plain git tree, whatever the checkout is (a shallow clone, a merge ref). The repository
+        # carries only the fork's overlay; Apple's tree is fetched by the flake and laid over the checkout as
+        # untracked files, so the copy takes HEAD's tracked files plus the untracked ones that .gitignore does
+        # not exclude. --force below adds the tracked files that a .gitignore pattern matches too.
+        subprocess.run(
+            f"git -C '{root}' ls-files -z --cached --others --exclude-standard "
+            f"| tar --null -T - -c -f - -C '{root}' | tar -x -C '{tree}'",
+            shell=True, check=True)
         output(["git", "-C", str(tree), "init", "--quiet"])
         # The commit below adds every file as a loose object, far past gc.auto, and git would then start a
         # detached gc that can still be writing .git when the scratch directory is removed.
