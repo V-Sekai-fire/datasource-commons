@@ -70,7 +70,7 @@
       # derivation hash (and so its binary-cache entry). packaging/fdb-runtime and packaging/fdbserver-lib
       # reach only the derivations that name them.
       fdbFileset = pkgs.lib.fileset.difference ./. (
-        pkgs.lib.fileset.unions [
+        pkgs.lib.fileset.unions (map pkgs.lib.fileset.maybeMissing [
           ./.github
           ./flake.nix
           ./flake.lock
@@ -84,32 +84,51 @@
           ./packaging/fdb-runtime
           ./packaging/fdbserver-lib
           ./packaging/netphys-flow
-          # Vendored guest trees and folded-in deploy config: no build step reads them, so keeping them
-          # out of src holds every derivation hash (and its Cachix entry) steady against the base repo —
-          # the monorepo's fdbserver/libfdb_c keep substituting instead of recompiling 300 MB+ of engine.
-          # The freestanding guests live under ./guests; the assembled engine is fetched at
-          # .#godot-engine-source and the cube-sandbox client is not carried at all. The former
-          # ./tools, ./hidama-design and ./tidepool-fire (and the FDB-layer siblings) live under
-          # ./layers, including ./layers/tidecaller, which builds apart from the tree against .#fdb-runtime.
-          # No step of the library or fdbserver build reads any of these trees.
+          # Docs, the freestanding guests and folded-in deploy config: no build step reads them, so
+          # keeping them out of src holds every derivation hash (and its Cachix entry) steady against
+          # the base repo. The assembled engine is fetched at .#godot-engine-source, the cube-sandbox
+          # client is not carried at all, and the FDB-layer siblings under ./layers build apart from
+          # the tree against .#fdb-runtime.
           ./guests
           ./layers
           ./packaging/fly
-        ]
+        ])
       );
-      fdbSource = pkgs.lib.fileset.toSource {
+      # Apple's tree at 8.0.1, the release this fork is based on and the base of every source below.
+      # This repository carries only the V-Sekai overlay: the 2,608 files byte-identical to upstream are
+      # fetched rather than committed, so moving to a newer upstream release is a hash change here and
+      # not a re-commit of the whole tree.
+      upstreamFdbSource = pkgs.fetchgit {
+        url = "https://github.com/apple/foundationdb.git";
+        rev = "9aaa93799b2b897c518ce6ffc91d8ed129c9a6d4"; # the 8.0.1 tag
+        hash = "sha256-3Kifr9kslQ3XGiVOBZIm1KAGvQ3Tej9bUsv6Yz6pmtM=";
+      };
+
+      # The overlay laid over that tree. It is this repository's files, including the 17 upstream files
+      # the fork modifies, whose copies here take upstream's.
+      overlaySource = pkgs.lib.fileset.toSource {
         root = ./.;
         fileset = fdbFileset;
       };
+
+      mkFdbSource = overlay:
+        pkgs.runCommand "fdb-source" { } ''
+          cp -a ${upstreamFdbSource} "$out"
+          chmod -R u+w "$out"
+          cp -a ${overlay}/. "$out"/
+          chmod -R u+w "$out"
+        '';
+
+      fdbSource = mkFdbSource overlaySource;
 
       # The tree without the hidama code (hidamaPaths, below). No step of the library build reads that code, so
       # .#libfdb_c, the runtime exports and .#fdbserver-lib build from this source: an edit to hidama code keeps
       # their derivation hashes, and the binary cache keeps serving them. The root CMakeLists guards the
       # add_subdirectory of fdbserver/netphys, and withoutHidamaPostPatch removes the two lines that name the rest.
-      hidamaFreeSource = pkgs.lib.fileset.toSource {
+      hidamaFreeSource = mkFdbSource (pkgs.lib.fileset.toSource {
         root = ./.;
         fileset = pkgs.lib.fileset.difference fdbFileset (pkgs.lib.fileset.unions hidamaPaths);
-      };
+      });
 
       # The two lines of the tree that name the hidama code; after them the build is upstream's. --replace-fail
       # stops the build if either line changes or moves, so an output built from hidamaFreeSource can never link
