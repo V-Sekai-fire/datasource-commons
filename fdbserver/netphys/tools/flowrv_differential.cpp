@@ -1,7 +1,7 @@
 // flowrv_differential.cpp -- FlowRV.h against the frozen reference interpreter (tools/FlowRVReference.h).
 //
 //   flowrv_differential corpus [cases]     random FP programs with fflags/frm/fcsr reads and writes, all rm
-//   flowrv_differential guest <guest.elf>  the resident physics guest through a scripted page session
+//   flowrv_differential guest <guest.elf>  the resident MuJoCo guest through a scripted page session
 //   flowrv_differential control [cases]    the corpus with a planted fault (fflags lost per slice): must diverge
 //   flowrv_differential fenv <guest.elf>   host fenv calls per 1000 guest instructions, at most 1
 //

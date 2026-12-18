@@ -22,13 +22,13 @@ add_library(netphys STATIC
 target_include_directories(netphys PUBLIC
   ${CMAKE_SOURCE_DIR})                 # so #include "fdbserver/netphys/*.h" resolves
 
-# The CRUX of the seal: libnetphys links fz (the sans-io transport) and, later, the physics guest ELF
+# The CRUX of the seal: libnetphys links fz (the sans-io transport) and, later, the MuJoCo guest ELF
 # data output -- but NOTHING from flow / fdbclient / fdbserver internals. Do not add fdbserver_* or
 # flow targets here; the Nix why-depends check (Stage 7) asserts this closure is flow-free.
 target_link_libraries(netphys PUBLIC
   fz_ca
   fz_quic)
-# target_link_libraries(netphys PUBLIC physics_guest_elf)   # TODO Stage 3/7: the rv64gc ELF data dep
+# target_link_libraries(netphys PUBLIC mujoco_guest_elf)   # TODO Stage 3/7: the rv64gc ELF data dep
 
 # ---- netphysd: the sealed sidecar binary (its OWN main; NOT add_flow_target) --------------------
 # Plain add_executable so no flow/Net2 is dragged in -- the binary links ONLY libnetphys + libfdb_c +

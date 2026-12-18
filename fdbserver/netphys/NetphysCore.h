@@ -9,12 +9,13 @@
  * STATUS: FILLED (Plan I Stage 3). The FENCE'd RV64GC interpreter is carved into FlowRV.h; RelEngine is
  * carved into RelEngine.h (templated over Txn); the authority (rebacApply / doGuardedCommit), the
  * relational query, the content-addressed guest-ELF asset fold, the 64 Hz world tick and the sans-io
- * fz_quic edge pump are the member bodies below. The physics guest runs bit-identically on this exact
- * interpreter core (resident_proof determinism, flowrv_differential guest).
+ * fz_quic edge pump are the member bodies below. The de-risk (spike 5023) proved MuJoCo mj_step runs
+ * bit-identically on this exact interpreter core; the physics determinism gate (NetphysCompute) now
+ * proves it THROUGH the carved libnetphys.
  *
  * WHAT CARVED IN HERE (see CARVE_MAP.md for the full move/stay table):
  *   - the FlowRV rv64gc interpreter      -> FlowRV.h (verbatim decode/execute + the Linux-syscall bridge)
- *   - rebacApply / guarded-commit        <- FlowRVStore.cpp doGuardedCommit
+ *   - rebacApply / guarded-commit        <- FlowRVStore.cpp doGuardedCommit, HidamaWt.cpp rebacApply
  *   - the RelEngine relational evaluator -> RelEngine.h (templated over Txn)
  *   - EntityPacket + rot swing-twist     <- NetphysWire.h (ported from spec/Hidama/EntityPacket.lean)
  *   - the fz_quic WT demux + per-peer map <- stepEdge, driven through IIoDriver
@@ -50,10 +51,10 @@ extern "C" {
 
 namespace netphys {
 
-// The referee outcomes the guest / wire observe (FlowRVStore.cpp doGuardedCommit).
+// The referee outcomes the guest / wire observe (HidamaWt.cpp:28, FlowRVStore.cpp doGuardedCommit).
 enum Outcome : int { OUT_COMMITTED = 0, OUT_DENIED = 1, OUT_CONFLICT = 2, OUT_ERR = 3 };
 
-// The authority action codes the wire carries (NetphysWire.h WireOp).
+// The authority action codes the wire carries (NetphysWire.h WireOp; HidamaWt.cpp:27).
 enum AuthAction : int { ACTION_GRAB = 0, ACTION_TAKE = 1, ACTION_STATE = 2, ACTION_RELEASE = 3 };
 
 // ---- the resident world tick protocol shared with the guest (mjc_world_guest.c) --------------------
@@ -185,7 +186,7 @@ inline std::vector<WorldOp> deserializeWorldOps(ByteView p_blob) {
 
 namespace detail {
 
-// Authority keyspace (spec/Hidama + netphys_gen.py): tag byte, big-endian zone,
+// Authority keyspace (spec/Hidama + netphys_gen.py; HidamaWt.cpp:44-76): tag byte, big-endian zone,
 // big-endian gid. The ENCODE codecs live once in NetphysKeys.h (shared with the bring-up tools); these
 // are the detail:: names the rest of the core uses, delegating there so there is a single definition.
 inline ByteString authKey(uint8_t p_tag, uint32_t p_zone, uint32_t p_gid) {

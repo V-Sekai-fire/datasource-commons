@@ -16,6 +16,7 @@
  * The method set is mined verbatim from the two real call sites on `v-sekai-fire/main` @ f247af82ed:
  *   - FlowRVStore.cpp:454-502  doGuardedCommit  (the referee: tracked read-check-write + commit)
  *   - FlowRVStore.cpp:540-645  the ECALL dispatch (set/commit/get/byte-get/guarded/query/next)
+ *   - HidamaWt.cpp:81-108      rebacApply       (get x3 / set / clear / commit, conflict -> outcome)
  *   - RelEngine.cpp:214-261    query            (getRange forward + point get, key-ordered)
  */
 #ifndef FDBSERVER_NETPHYS_INETPHYSTXN_H

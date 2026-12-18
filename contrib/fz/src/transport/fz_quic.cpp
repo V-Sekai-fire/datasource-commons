@@ -2,27 +2,24 @@
 // SPDX-License-Identifier: MIT
 #include "fz_quic.h"
 
+#include <mbedtls/x509_crt.h>
 #include <picotls.h>
-#include <picotls/openssl.h>
 #include <picoquic.h>
 #include <picoquic_crypto_provider_api.h>
 #include <picoquic_internal.h>
 #include <h3zero_common.h>
 #include <pico_webtransport.h>
+#include <ptls_mbedtls.h>
 #include <tls_api.h>
-
-#include <openssl/pem.h>
-#include <openssl/x509.h>
-#include <openssl/x509_vfy.h>
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
-// Defined in fz_simtime.cpp: the simulator's fixed logical clock for certificate-validity checks, or unset.
-extern "C" int fz_fixed_time_get(int64_t *r_when);
+// Declared in ptls_mbedtls_sign.c but not in its header: a verifier over trust roots already parsed.
+extern "C" ptls_mbedtls_verify_certificate_t *ptls_mbedssl_init_verify_certificate_complete(mbedtls_x509_crt *p_trust_ca,
+		mbedtls_x509_crl *p_trust_crl, int (*p_f_vrfy)(void *, mbedtls_x509_crt *, int, uint32_t *), void *p_vrfy);
 
 // picoquic_ptls_minicrypto.c is not compiled; tls_api.c still references its loader.
 extern "C" void picoquic_ptls_minicrypto_load(int) {
@@ -57,14 +54,14 @@ struct fz_quic {
 
 namespace {
 
-// Once, before the first context: register only the OpenSSL crypto provider with picoquic's TLS API.
+// Once, before the first context: a later reset reloads mbedTLS under contexts that hold its suites.
 bool tls_ready() {
 	static int s_ready = -1;
 	if (s_ready < 0) {
-		// OpenSSL is the crypto library FoundationDB already links; the simulator makes it deterministic
-		// through flow's bindDeterministicRandomToOpenssl().
-		picoquic_tls_api_reset(TLS_API_INIT_FLAGS_NO_MINICRYPTO | TLS_API_INIT_FLAGS_NO_MBEDTLS | TLS_API_INIT_FLAGS_NO_FUSION);
-		s_ready = 1;
+		s_ready = ptls_mbedtls_init() == 0 ? 1 : 0;
+		if (s_ready == 1) {
+			picoquic_tls_api_reset(TLS_API_INIT_FLAGS_NO_MINICRYPTO | TLS_API_INIT_FLAGS_NO_OPENSSL | TLS_API_INIT_FLAGS_NO_FUSION);
+		}
 	}
 	return s_ready == 1;
 }
@@ -164,87 +161,36 @@ int on_session_event(picoquic_cnx_t *p_cnx, uint8_t *p_bytes, size_t p_length, p
 }
 
 bool set_chain(picoquic_quic_t *p_quic, const char *p_cert_pem) {
-	BIO *bio = BIO_new_mem_buf(p_cert_pem, -1);
-	X509 *cert = bio != nullptr ? PEM_read_bio_X509(bio, nullptr, nullptr, nullptr) : nullptr;
-	BIO_free(bio);
-	if (cert == nullptr) {
+	mbedtls_x509_crt crt;
+	mbedtls_x509_crt_init(&crt);
+	if (mbedtls_x509_crt_parse(&crt, reinterpret_cast<const unsigned char *>(p_cert_pem), strlen(p_cert_pem) + 1) != 0) {
+		mbedtls_x509_crt_free(&crt);
 		return false;
 	}
-	int length = i2d_X509(cert, nullptr);
 	ptls_iovec_t *certs = static_cast<ptls_iovec_t *>(malloc(sizeof(ptls_iovec_t)));
-	uint8_t *der = length > 0 ? static_cast<uint8_t *>(malloc(size_t(length))) : nullptr;
-	bool ok = certs != nullptr && der != nullptr;
-	if (ok) {
-		uint8_t *cursor = der;
-		ok = i2d_X509(cert, &cursor) == length;
-	}
-	X509_free(cert);
-	if (!ok) {
-		free(der);
-		free(certs);
-		return false;
-	}
-	certs[0] = ptls_iovec_init(der, size_t(length));
+	uint8_t *der = static_cast<uint8_t *>(malloc(crt.raw.len));
+	memcpy(der, crt.raw.p, crt.raw.len);
+	certs[0] = ptls_iovec_init(der, crt.raw.len);
+	mbedtls_x509_crt_free(&crt);
 	picoquic_set_tls_certificate_chain(p_quic, certs, 1);
 	return true;
 }
 
-// The OpenSSL provider loads a private key from a file; fz holds it in memory, so set the sign-certificate on
-// picoquic's TLS context directly, the way the provider would for a key read off disk.
-bool set_key(picoquic_quic_t *p_quic, const char *p_key_pem) {
-	BIO *bio = BIO_new_mem_buf(p_key_pem, -1);
-	EVP_PKEY *key = bio != nullptr ? PEM_read_bio_PrivateKey(bio, nullptr, nullptr, nullptr) : nullptr;
-	BIO_free(bio);
-	if (key == nullptr) {
-		return false;
-	}
-	ptls_openssl_sign_certificate_t *signer =
-			static_cast<ptls_openssl_sign_certificate_t *>(malloc(sizeof(ptls_openssl_sign_certificate_t)));
-	bool ok = signer != nullptr && ptls_openssl_init_sign_certificate(signer, key) == 0;
-	EVP_PKEY_free(key);
-	if (!ok) {
-		free(signer);
-		return false;
-	}
-	static_cast<ptls_context_t *>(p_quic->tls_master_ctx)->sign_certificate = &signer->super;
-	return true;
-}
-
-void dispose_verifier(ptls_verify_certificate_t *p_verifier) {
-	ptls_openssl_dispose_verify_certificate(reinterpret_cast<ptls_openssl_verify_certificate_t *>(p_verifier));
-	free(p_verifier);
-}
-
 bool set_verifier(picoquic_quic_t *p_quic, const char *p_root_pem) {
-	BIO *bio = BIO_new_mem_buf(p_root_pem, -1);
-	X509 *root = bio != nullptr ? PEM_read_bio_X509(bio, nullptr, nullptr, nullptr) : nullptr;
-	BIO_free(bio);
-	if (root == nullptr) {
+	mbedtls_x509_crt *roots = static_cast<mbedtls_x509_crt *>(malloc(sizeof(mbedtls_x509_crt)));
+	mbedtls_x509_crt_init(roots);
+	if (mbedtls_x509_crt_parse(roots, reinterpret_cast<const unsigned char *>(p_root_pem), strlen(p_root_pem) + 1) != 0) {
+		mbedtls_x509_crt_free(roots);
+		free(roots);
 		return false;
 	}
-	X509_STORE *store = X509_STORE_new();
-	ptls_openssl_verify_certificate_t *verifier =
-			static_cast<ptls_openssl_verify_certificate_t *>(malloc(sizeof(ptls_openssl_verify_certificate_t)));
-	bool ok = store != nullptr && verifier != nullptr && X509_STORE_add_cert(store, root) == 1;
-	if (ok) {
-		// Under the simulator pin the verifier's clock to the logical time, as the mbedTLS build did with
-		// fz_set_fixed_time; a cert minted around it then verifies reproducibly. Live keeps the wall clock.
-		int64_t when = 0;
-		if (fz_fixed_time_get(&when) != 0) {
-			X509_STORE_set_flags(store, X509_V_FLAG_USE_CHECK_TIME);
-			X509_VERIFY_PARAM_set_time(X509_STORE_get0_param(store), time_t(when));
-		}
-		ok = ptls_openssl_init_verify_certificate(verifier, store) == 0;
-	}
-	X509_free(root);
-	if (store != nullptr) {
-		X509_STORE_free(store);
-	}
-	if (!ok) {
-		free(verifier);
+	ptls_mbedtls_verify_certificate_t *verifier = ptls_mbedssl_init_verify_certificate_complete(roots, nullptr, nullptr, nullptr);
+	if (verifier == nullptr) {
+		mbedtls_x509_crt_free(roots);
+		free(roots);
 		return false;
 	}
-	picoquic_set_verify_certificate_callback(p_quic, &verifier->super, dispose_verifier);
+	picoquic_set_verify_certificate_callback(p_quic, &verifier->super, ptls_mbedtls_dispose_verify_certificate);
 	return true;
 }
 
@@ -293,7 +239,9 @@ extern "C" fz_quic *fz_quic_new(int p_is_server, const char *p_cert_pem, const c
 		delete self;
 		return nullptr;
 	}
-	bool ok = set_chain(quic, p_cert_pem) && set_key(quic, p_key_pem) && set_verifier(quic, p_root_pem);
+	bool ok = set_chain(quic, p_cert_pem) &&
+			picoquic_set_tls_key(quic, reinterpret_cast<const uint8_t *>(p_key_pem), strlen(p_key_pem)) == 0 &&
+			set_verifier(quic, p_root_pem);
 	if (!ok) {
 		picoquic_free(quic);
 		delete self;
