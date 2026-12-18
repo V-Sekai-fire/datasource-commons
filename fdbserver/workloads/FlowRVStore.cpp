@@ -22,9 +22,11 @@
 #include "flowrvstore_guest.h"
 #include "flow/Trace.h"
 
-// The scalar float path honors the instruction/fcsr rounding mode via the host FP environment, so the
-// compiler must not contract or reorder FP ops across the fesetround calls below. (No -ffast-math in the
-// fork's fdbserver flags; std::fma is an explicit, single correctly-rounded fused op, which is deterministic.)
+// The scalar float path honors the instruction/fcsr rounding mode via the host FP environment: RNE ops make no
+// fenv call, other modes switch around the op behind compiler barriers (pinned), and the host's sticky flags fold
+// into fcsr lazily. (No -ffast-math in the fork's fdbserver flags; std::fma is an explicit, single
+// correctly-rounded fused op, which is deterministic.) RMM arithmetic still rounds to nearest-even: no host
+// mode ties away, and compilers emit RMM only for conversions (lround), which round exactly.
 #pragma STDC FENV_ACCESS ON
 
 struct FlowRVStoreWorkload : TestWorkload {
@@ -279,12 +281,34 @@ struct FlowRVStoreWorkload : TestWorkload {
 			return FE_TONEAREST; // RNE (000) and RMM (100)
 		}
 	}
+	// Lazy fflags (as netphys/FlowRV.h): the host's sticky IEEE flags accumulate across guest FP ops and fold
+	// into fcsr only where fcsr is observable (a Zicsr access, an ECALL into the host), so an FP op costs no fenv
+	// call unless its rm is not RNE. Exact because the host raises a flag outside a rounded op only where the
+	// guest sets the same flag itself (signalling compares and sNaN tests set NV both ways).
+	bool roundingSwitched = false;
 	void beginRounded(uint32_t rmField) {
-		std::fesetround(hostRoundingMode(rmField));
-		std::feclearexcept(FE_ALL_EXCEPT);
+		int mode = hostRoundingMode(rmField);
+		roundingSwitched = mode != FE_TONEAREST;
+		if (roundingSwitched)
+			std::fesetround(mode);
 	}
-	void endRounded() { // fold the host's raised IEEE flags into fcsr.fflags, then restore the default mode
+	void endRounded() {
+		if (roundingSwitched)
+			std::fesetround(FE_TONEAREST);
+	}
+	// Without -frounding-math the compiler treats FP ops as independent of the rounding mode and may move them
+	// across fesetround. Passing operands and results through these barriers keeps each op inside its region.
+	template <class T>
+	static T pinned(T value) {
+		asm volatile("" : "+x"(value)::"memory");
+		return value;
+	}
+	// Host code (an ECALL's work, other actors) raises flags of its own; the guest must never see them.
+	static void discardHostFlags() { std::feclearexcept(FE_ALL_EXCEPT); }
+	void foldHostFlags() { // move the host's raised IEEE flags into fcsr.fflags and clear them
 		int raised = std::fetestexcept(FE_ALL_EXCEPT);
+		if (raised == 0)
+			return;
 		if (raised & FE_INEXACT)
 			fcsr |= 0x01; // NX
 		if (raised & FE_UNDERFLOW)
@@ -295,7 +319,7 @@ struct FlowRVStoreWorkload : TestWorkload {
 			fcsr |= 0x08; // DZ
 		if (raised & FE_INVALID)
 			fcsr |= 0x10; // NV
-		std::fesetround(FE_TONEAREST);
+		std::feclearexcept(FE_ALL_EXCEPT);
 	}
 
 	static uint64_t classifyDouble(double value) {
@@ -365,9 +389,19 @@ struct FlowRVStoreWorkload : TestWorkload {
 			fcsr |= 0x10;
 			return isUnsigned ? (int64_t)-1 : (is64Bit ? INT64_MAX : (int64_t)INT32_MAX);
 		}
-		beginRounded(rmField);
-		double rounded = std::nearbyint(value);
-		endRounded();
+		// RTZ (C's cast) is trunc and RMM (lround's) is round, ties away from zero, in any host mode, with no fenv
+		// call; neither raises a flag, like nearbyint. RNE, RDN and RUP use the host mode.
+		uint32_t mode = rmField == 7 ? (fcsr >> 5) & 7 : rmField;
+		double rounded;
+		if (mode == 1) {
+			rounded = std::trunc(value);
+		} else if (mode == 4) {
+			rounded = std::round(value);
+		} else {
+			beginRounded(rmField);
+			rounded = pinned(std::nearbyint(pinned(value)));
+			endRounded();
+		}
 		double low = isUnsigned ? 0.0 : (is64Bit ? -9223372036854775808.0 : -2147483648.0);
 		double high = isUnsigned ? (is64Bit ? 18446744073709551616.0 : 4294967296.0)
 		                         : (is64Bit ? 9223372036854775808.0 : 2147483648.0);
@@ -398,20 +432,28 @@ struct FlowRVStoreWorkload : TestWorkload {
 		case 0x03: // FDIV
 			beginRounded(f3);
 			if (isDouble) {
-				double x = readDouble(rs1), y = readDouble(rs2);
-				writeDouble(rd, funct5 == 0x00 ? x + y : funct5 == 0x01 ? x - y : funct5 == 0x02 ? x * y : x / y);
+				double x = pinned(readDouble(rs1)), y = pinned(readDouble(rs2));
+				writeDouble(rd,
+				            pinned(funct5 == 0x00   ? x + y
+				                   : funct5 == 0x01 ? x - y
+				                   : funct5 == 0x02 ? x * y
+				                                    : x / y));
 			} else {
-				float x = readSingle(rs1), y = readSingle(rs2);
-				writeSingle(rd, funct5 == 0x00 ? x + y : funct5 == 0x01 ? x - y : funct5 == 0x02 ? x * y : x / y);
+				float x = pinned(readSingle(rs1)), y = pinned(readSingle(rs2));
+				writeSingle(rd,
+				            pinned(funct5 == 0x00   ? x + y
+				                   : funct5 == 0x01 ? x - y
+				                   : funct5 == 0x02 ? x * y
+				                                    : x / y));
 			}
 			endRounded();
 			break;
 		case 0x0b: // FSQRT
 			beginRounded(f3);
 			if (isDouble)
-				writeDouble(rd, std::sqrt(readDouble(rs1)));
+				writeDouble(rd, pinned(std::sqrt(pinned(readDouble(rs1)))));
 			else
-				writeSingle(rd, std::sqrt(readSingle(rs1)));
+				writeSingle(rd, pinned(std::sqrt(pinned(readSingle(rs1)))));
 			endRounded();
 			break;
 		case 0x04: // FSGNJ / FSGNJN / FSGNJX: take all but the sign from rs1; no flags, no NaN canonicalization
@@ -437,9 +479,9 @@ struct FlowRVStoreWorkload : TestWorkload {
 		case 0x08: // FCVT.S.D (fmt=0, narrows, rounds) / FCVT.D.S (fmt=1, widens, exact)
 			beginRounded(f3);
 			if (isDouble)
-				writeDouble(rd, (double)readSingle(rs1));
+				writeDouble(rd, pinned((double)pinned(readSingle(rs1))));
 			else
-				writeSingle(rd, (float)readDouble(rs1));
+				writeSingle(rd, pinned((float)pinned(readDouble(rs1))));
 			endRounded();
 			break;
 		case 0x14: { // FEQ (f3=2) / FLT (f3=1) / FLE (f3=0) -> integer rd
@@ -478,14 +520,16 @@ struct FlowRVStoreWorkload : TestWorkload {
 		case 0x1a: { // FCVT.S/D from an integer rs1 (rs2: bit0 unsigned, bit1 64-bit)
 			bool isUnsigned = (rs2 & 1) != 0, is64Bit = (rs2 & 2) != 0;
 			beginRounded(f3);
+			int64_t source = x[rs1];
+			asm volatile("" : "+r"(source)::"memory"); // the conversion reads it only after the mode switch
 			if (isDouble) {
 				writeDouble(rd,
-				            is64Bit ? (isUnsigned ? (double)(uint64_t)x[rs1] : (double)(int64_t)x[rs1])
-				                    : (isUnsigned ? (double)(uint32_t)x[rs1] : (double)(int32_t)x[rs1]));
+				            pinned(is64Bit ? (isUnsigned ? (double)(uint64_t)source : (double)source)
+				                           : (isUnsigned ? (double)(uint32_t)source : (double)(int32_t)source)));
 			} else {
 				writeSingle(rd,
-				            is64Bit ? (isUnsigned ? (float)(uint64_t)x[rs1] : (float)(int64_t)x[rs1])
-				                    : (isUnsigned ? (float)(uint32_t)x[rs1] : (float)(int32_t)x[rs1]));
+				            pinned(is64Bit ? (isUnsigned ? (float)(uint64_t)source : (float)source)
+				                           : (isUnsigned ? (float)(uint32_t)source : (float)(int32_t)source)));
 			}
 			endRounded();
 		} break;
@@ -818,11 +862,11 @@ struct FlowRVStoreWorkload : TestWorkload {
 			bool negateAddend = (op == 0x47 || op == 0x4f); // FMSUB / FNMADD subtract the addend
 			beginRounded(f3);
 			if (fmt == 1) {
-				double m1 = readDouble(rs1), m2 = readDouble(rs2), ad = readDouble(rs3);
-				writeDouble(rd, std::fma(negateProduct ? -m1 : m1, m2, negateAddend ? -ad : ad));
+				double m1 = pinned(readDouble(rs1)), m2 = pinned(readDouble(rs2)), ad = pinned(readDouble(rs3));
+				writeDouble(rd, pinned(std::fma(negateProduct ? -m1 : m1, m2, negateAddend ? -ad : ad)));
 			} else {
-				float m1 = readSingle(rs1), m2 = readSingle(rs2), ad = readSingle(rs3);
-				writeSingle(rd, std::fmaf(negateProduct ? -m1 : m1, m2, negateAddend ? -ad : ad));
+				float m1 = pinned(readSingle(rs1)), m2 = pinned(readSingle(rs2)), ad = pinned(readSingle(rs3));
+				writeSingle(rd, pinned(std::fmaf(negateProduct ? -m1 : m1, m2, negateAddend ? -ad : ad)));
 			}
 			endRounded();
 		} break;
@@ -836,6 +880,7 @@ struct FlowRVStoreWorkload : TestWorkload {
 				return ECALL; // ECALL / EBREAK -> host ABI
 			// Zicsr, modeling only the F/D status registers: fflags (0x001), frm (0x002), fcsr (0x003).
 			uint32_t csr = (ins >> 20) & 0xfff;
+			foldHostFlags(); // the guest reads or writes fflags here, so its lazily held flags land first
 			uint64_t cur;
 			if (csr == 0x001)
 				cur = fcsr & 0x1f;
@@ -1293,6 +1338,7 @@ struct FlowRVStoreWorkload : TestWorkload {
 			}
 		}
 		Transaction tr(cx);
+		self->discardHostFlags();
 		while (true) {
 			StepR r = self->step();
 			if (r == HALT) {
@@ -1301,6 +1347,7 @@ struct FlowRVStoreWorkload : TestWorkload {
 			}
 			if (r == ECALL) {
 				self->ecalls++;
+				self->foldHostFlags(); // the guest's flags before host code (and other actors) raise their own
 				uint64_t opn = (uint64_t)self->x[17], a0 = (uint64_t)self->x[10], a1 = (uint64_t)self->x[11];
 				uint64_t a2 = (uint64_t)self->x[12], a3 = (uint64_t)self->x[13];
 				if (opn == 20) { // set
@@ -1376,9 +1423,13 @@ struct FlowRVStoreWorkload : TestWorkload {
 					break;
 				}
 				self->pc += 4;
+				self->discardHostFlags();
 			}
-			if (self->instrs % 64 == 0)
+			if (self->instrs % 64 == 0) {
+				self->foldHostFlags(); // other actors run during the yield and raise flags of their own
 				co_await yield();
+				self->discardHostFlags();
+			}
 		}
 		TraceEvent("FlowRVStoreResult")
 		    .detail("Report", self->report)
