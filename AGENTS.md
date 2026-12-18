@@ -1,6 +1,154 @@
 # AGENTS.md
 
-This file provides guidance to AI coding agents working in this repository.
+Guidance for AI coding agents working in this repository.
+
+## This repo is a fork
+
+A V-Sekai fork of Apple FoundationDB **8.0** (`V-Sekai-fire/datasource-foundationdb-layers`). 8.0 dropped the
+mono actor compiler, so Flow is plain **C++20 coroutines** (`co_await`/`co_return` in ordinary `.cpp`/`.h`
+— there are no `.actor.cpp` files). Boost 1.89, protocol B080 (`0x0FDB00B080000000`), API 800.
+
+On top of upstream the fork carries only **additive** content:
+
+- `fdbserver/netphys/` — the netphysd authority and the `libnetphys` layer it is carved from: the FlowRV
+  rv64imac interpreter, the relational evaluator, island leases, silent islands, Morton-keyed rows and the
+  WebTransport edge. `CARVE_MAP.md` is the map of what is the layer and what stays in the workload;
+  `key_inventory.md` documents the gate that keeps `key_inventory.tsv` in step with the key builders.
+- `fdbserver/workloads/` — the simulation drivers of all of it: `FlowRVStore.cpp` (the interpreter as a
+  workload), `NetphysServer.cpp`, `NetphysCompute.cpp`, `HidamaWt.cpp`, `FlowQuicUdp.cpp`,
+  `workloads/RelEngine.{h,cpp}` (the Plan E engine the workloads evaluate against) and their `.toml`s.
+- `guests/` — the freestanding RISC-V (rv64imac) guest trees: `avbd`, `godot`, `lean`.
+- `contrib/fz/` — a vendored sans-io QUIC/HTTP-3 stack (picoquic on FoundationDB's OpenSSL, plus the
+  mbedTLS glue netphysd's metrics client still uses) for the WebTransport edge.
+- `layers/` — the V-Sekai layer libraries, built apart from fdbserver: `vsekaiCommons/design/` (the core
+  contract — CORE, PRD, GEOMETRY, LOCKSTEP, PROTOCOL), `morton/` (C generated from the `lean/` specs, which
+  the `morton-regen` job regenerates and compares), `tidecaller/`, `tidepool/`, `tidecore/`, `udp/`,
+  `tickpool/`, `wire/`, `fdblayer/`, `containers/`, `pubsub/`, `taskbucket/`, `json/`,
+  `compressedColumn/`, `bulkload/`.
+
+Everything else is upstream FoundationDB. For core subsystems, build-from-source,
+coroutine/`TraceEvent` pitfalls, naming (camelCase / PascalCase / UPPER_CASE), knobs, and code-review
+expectations, the inherited sections below and `README.md` apply unchanged; `design/AI-generated/` holds
+the subsystem maps (start at `foundationdb_subsystem_map.md`; simulation is `subsystem_12_simulation_testing.md`).
+
+## Build (nix, client lib)
+
+nixpkgs has no `foundationdb_8`, so `flake.nix` builds the client library from scratch as a gcc-16
+derivation (coroutine `-fcoroutines`), pinning boost 1.89.0 / fmt 11.1.4 / msgpack 3.3.0 / toml11 3.8.1:
+
+```bash
+nix build --extra-experimental-features 'nix-command flakes' .#libfdb_c   # == .#default == .#foundationdb
+```
+
+All three outputs are the same derivation and produce `lib/libfdb_c.so` only. The flake has **no
+`fdbserver` output** — build the simulation server with cmake/ninja (`ninja fdbserver`, see the Build
+section below). Either build is a long gcc-16 compile; run it as a systemd user oneshot, not in the
+foreground (see the `service-oneshot-jobs` skill).
+
+## Determinism gate (done = BUGGIFY-green, not link-green)
+
+A FlowRV/hidama change is done only when its workload is deterministic under the simulator, not merely
+when it compiles:
+
+```bash
+bin/fdbserver -r simulation -f fdbserver/workloads/<workload>.toml -s <seed> -b on   # run twice per seed, across seeds
+```
+
+**Pass = fork-free + the two same-seed runs print a bit-identical `Unseed`**, and the workload's own
+assertion holds (`expectReport` / `check()`). A `SevError` `TraceEvent` fails the run (see inherited
+Testing notes). Key tomls: `FlowRVStore*.toml` (ByteSmoke, Ctype, Elf, Query, netphys), `HidamaWt.toml`,
+`FlowQuicUdp.toml`. The authoritative guest machine is **rv64imac** — build guest ELFs from `guests/*.c`
+against it:
+
+```bash
+clang --target=riscv64 -march=rv64imac -mabi=lp64 -nostdlib -nostartfiles -static -fuse-ld=lld -O2 \
+  guests/<guest>.c -o <guest>.elf
+```
+
+The FlowRV decoder is being extended to the full imac machine (branch `feat/flowrv-rv64imac`). Until
+that lands, guests transitionally build `-march=rv64i`, which runs on the imac interpreter unchanged
+(i ⊂ imac); treat rv64i as the retiring flag, not a parallel target — new guests target rv64imac.
+
+## FlowRV / hidama model
+
+Minimal host, logic in the guest: `FlowRVStore.cpp` is the RISC-V (rv64imac) interpreter + a flat memory arena +
+ECALLs (set/commit/get/query/report/exit against the ambient FDB transaction); everything non-essential
+lives in the guest ELF. The relational engine (`RelEngine`) is **host-side**, rules-and-facts-as-data,
+and deterministic by construction — every FDB read is key-ordered and every container iterated is a
+`std::vector`. Introducing an `unordered_map` iteration (or any seed-independent ordering) breaks
+`Unseed` and fails the gate.
+
+## netphysd (`fdbserver/netphys/`)
+
+netphysd is the cube sandbox's authority: one process steps the physics guest for each island (zone) it holds and
+commits each tick under an island lease. What a change there has to keep in mind:
+
+- **Islands.** Each zone is its own guest world with its own lease (`NetphysLease.h`). Pushes route by
+  `(zone, gid)`, not by gid alone. Merge (`NETPHYSD_MERGE`) is off on the live server, so a held cube does not
+  touch the cubes of another island. A zone's start world is data: `scene_place` rows (`NetphysScene.h`), read
+  at RESET and applied as PLACE ops in one input buffer.
+- **Silent islands** (`NetphysSilent.h`). An island whose cubes all sleep, with no hold, no pending op, no forced
+  snapshot and no staged retry, ticks once a second: a digest-only commit renews its lease. Its heartbeat
+  still goes out every turn.
+- **The tick budget is 15.6 ms (64 Hz), and the FDB commit dominates it.** Each island's tick steps, then waits
+  on its commit (`commitStagedTick` runs to completion), and islands tick one after another. A tick that runs
+  late is never made up. Measured off-live on 2026-12-07: an island in play takes 4–13 ms to step and
+  12–14 ms to commit, so it runs at about 30–40 ticks/s (V-Sekai-fire/hidama-netphysd#74). The lever is
+  overlapping tick N's commit with tick N+1's step, not more CPU.
+- **Edits to `NetphysCore.h` rebuild a lot.** The fdbserver workloads `NetphysServer.cpp` and
+  `NetphysCompute.cpp` include it, so a change there rebuilds far more than netphysd, locally and in CI. Put a
+  netphysd-only constant in `netphysd_main.cpp` or a new header.
+- **Compile with the flake's gcc 16.** An older system `c++` can fail with an internal compiler error inside
+  `NetphysCore.h`; that says nothing about the change.
+
+### netphys tools (proofs and differentials)
+
+Each is a small executable under `fdbserver/netphys/tools/`, built `EXCLUDE_FROM_ALL`. A new one is wired in three
+places, or CI never runs it: `fdbserver/netphys/CMakeLists.txt`, `netphysToolTargets` in `flake.nix`, and a
+step in `.github/workflows/netphys.yml`. Each prints its checks and a final PASS or FAIL. Each carries planted
+controls that must fail in the same run: a gate whose control passes cannot see what it claims to check.
+Corpora generated by the hidama Lean specs (`store-*-v1.txt`) are copied in byte for byte, and the tool's
+header names the commit they came from. casync's pure parts (chunker, caibx, SHA-512/256) are in
+`contrib/fz/src/casync/casync_index.h`, so a tool can check them while `FZ_BUILD_CASYNC` stays off.
+
+## Fork code conventions (on top of the inherited ones)
+
+Inherited clang-format/clang-tidy and naming apply (CI: `.github/workflows/format.yml` runs
+clang-format-19, `.github/workflows/tidy.yml` runs clang-tidy; both **skip `contrib/`**). Run the format check
+locally as CI does: `nix develop .#format --command prek run --all-files .:clang-format` (the hook is in
+`.pre-commit-config.yaml`; `prek install` runs it on commit). `.clang-format`
+is Mozilla-based, tabs for indentation, 120-column limit. Fork deltas:
+
+- **No `auto`** — spell the type out. The sole exception is the FDB-mandated
+  `static constexpr auto NAME` in a workload.
+- **No abbreviations in names** — full descriptive words (Godot style); the last main commit spelled out
+  abbreviated names across the Plan E workloads.
+- Comments ~3%, why-not-what (the inherited Code Comments section expands this).
+- Register a workload with `WorkloadFactory<T>(UntrustedMode::False)` plus a `static constexpr auto NAME`.
+
+## Commits, PRs, and pushing
+
+- Author **and** committer: `K. S. Ernest (iFire) Lee <fire@users.noreply.github.com>` — this is a
+  public repo, so use the GitHub noreply address, never a private email.
+- Sentence-case imperative subjects; **no** conventional-commit prefixes (`feat:`/`fix:`/`docs:`) and
+  **no** component: prefixes. **No AI/Claude attribution lines.** Use plain `git` (not wrapper tooling
+  that stamps attribution).
+- Commit and push straight to `main`; no PR is required (release branches get cherry-picks — see inherited
+  Branching).
+- Push over an OpenBao-minted GitHub App token — never paste the token; redact `://[^@]*@` from any
+  logged URL. Recipe (cert path is per-desk): cert-login to the local Bao, read
+  `github/token org_name=V-Sekai-fire`, then push over https embedding the token as `x-access-token`.
+
+## Related repos
+
+The hidama design, specs, and spikes (Lean) live in **`V-Sekai-fire/hidama-netphysd`** under `hidama-fdb/`
+(`V-Sekai-fire/hidama-fdb` is archived; RFD serials in `hidama-fdb/docs/rfd/SERIALS.md`); the engine code lives
+here in the fork, and the cube sandbox page in `V-Sekai-fire/hidama-cube-sandbox`. Keep the two in sync when the ABI or the
+relational model changes.
+
+---
+
+*Everything below is inherited FoundationDB guidance and applies to the fork unchanged.*
 
 ## Build
 
@@ -166,7 +314,7 @@ Unless you have specific instructions to the contrary, when asked to review code
 
 ## Branching
 
-PRs target `main`. Release branches receive cherry-picks rather than direct PRs — don't open backport PRs without confirming first.
+Work lands on `main`, pushed directly or through a PR. Release branches receive cherry-picks rather than direct PRs — don't open backport PRs without confirming first.
 
 ## Design Docs
 

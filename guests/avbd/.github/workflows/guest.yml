@@ -1,0 +1,108 @@
+name: guest
+
+# cube.elf, the AVBD netphys guest, built in the nix devshell (flake.nix) from pinned sources, plus the native
+# gates (tools/gate.sh): the frontier, whose planted defects must fail, and the translation gate, whose planted
+# nudge must be caught. Pull requests build and gate; main and a dispatch also publish a draft release on the
+# commit's Go pseudo-version tag (RFD66606-2312).
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DEPS: ${{ github.workspace }}/deps
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: cachix/install-nix-action@v32
+      - uses: actions/checkout@v5
+
+      - name: Sibling checkouts and the netphysd headers
+        run: |
+          mkdir -p "$DEPS"
+          for r in repository-riscv64-sysroot interactor-lean-guest; do
+            git clone -q --depth 1 "https://github.com/V-Sekai-fire/$r" "$DEPS/$r"
+          done
+          sh tools/fetch-netphys-headers.sh "$DEPS/netphys"
+
+      - name: cube.elf in the nix devshell
+        run: |
+          nix develop . --command sh tools/build-guest.sh \
+            "$DEPS/repository-riscv64-sysroot" "$DEPS/interactor-lean-guest" "$DEPS/netphys" build/rv64
+          file build/rv64/cube.elf | tee /dev/stderr | grep -q 'ELF 64-bit LSB executable, UCB RISC-V.*double-float ABI.*statically linked'
+
+      - name: The native bench, the same Lean engine and kernels
+        run: |
+          mkdir -p "$RUNNER_TEMP/native" && cp -r lean/Cube "$RUNNER_TEMP/native/"
+          cd "$RUNNER_TEMP/native"
+          # shellcheck disable=SC2016 # expanded inside the devshell
+          nix develop "$GITHUB_WORKSPACE" --command sh -c \
+            'LEAN=$(cd "$GITHUB_WORKSPACE/lean" && dirname "$(dirname "$(elan which lean)")") NETPHYS_SOURCE="$DEPS/netphys" bash "$GITHUB_WORKSPACE/guest/build-native.sh"'
+          cp bench "$GITHUB_WORKSPACE/bench"
+
+      - name: Gates, each with its planted control
+        run: sh tools/gate.sh
+
+      - name: Name the ELF and record the pins it was built against
+        run: |
+          mkdir -p "$OUT"
+          cp build/rv64/cube.elf "$OUT/cube.elf"
+          { echo "sysroot $(git -C "$DEPS/repository-riscv64-sysroot" rev-parse HEAD)"
+            echo "lean-guest $(git -C "$DEPS/interactor-lean-guest" rev-parse HEAD)"
+            echo "netphys-headers datasource-foundationdb $(sed -n 's/^COMMIT=//p' tools/fetch-netphys-headers.sh)"
+            echo "slangc $(nix develop . --command slangc -version 2>&1 | tail -1)"; } > "$OUT/cube.elf.siblings.txt"
+          cat "$OUT/cube.elf.siblings.txt"
+          sha256sum "$OUT/cube.elf"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cube-elf
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: cube-elf
+          path: release
+
+      - name: Go pseudo-version tag (RFD66606-2312)
+        id: tag
+        run: |
+          set -eu
+          tag=$(TZ=UTC git log -1 --format='v0.0.0-%cd-%h' --date=format-local:%Y%m%d%H%M%S --abbrev=12)
+          echo "$tag" | grep -Eq '^v0\.0\.0-[0-9]{14}-[0-9a-f]{12}$' || { echo "bad tag $tag"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Draft release with the ELF and its pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -eu
+          cd release && sha256sum cube.elf | tee SHA256SUMS && cd ..
+          git tag "$TAG" "$GITHUB_SHA" 2>/dev/null || true
+          git push origin "refs/tags/$TAG" || git ls-remote --exit-code origin "refs/tags/$TAG"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber release/*
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --draft --prerelease \
+              --generate-notes release/*
+          fi

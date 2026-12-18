@@ -1087,6 +1087,15 @@ struct Role {
 	static const Role BACKUP;
 	static const Role ENCRYPT_KEY_PROXY;
 	static const Role CONSISTENCYSCAN;
+	static const Role  ISLAND_AUTHORITY;
+	static const role EDGE;
+	static const role LOGIC;
+	static const role CONTENT;
+	static const role METRICS;
+	static const role IDENTITY;
+	static const role VOICE;
+	static const role EVENT_SCHEDULER;
+	static const role WEB_ORIGIN;
 
 	std::string roleName;
 	std::string abbreviation;
@@ -1120,6 +1129,24 @@ struct Role {
 			return ENCRYPT_KEY_PROXY;
 		case recruitment::ConsistencyScan:
 			return CONSISTENCYSCAN;
+		case recruitment:: ISLAND_AUTHORITY:
+			return  ISLAND_AUTHORITY;
+		case recruitment::EDGE:
+			return EDGE;
+		case recruitment::LOGIC:
+			return LOGIC;
+		case recruitment::CONTENT:
+			return CONTENT;
+		case recruitment::METRICS:
+			return METRICS;
+		case recruitment::IDENTITY:
+			return IDENTITY;
+		case recruitment::VOICE:
+			return VOICE;
+		 case recruitment::EVENT_SCHEDULER:
+			return EVENT_SCHEDULER;
+		case recruitment::WEB_ORIGIN:
+			return WEB_ORIGIN;
 		case recruitment::Worker:
 			return WORKER;
 		case recruitment::NoRole:

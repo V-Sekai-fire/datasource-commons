@@ -9,7 +9,12 @@ bindings/java/foundationdb-tests*.jar
 bindings/java/fdb-java-*-sources.jar
 packaging/msi/FDBInstaller.msi
 build/
+build-flow/
 cmake-build-*/
+
+# Nix: `nix build` result symlinks (the incremental build/ dir is covered above)
+/result
+/result-*
 
 # Generated source, build, and packaging files
 *.g.cpp
@@ -34,6 +39,7 @@ bindings/python/MANIFEST
 bindings/ruby/lib/fdboptions.rb
 bindings/ruby/fdb.gemspec
 fdbclient/vexillographer/obj/
+fdbclient/vexillographer/bin/
 fdbrpc/hgVersion*.h
 fdbrpc/SourceVersion*.h
 fdbrpc/libeio/config.h
@@ -115,3 +121,9 @@ temp/
 *.aider*
 *.fdq
 .claude/
+
+# The real MuJoCo cube-world guest ELF is 3.6 MiB; rebuild it with mjc_world_guest.build.sh.
+fdbserver/workloads/guests/mjc_world_guest.elf
+/layers/morton/lean/.lake/
+
+erl_crash.dump

@@ -54,6 +54,16 @@ enum ClusterRole {
 	RemovedRolePlaceholder1,
 	Backup,
 	EncryptKeyProxy,
+	// V-Sekai Commons roles: recruited onto the Flow runtime like the core roles.
+	 ISLAND_AUTHORITY,
+	EDGE,
+	LOGIC,
+	CONTENT,
+	METRICS,
+	IDENTITY,
+	VOICE,
+	EVENT_SCHEDULER,
+	WEB_ORIGIN,
 	Worker, // used for actor lineage tracking
 	NoRole
 };
