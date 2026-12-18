@@ -1,0 +1,2 @@
+(on_start (f u32 ((x u32) (buf ptr_u32))) ((x int) (i int)) ((set i (lit 0)) (while (call and ((call lt ((var i) (var x))) (call not ((call eq ((var i) (lit 7))))))) ((pset buf (call sub ((var i) (lit 1))) (call and ((var i) (lit 3)))) (set i (call add ((var i) (lit 1)))))) (return (var i)))) (func f u32 ((x u32) (buf ptr_u32)) ((i u32)) ((assign i (lit 0)) (while (bin land (bin lt (var i) (var x)) (un lnot (bin eq (var i) (lit 7)))) ((store buf (bin sub (var i) (lit 1)) (bin band (var i) (lit 3))) (assign i (bin add (var i) (lit 1))))) (ret (var i))))
+--

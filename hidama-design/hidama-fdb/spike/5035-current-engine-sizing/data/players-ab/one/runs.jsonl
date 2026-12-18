@@ -1,0 +1,4 @@
+{"tag":"n1-e10-h15-z9025","size":"one","sessions":1,"entities":10,"hertz":15,"zone":9025,"cubes":16,"started":1796443198.202541373,"ended":1796443226.211656016,"seconds":20,"warmup":5,"clk_tck":100,"load":"4.52 6.15 8.62"}
+{"tag":"n1-e20-h15-z9026","size":"one","sessions":1,"entities":20,"hertz":15,"zone":9026,"cubes":20,"started":1796443226.538286506,"ended":1796443256.007512796,"seconds":20,"warmup":5,"clk_tck":100,"load":"4.49 5.99 8.49"}
+{"tag":"n1-e10-h15-z9029","size":"one","sessions":1,"entities":10,"hertz":15,"zone":9029,"cubes":16,"started":1796443315.109840378,"ended":1796443343.724604253,"seconds":20,"warmup":5,"clk_tck":100,"load":"5.06 5.86 8.22"}
+{"tag":"n1-e20-h15-z9030","size":"one","sessions":1,"entities":20,"hertz":15,"zone":9030,"cubes":20,"started":1796443344.079139559,"ended":1796443373.573746203,"seconds":20,"warmup":5,"clk_tck":100,"load":"4.51 5.66 8.08"}

@@ -1,0 +1,32 @@
+1796443198.252107 desk systemd[379]: Started t5-netphysd.service - /usr/bin/taskset -c 7 /nix/store/idpcwkydxz34lh74df57lz3cnncpna6f-foundationdb-vsekai-netphysd-8.0.1/bin/netphysd.
+1796443198.266702 desk taskset[625914]: netphysd: CA source = Bao-sourced seed (mounted secret, DeriveKeyPair) (root stable across rotations)
+1796443198.274244 desk taskset[625914]: netphysd: cert sha-256 (serverCertificateHashes, base64url) = -9Am8SxQ8W8qOSsUEejx3NmnKDZNlEPNElyEwRFrpgg
+1796443198.274244 desk taskset[625914]: netphysd: leaf validity 1796443138 .. 1797566338 (13 days); cert dir /home/fire/.local/state/t5-sizing/certs; discovery :7484/cert-hash
+1796443198.274244 desk taskset[625914]: netphysd: binding UDP to 127.0.0.1 (Fly fly-global-services path)
+1796443198.280971 desk taskset[625914]: netphysd: node 41 (index 0 of 1) commits through nearest FDB via cluster file /home/fire/.local/state/t5-sizing/fdb.cluster
+1796443198.280971 desk taskset[625914]: netphysd: LEASE MODE node=41 ttl=3000ms renew=1000ms candidate zones=1
+1796443198.291903 desk taskset[625914]: netphysd: published routing endpoint node 41 -> 127.0.0.1:7483:7484
+1796443198.299342 desk taskset[625914]: netphysd: node 41 CLAIMED island zone=9025 (epoch=1, durable tick=0)
+1796443198.679030 desk taskset[625914]: netphysd: island zone=9025 resident MuJoCo world UP -- stepping per committed-op tick (cubes=16 epoch=1 tick=0 sha b0bfc6c94ca4)
+1796443198.679030 desk taskset[625914]: netphysd: serving WebTransport on udp 127.0.0.1:7483  islands=1  (fd 7)
+1796443200.245362 desk taskset[625914]: netphysd: island zone=9025 sim tick 64  awake=16  components=16  digest=bacc15b5fafcc13b
+1796443200.442599 desk taskset[625914]: netphysd: new peer 127.0.0.1:46271
+1796443200.522736 desk taskset[625914]: netphysd: RESET by player 1000 -> world re-init
+1796443200.522736 desk taskset[625914]: netphysd: op=4 gid=0 player=1000 -> COMMITTED
+1796443200.531642 desk taskset[625914]: netphysd: op=0 gid=1 player=1000 -> COMMITTED
+1796443200.547350 desk taskset[625914]: netphysd: op=0 gid=2 player=1000 -> COMMITTED
+1796443200.677424 desk taskset[625914]: netphysd: op=0 gid=3 player=1000 -> COMMITTED
+1796443200.744270 desk taskset[625914]: netphysd: op=0 gid=4 player=1000 -> COMMITTED
+1796443200.824264 desk taskset[625914]: netphysd: op=0 gid=5 player=1000 -> COMMITTED
+1796443200.900105 desk taskset[625914]: netphysd: op=0 gid=6 player=1000 -> COMMITTED
+1796443200.973870 desk taskset[625914]: netphysd: op=0 gid=7 player=1000 -> COMMITTED
+1796443201.053946 desk taskset[625914]: netphysd: op=0 gid=8 player=1000 -> COMMITTED
+1796443201.123727 desk taskset[625914]: netphysd: op=0 gid=9 player=1000 -> COMMITTED
+1796443201.207677 desk taskset[625914]: netphysd: op=0 gid=10 player=1000 -> COMMITTED
+1796443204.540258 desk taskset[625914]: netphysd: island zone=9025 sim tick 128  awake=16  components=11  digest=817d38d2c8a2686a
+1796443208.482835 desk taskset[625914]: netphysd: island zone=9025 sim tick 192  awake=10  components=11  digest=ef16c7f8152ae503
+1796443211.885946 desk taskset[625914]: netphysd: island zone=9025 sim tick 256  awake=10  components=12  digest=2682805e8d87e035
+1796443215.224969 desk taskset[625914]: netphysd: island zone=9025 sim tick 320  awake=10  components=13  digest=9db0d12809e0ceb8
+1796443218.889278 desk taskset[625914]: netphysd: island zone=9025 sim tick 384  awake=10  components=10  digest=0c9f657d92e294f5
+1796443222.645512 desk taskset[625914]: netphysd: island zone=9025 sim tick 448  awake=10  components=12  digest=cab203983fb7ee38
+1796443226.266822 desk taskset[625914]: netphysd: island zone=9025 sim tick 512  awake=10  components=12  digest=7e87bf986f17ff08

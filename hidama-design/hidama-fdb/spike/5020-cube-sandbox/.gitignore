@@ -1,0 +1,9 @@
+# Build + vendored engine artifacts (the libriscv->WASM MuJoCo host; not wired into index.html yet).
+engine/build/
+engine/libriscv/
+node_modules/
+__pycache__/
+*.pyc
+*.o
+*.a
+*.tsbuildinfo

@@ -1,0 +1,21 @@
+1796437461.011210 desk taskset[383288]: netphysd: shutting down (served=6 broadcasts=349 peers=4)
+1796437461.615423 desk systemd[379]: Stopped t5-netphysd.service - /usr/bin/taskset -c 7 /nix/store/idpcwkydxz34lh74df57lz3cnncpna6f-foundationdb-vsekai-netphysd-8.0.1/bin/netphysd.
+1796437461.615511 desk systemd[379]: t5-netphysd.service: Consumed 4.821s CPU time, 276.8M memory peak, 0B memory swap peak.
+1796437461.767925 desk systemd[379]: Started t5-netphysd.service - /usr/bin/taskset -c 7 /nix/store/idpcwkydxz34lh74df57lz3cnncpna6f-foundationdb-vsekai-netphysd-8.0.1/bin/netphysd.
+1796437461.914759 desk taskset[386548]: netphysd: CA source = Bao-sourced seed (mounted secret, DeriveKeyPair) (root stable across rotations)
+1796437461.994810 desk taskset[386548]: netphysd: cert sha-256 (serverCertificateHashes, base64url) = ueMT-ircpSR6meA1QN6yVG4E7meRgNZnJrOHMgAlgTU
+1796437461.994810 desk taskset[386548]: netphysd: leaf validity 1796437401 .. 1797560601 (13 days); cert dir /home/fire/.local/state/t5-sizing/certs; discovery :7484/cert-hash
+1796437461.994810 desk taskset[386548]: netphysd: binding UDP to 127.0.0.1 (Fly fly-global-services path)
+1796437462.076278 desk taskset[386548]: netphysd: node 41 (index 0 of 1) commits through nearest FDB via cluster file /home/fire/.local/state/t5-sizing/fdb.cluster
+1796437462.076278 desk taskset[386548]: netphysd: LEASE MODE node=41 ttl=3000ms renew=1000ms candidate zones=1
+1796437462.087590 desk taskset[386548]: netphysd: published routing endpoint node 41 -> 127.0.0.1:7483:7484
+1796437462.156835 desk taskset[386548]: netphysd: node 41 CLAIMED island zone=9023 (epoch=1, durable tick=0)
+1796437466.552971 desk taskset[386548]: netphysd: island zone=9023 resident MuJoCo world UP -- stepping per committed-op tick (cubes=16 epoch=1 tick=0 sha b0bfc6c94ca4)
+1796437466.552971 desk taskset[386548]: netphysd: serving WebTransport on udp 127.0.0.1:7483  islands=1  (fd 7)
+1796437483.363169 desk taskset[386548]: netphysd: island zone=9023 sim tick 64  awake=16  components=16  digest=bacc15b5fafcc13b
+1796437484.235444 desk taskset[386548]: netphysd: new peer 127.0.0.1:46152
+1796437486.233067 desk taskset[386548]: netphysd: new peer 127.0.0.1:47030
+1796437488.313126 desk taskset[386548]: netphysd: new peer 127.0.0.1:47788
+1796437490.001050 desk taskset[386548]: netphysd: RESET by player 1000 -> world re-init
+1796437490.001050 desk taskset[386548]: netphysd: op=4 gid=0 player=1000 -> COMMITTED
+1796437493.192624 desk taskset[386548]: netphysd: op=0 gid=1 player=1000 -> COMMITTED

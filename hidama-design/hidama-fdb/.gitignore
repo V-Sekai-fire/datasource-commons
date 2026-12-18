@@ -1,0 +1,23 @@
+# Lean
+.lake/
+**/build/
+*.olean
+
+# Nix
+result
+result-*
+
+# C
+*.o
+*.so
+*.a
+/c/build/
+
+# Elixir
+/driver/_build/
+/driver/deps/
+/driver/*.ez
+erl_crash.dump
+
+# editor / misc
+.DS_Store

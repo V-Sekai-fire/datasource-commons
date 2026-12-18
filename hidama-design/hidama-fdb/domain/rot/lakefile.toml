@@ -1,0 +1,13 @@
+name = "hidama-rot"
+defaultTargets = ["HidamaRot"]
+
+# RotationStar (sinew-mocap/solve) owns the verified 3x3 basis <-> swing-twist, 6D, and R* Kabsch.
+# hidama depends on it rather than reinventing; this package is off the fast core-spec CI lane.
+[[require]]
+name = "RotationStar"
+git = "https://github.com/sinew-mocap/solve"
+rev = "main"
+subDir = "core/rotation-star/lean"
+
+[[lean_lib]]
+name = "HidamaRot"

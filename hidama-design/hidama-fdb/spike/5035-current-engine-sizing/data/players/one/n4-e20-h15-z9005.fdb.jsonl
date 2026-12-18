@@ -1,0 +1,2 @@
+{"time": 1796435809.8941808, "committed_hz": 72.3956, "started_hz": 322.385, "conflicted_hz": 0, "reads_hz": 930.786, "writes_hz": 570.77, "processes": 3, "redundancy": "double"}
+{"time": 1796435842.9544556, "committed_hz": 64.7992, "started_hz": 293.197, "conflicted_hz": 0, "reads_hz": 865.194, "writes_hz": 505.794, "processes": 3, "redundancy": "double"}

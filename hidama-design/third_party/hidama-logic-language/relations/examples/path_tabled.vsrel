@@ -1,0 +1,19 @@
+// Tabling: left recursion over the cycle a -> b -> c -> a; with every relation tabled it ends with three answers.
+relation edge(x, y):
+  conde
+  | x == #'a
+    y == #'b
+  | x == #'b
+    y == #'c
+  | x == #'c
+    y == #'a
+
+relation path(x, y):
+  conde
+  | edge(x, y)
+  | fresh (z):
+      path(x, z)
+      edge(z, y)
+
+run (q):
+  path(#'a, q)

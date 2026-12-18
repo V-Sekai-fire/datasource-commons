@@ -1,0 +1,728 @@
+// Shrubbery notation in vsrel: lex_feed reads a source's characters into its tokens as compiler/vsrel.cpp's lexer
+// reads them (vsrel_to_json --tokens prints those), and group_feed groups the tokens into the shrubbery tree
+// (--shrubbery). A token is [kind, characters, line, column, first on its line], kind one of #'id, #'num, #'str,
+// #'op, #'open, #'close, #'comma, #'colon, #'bar and #'end. Each relation gives one answer: every choice is between
+// cases that exclude each other. A tab, an unterminated string or a character no token starts with gives none.
+//
+// Both read one item at a time with a small state, fed as a balanced tree, and give events instead of building
+// lists: the runtime tables every call, copying its terms, so a call given the rest of a list, or a state holding a
+// token's text so far, would make the cost grow as the square of the input.
+
+// b is whether lo <= c <= hi.
+relation within(c, lo, hi, b):
+  fresh (x):
+    x == le(lo, c)
+    conde
+    | x == false
+      b == false
+    | x == true
+      b == le(c, hi)
+
+// b is whether the list xs holds c.
+relation has(xs, c, b):
+  conde
+  | xs == []
+    b == false
+  | fresh (x, r, e):
+      [x, & r] == xs
+      e == math/eq(x, c)
+      conde
+      | e == true
+        b == true
+      | e == false
+        has(r, c, b)
+
+// The class of the character c: 0 a space or a carriage return, 1 a newline, 2 a tab, 3 a letter or '_', 4 a
+// digit, 5 '"', 6 an opener, 7 a closer, 8 ',', 9 an operator character, 10 anything else.
+relation class(c, k):
+  fresh (b):
+    has([32, 13], c, b)
+    conde
+    | b == true
+      k == 0
+    | b == false
+      class1(c, k)
+
+relation class1(c, k):
+  fresh (b):
+    b == math/eq(c, 10)
+    conde
+    | b == true
+      k == 1
+    | b == false
+      class2(c, k)
+
+relation class2(c, k):
+  fresh (b):
+    b == math/eq(c, 9)
+    conde
+    | b == true
+      k == 2
+    | b == false
+      class3(c, k)
+
+relation class3(c, k):
+  fresh (u, l):
+    within(c, 65, 90, u)
+    within(c, 97, 122, l)
+    conde
+    | u == true
+      k == 3
+    | u == false
+      conde
+      | l == true
+        k == 3
+      | l == false
+        class4(c, k)
+
+relation class4(c, k):
+  fresh (b):
+    b == math/eq(c, 95)
+    conde
+    | b == true
+      k == 3
+    | b == false
+      class5(c, k)
+
+relation class5(c, k):
+  fresh (b):
+    within(c, 48, 57, b)
+    conde
+    | b == true
+      k == 4
+    | b == false
+      class6(c, k)
+
+relation class6(c, k):
+  fresh (b):
+    b == math/eq(c, 34)
+    conde
+    | b == true
+      k == 5
+    | b == false
+      class7(c, k)
+
+relation class7(c, k):
+  fresh (b):
+    has([40, 91, 123], c, b)
+    conde
+    | b == true
+      k == 6
+    | b == false
+      class8(c, k)
+
+relation class8(c, k):
+  fresh (b):
+    has([41, 93, 125], c, b)
+    conde
+    | b == true
+      k == 7
+    | b == false
+      class9(c, k)
+
+relation class9(c, k):
+  fresh (b):
+    b == math/eq(c, 44)
+    conde
+    | b == true
+      k == 8
+    | b == false
+      class10(c, k)
+
+relation class10(c, k):
+  fresh (b):
+    has([33, 35, 36, 37, 38, 42, 43, 45, 46, 47, 60, 61, 62, 63, 64, 94, 126, 58, 124, 39], c, b)
+    conde
+    | b == true
+      k == 9
+    | b == false
+      k == 10
+
+// ---- lexing: characters to tokens ----
+// The state is [mode, line, col, bol, after, first, n]: col is the next character's column, bol whether no token
+// came yet on its line, after whether the last token was a term (an identifier, a number, a string or a closer: a
+// '-' before a digit is a sign unless it follows one). mode is #'idle, #'word, #'num or #'str (in a token), #'esc
+// (after a '\' in a string), #'op (in an operator: first its first character, n 1 or 2 for one or more), #'slash (a
+// '/' held, which may start a "//" comment, after an operator of first and n, or n 0), #'minus (a '-' held, which
+// may start a number) or #'comment. A source starts as [#'idle, 1, 1, true, false, 0, 0].
+// Each character gives a list of events: [#'start, line, col, bol] starts a token, [c] is a character of its text
+// (a string's without its quotes and escapes), [#'done, kind] ends it.
+
+// The state after the characters in tree, from s, and their events. tree is [#'c, code], [#'eof] (after the last
+// character: it ends any token and gives the #'end) or [#'pair, left, right]; evs is a leaf's list of events or
+// [left's, right's].
+relation lex_feed(tree, s, s2, evs):
+  fresh (k, rest):
+    [k, & rest] == tree
+    conde
+    | k == #'pair
+      fresh (l, r, s1, el, er):
+        [l, r] == rest
+        lex_feed(l, s, s1, el)
+        lex_feed(r, s1, s2, er)
+        evs == [el, er]
+    | k == #'c
+      fresh (c, cls):
+        [c] == rest
+        class(c, cls)
+        lex_char(s, c, cls, s2, evs)
+    | k == #'eof
+      lex_end(s, evs)
+      s2 == [#'done]
+
+// One character c of class cls.
+relation lex_char(s, c, cls, s2, ev):
+  fresh (mode, line, col, bol, after, first, n):
+    [mode, line, col, bol, after, first, n] == s
+    conde
+    | mode == #'idle
+      lex_idle(line, col, bol, after, c, cls, s2, ev)
+    | mode == #'word
+      fresh (takes):
+        within(cls, 3, 4, takes)
+        lex_run(takes, #'id, s, c, cls, s2, ev)
+    | mode == #'num
+      fresh (digit):
+        digit == math/eq(cls, 4)
+        conde
+        | digit == true
+          lex_run(true, #'num, s, c, cls, s2, ev)
+        | digit == false
+          fresh (dot):
+            dot == math/eq(c, 46)
+            lex_run(dot, #'num, s, c, cls, s2, ev)
+    | mode == #'str
+      lex_str(line, col, after, c, s2, ev)
+    | mode == #'esc
+      ev == [[c]]
+      s2 == [#'str, line, add(col, 1), false, after, 0, 0]
+    | mode == #'op
+      lex_op(line, col, bol, after, first, n, c, cls, s2, ev)
+    | mode == #'slash
+      lex_slash(line, col, bol, after, first, n, c, cls, s2, ev)
+    | mode == #'minus
+      lex_minus(line, col, bol, after, c, cls, s2, ev)
+    | mode == #'comment
+      fresh (newline):
+        newline == math/eq(cls, 1)
+        conde
+        | newline == true
+          lex_idle(line, col, bol, after, c, cls, s2, ev)
+        | newline == false
+          ev == []
+          s2 == [#'comment, line, add(col, 1), bol, after, 0, 0]
+
+// Outside a token.
+relation lex_idle(line, col, bol, after, c, cls, s2, ev):
+  conde
+  | cls == 0
+    ev == []
+    s2 == [#'idle, line, add(col, 1), bol, after, 0, 0]
+  | cls == 1
+    ev == []
+    s2 == [#'idle, add(line, 1), 1, true, after, 0, 0]
+  | cls == 3
+    ev == [[#'start, line, col, bol], [c]]
+    s2 == [#'word, line, add(col, 1), false, after, 0, 0]
+  | cls == 4
+    ev == [[#'start, line, col, bol], [c]]
+    s2 == [#'num, line, add(col, 1), false, after, 0, 0]
+  | cls == 5
+    ev == [[#'start, line, col, bol]]
+    s2 == [#'str, line, add(col, 1), false, after, 0, 0]
+  | cls == 6
+    ev == [[#'start, line, col, bol], [c], [#'done, #'open]]
+    s2 == [#'idle, line, add(col, 1), false, false, 0, 0]
+  | cls == 7
+    ev == [[#'start, line, col, bol], [c], [#'done, #'close]]
+    s2 == [#'idle, line, add(col, 1), false, true, 0, 0]
+  | cls == 8
+    ev == [[#'start, line, col, bol], [c], [#'done, #'comma]]
+    s2 == [#'idle, line, add(col, 1), false, false, 0, 0]
+  | cls == 9
+    fresh (slash):
+      slash == math/eq(c, 47)
+      conde
+      | slash == true
+        ev == []
+        s2 == [#'slash, line, add(col, 1), bol, after, 0, 0]
+      | slash == false
+        fresh (minus):
+          minus == math/eq(c, 45)
+          conde
+          | minus == true
+            ev == []
+            s2 == [#'minus, line, add(col, 1), bol, after, 0, 0]
+          | minus == false
+            ev == [[#'start, line, col, bol], [c]]
+            s2 == [#'op, line, add(col, 1), false, after, c, 1]
+
+// A word or number takes c, or ends as kind and leaves c to the idle state.
+relation lex_run(takes, kind, s, c, cls, s2, ev):
+  fresh (mode, line, col, bol, after, first, n):
+    [mode, line, col, bol, after, first, n] == s
+    conde
+    | takes == true
+      ev == [[c]]
+      s2 == [mode, line, add(col, 1), bol, after, first, n]
+    | takes == false
+      fresh (e2):
+        ev == [[#'done, kind], & e2]
+        lex_idle(line, col, bol, true, c, cls, s2, e2)
+
+// In a string: '"' ends it, '\' takes the next character as it is, a newline gives no answer.
+relation lex_str(line, col, after, c, s2, ev):
+  fresh (quote):
+    quote == math/eq(c, 34)
+    conde
+    | quote == true
+      ev == [[#'done, #'str]]
+      s2 == [#'idle, line, add(col, 1), false, true, 0, 0]
+    | quote == false
+      fresh (newline, escape):
+        newline == math/eq(c, 10)
+        newline == false
+        escape == math/eq(c, 92)
+        conde
+        | escape == true
+          ev == []
+          s2 == [#'esc, line, add(col, 1), false, after, 0, 0]
+        | escape == false
+          ev == [[c]]
+          s2 == [#'str, line, add(col, 1), false, after, 0, 0]
+
+// In an operator: an operator character continues it ('/' is held: "//" starts a comment); anything else ends it.
+relation lex_op(line, col, bol, after, first, n, c, cls, s2, ev):
+  fresh (opch):
+    opch == math/eq(cls, 9)
+    conde
+    | opch == false
+      fresh (kind, e2):
+        op_kind(first, n, kind)
+        ev == [[#'done, kind], & e2]
+        lex_idle(line, col, bol, false, c, cls, s2, e2)
+    | opch == true
+      fresh (slash):
+        slash == math/eq(c, 47)
+        conde
+        | slash == true
+          ev == []
+          s2 == [#'slash, line, add(col, 1), bol, after, first, n]
+        | slash == false
+          ev == [[c]]
+          s2 == [#'op, line, add(col, 1), bol, after, first, 2]
+
+// After a held '/' (at col - 1): a second '/' starts a comment, ending any operator before it; anything else makes
+// the '/' an operator character.
+relation lex_slash(line, col, bol, after, first, n, c, cls, s2, ev):
+  fresh (comment, none):
+    comment == math/eq(c, 47)
+    none == math/eq(n, 0)
+    conde
+    | comment == true
+      conde
+      | none == true
+        ev == []
+        s2 == [#'comment, line, add(col, 1), bol, after, 0, 0]
+      | none == false
+        fresh (kind):
+          op_kind(first, n, kind)
+          ev == [[#'done, kind]]
+          s2 == [#'comment, line, add(col, 1), bol, false, 0, 0]
+    | comment == false
+      fresh (e2):
+        conde
+        | none == true
+          ev == [[#'start, line, sub(col, 1), bol], [47], & e2]
+          lex_op(line, col, false, after, 47, 1, c, cls, s2, e2)
+        | none == false
+          ev == [[47], & e2]
+          lex_op(line, col, bol, after, first, 2, c, cls, s2, e2)
+
+// After a held '-' (at col - 1): a digit, not after a term, makes it a number's sign; anything else an operator's.
+relation lex_minus(line, col, bol, after, c, cls, s2, ev):
+  fresh (digit, e2):
+    digit == math/eq(cls, 4)
+    ev == [[#'start, line, sub(col, 1), bol], [45], & e2]
+    conde
+    | digit == true
+      conde
+      | after == false
+        lex_char([#'num, line, col, false, after, 0, 0], c, cls, s2, e2)
+      | after == true
+        lex_op(line, col, false, after, 45, 1, c, cls, s2, e2)
+    | digit == false
+      lex_op(line, col, false, after, 45, 1, c, cls, s2, e2)
+
+// An operator's kind: ':' alone is a colon, '|' alone a bar.
+relation op_kind(first, n, kind):
+  conde
+  | n == 2
+    kind == #'op
+  | n == 1
+    fresh (colon):
+      colon == math/eq(first, 58)
+      conde
+      | colon == true
+        kind == #'colon
+      | colon == false
+        fresh (bar):
+          bar == math/eq(first, 124)
+          conde
+          | bar == true
+            kind == #'bar
+          | bar == false
+            kind == #'op
+
+// The end of the source: any token ends, then the #'end at column 1, first on its line.
+relation lex_end(s, ev):
+  fresh (mode, line, col, bol, after, first, n, last):
+    [mode, line, col, bol, after, first, n] == s
+    last == [[#'start, line, 1, true], [#'done, #'end]]
+    conde
+    | mode == #'idle
+      ev == last
+    | mode == #'comment
+      ev == last
+    | mode == #'word
+      ev == [[#'done, #'id], & last]
+    | mode == #'num
+      ev == [[#'done, #'num], & last]
+    | mode == #'op
+      fresh (kind):
+        op_kind(first, n, kind)
+        ev == [[#'done, kind], & last]
+    | mode == #'minus
+      ev == [[#'start, line, sub(col, 1), bol], [45], [#'done, #'op], & last]
+    | mode == #'slash
+      fresh (none):
+        none == math/eq(n, 0)
+        conde
+        | none == true
+          ev == [[#'start, line, sub(col, 1), bol], [47], [#'done, #'op], & last]
+        | none == false
+          ev == [[47], [#'done, #'op], & last]
+
+// ---- grouping: tokens to the shrubbery tree ----
+// Grouping reads the tokens one at a time with a stack of the nodes still open, so a driver can feed a long source in
+// pieces and carry the stack from one run to the next (the runtime tables every call: a relation that carried the
+// rest of the tokens would copy it at each). Each token gives a list of events: [tag] opens a node, [kind,
+// characters] is a leaf (kind #'id, #'num, #'str or #'op), [] closes the last node opened. In order they are the tree
+// vsrel_to_json --shrubbery prints: (multi group ...) (open before the first token), a group (group item ...), an item a leaf, (parens group ...),
+// (brackets group ...), (braces group ...), (block group ...) or (alts block ...).
+//
+// The stack's frames, innermost first:
+//   [#'start, tag, in_pair, outer]       a sequence of groups whose first token is next (tag #'multi, #'block,
+//                                        #'parens, #'brackets or #'braces); a block's must not be empty, and when it
+//                                        starts a line, it is indented more than outer
+//   [#'seq, tag, col, in_pair, started]  a sequence whose groups start lines at column col, or follow a ',' inside
+//                                        a pair (in_pair); started is whether a group came
+//   [#'group, gcol, in_pair, first, done] a group starting at column gcol; first is whether no item came yet, done
+//                                        whether its '|' alternatives ended it
+//   [#'pgroup]                           the group after a ':' inside a pair; it starts at the next token
+//   [#'cblock]                           the block holding that group
+//   [#'alts, barcol]                     '|' alternatives at column barcol
+// A source's stack starts as [[#'start, #'multi, false, 0]] and is [] after its #'end. A misplaced ',', a line
+// indented more than the group above it, an empty block or group, or an unmatched opener gives no answer.
+
+// The stack after the tokens in tree, from st, and their events. tree is a token or [#'pair, left, right], the tokens
+// of left before those of right; evs is a token's list of events or [left's, right's]. A balanced tree keeps each
+// call's terms small: a list would give every call the rest of the tokens, and every answer the rest of the events.
+relation group_feed(tree, st, st2, evs):
+  fresh (k, rest):
+    [k, & rest] == tree
+    conde
+    | k == #'pair
+      fresh (l, r, s1, el, er):
+        [l, r] == rest
+        group_feed(l, st, s1, el)
+        group_feed(r, s1, st2, er)
+        evs == [el, er]
+    | fresh (w):
+        role(k, w)
+        group_step(st, tree, w, st2, evs)
+
+// What a token of kind k does in grouping: #'stop (an end or a closer), #'comma, #'bar, #'colon, #'open or #'term.
+relation role(k, w):
+  conde
+  | k == #'end
+    w == #'stop
+  | k == #'close
+    w == #'stop
+  | k == #'comma
+    w == #'comma
+  | k == #'bar
+    w == #'bar
+  | k == #'colon
+    w == #'colon
+  | k == #'open
+    w == #'open
+  | k == #'id
+    w == #'term
+  | k == #'num
+    w == #'term
+  | k == #'str
+    w == #'term
+  | k == #'op
+    w == #'term
+
+// One token t, whose role is w, on the stack st: the stack after it, st2, and its events ev.
+relation group_step(st, t, w, st2, ev):
+  fresh (f, below, kind, fs):
+    [f, & below] == st
+    [kind, & fs] == f
+    conde
+    | kind == #'start
+      start_step(fs, below, t, w, st2, ev)
+    | kind == #'seq
+      seq_step(fs, below, t, w, st2, ev)
+    | kind == #'group
+      group_frame_step(fs, below, t, w, st2, ev)
+    | kind == #'pgroup
+      fresh (k, x, l, c, b):
+        [k, x, l, c, b] == t
+        group_step([[#'group, c, true, true, false], & below], t, w, st2, ev)
+    | kind == #'cblock
+      fresh (e2):
+        ev == [[], & e2]
+        group_step(below, t, w, st2, e2)
+    | kind == #'alts
+      alts_step(fs, below, t, w, st2, ev)
+
+// A sequence's first token sets its column.
+relation start_step(fs, below, t, w, st2, ev):
+  fresh (tag, in_pair, outer, k, x, l, c, b):
+    [tag, in_pair, outer] == fs
+    [k, x, l, c, b] == t
+    start_check(tag, w, b, c, outer)
+    group_step([[#'seq, tag, c, in_pair, false], & below], t, w, st2, ev)
+
+relation start_check(tag, w, b, c, outer):
+  conde
+  | tag == #'multi
+  | tag == #'parens
+  | tag == #'brackets
+  | tag == #'braces
+  | tag == #'block
+    fresh (stop):
+      stop == math/eq(w, #'stop)
+      stop == false
+      conde
+      | b == false
+      | b == true
+        true == math/lt(outer, c)
+
+relation seq_step(fs, below, t, w, st2, ev):
+  fresh (tag, col, in_pair, started, k, x, l, c, b):
+    [tag, col, in_pair, started] == fs
+    [k, x, l, c, b] == t
+    conde
+    | w == #'stop
+      seq_end(tag, below, t, w, st2, ev)
+    | w == #'comma
+      in_pair == true
+      st2 == [[#'seq, & fs], & below]
+      ev == []
+    | w == #'bar
+      fresh (p):
+        seq_place(started, b, c, col, in_pair, p)
+        seq_end(tag, below, t, w, st2, ev)
+    | w == #'colon
+      seq_go(fs, below, t, w, c, b, st2, ev)
+    | w == #'open
+      seq_go(fs, below, t, w, c, b, st2, ev)
+    | w == #'term
+      seq_go(fs, below, t, w, c, b, st2, ev)
+
+// A group's first token after a sequence's groups: #'end when it starts a line left of col, #'go otherwise; none
+// when it starts a line right of col outside a pair.
+relation seq_place(started, b, c, col, in_pair, p):
+  conde
+  | started == false
+    p == #'go
+  | started == true
+    conde
+    | b == false
+      p == #'go
+    | b == true
+      fresh (left, right):
+        left == math/lt(c, col)
+        right == math/lt(col, c)
+        conde
+        | left == true
+          p == #'end
+        | left == false
+          conde
+          | right == false
+            p == #'go
+          | right == true
+            in_pair == true
+            p == #'go
+
+relation seq_go(fs, below, t, w, c, b, st2, ev):
+  fresh (tag, col, in_pair, started, p):
+    [tag, col, in_pair, started] == fs
+    seq_place(started, b, c, col, in_pair, p)
+    conde
+    | p == #'end
+      seq_end(tag, below, t, w, st2, ev)
+    | p == #'go
+      fresh (e2):
+        ev == [[#'group], & e2]
+        group_step([[#'group, c, in_pair, true, false], [#'seq, tag, col, in_pair, true], & below], t, w, st2, e2)
+
+// The end of a sequence at t: a block's leaves t to the node around it; a pair's takes its closer; the document's
+// takes the #'end.
+relation seq_end(tag, below, t, w, st2, ev):
+  fresh (k, x, r):
+    [k, x, & r] == t
+    conde
+    | tag == #'block
+      fresh (e2):
+        ev == [[], & e2]
+        group_step(below, t, w, st2, e2)
+    | tag == #'multi
+      k == #'end
+      ev == [[]]
+      st2 == below
+    | tag == #'parens
+      k == #'close
+      x == [41]
+      ev == [[]]
+      st2 == below
+    | tag == #'brackets
+      k == #'close
+      x == [93]
+      ev == [[]]
+      st2 == below
+    | tag == #'braces
+      k == #'close
+      x == [125]
+      ev == [[]]
+      st2 == below
+
+relation group_frame_step(fs, below, t, w, st2, ev):
+  fresh (gcol, in_pair, first, done, k, x, l, c, b):
+    [gcol, in_pair, first, done] == fs
+    [k, x, l, c, b] == t
+    conde
+    | done == true
+      group_end(first, below, t, w, st2, ev)
+    | done == false
+      conde
+      | w == #'stop
+        group_end(first, below, t, w, st2, ev)
+      | w == #'comma
+        group_end(first, below, t, w, st2, ev)
+      | w == #'bar
+        fresh (same):
+          same == math/eq(c, gcol)
+          conde
+          | b == false
+            group_alts(gcol, in_pair, below, t, w, c, st2, ev)
+          | b == true
+            conde
+            | same == true
+              group_alts(gcol, in_pair, below, t, w, c, st2, ev)
+            | same == false
+              group_end(first, below, t, w, st2, ev)
+      | w == #'colon
+        group_line(gcol, in_pair, first, below, t, w, b, st2, ev)
+      | w == #'open
+        group_line(gcol, in_pair, first, below, t, w, b, st2, ev)
+      | w == #'term
+        group_line(gcol, in_pair, first, below, t, w, b, st2, ev)
+
+// A group ends: it must not be empty, and t goes to the node around it.
+relation group_end(first, below, t, w, st2, ev):
+  fresh (e2):
+    first == false
+    ev == [[], & e2]
+    group_step(below, t, w, st2, e2)
+
+// '|' alternatives are a group's last item.
+relation group_alts(gcol, in_pair, below, t, w, c, st2, ev):
+  fresh (e2):
+    ev == [[#'alts], & e2]
+    group_step([[#'alts, c], [#'group, gcol, in_pair, false, true], & below], t, w, st2, e2)
+
+// A token that starts a line after a group's first item ends the group.
+relation group_line(gcol, in_pair, first, below, t, w, b, st2, ev):
+  conde
+  | first == true
+    group_item(gcol, in_pair, below, t, w, st2, ev)
+  | first == false
+    conde
+    | b == false
+      group_item(gcol, in_pair, below, t, w, st2, ev)
+    | b == true
+      group_end(first, below, t, w, st2, ev)
+
+relation group_item(gcol, in_pair, below, t, w, st2, ev):
+  fresh (k, x, l, c, b, g2):
+    [k, x, l, c, b] == t
+    g2 == [#'group, gcol, in_pair, false, false]
+    conde
+    | w == #'term
+      ev == [[k, x]]
+      st2 == [g2, & below]
+    | w == #'open
+      fresh (tag):
+        pair_of(x, tag)
+        ev == [[tag]]
+        st2 == [[#'start, tag, true, 0], g2, & below]
+    | w == #'colon
+      conde
+      | in_pair == true
+        ev == [[#'block], [#'group]]
+        st2 == [[#'pgroup], [#'cblock], g2, & below]
+      | in_pair == false
+        ev == [[#'block]]
+        st2 == [[#'start, #'block, false, gcol], g2, & below]
+
+relation pair_of(x, tag):
+  conde
+  | x == [40]
+    tag == #'parens
+  | x == [91]
+    tag == #'brackets
+  | x == [123]
+    tag == #'braces
+
+// Alternatives take each '|' at barcol, or later on the line of the one before; anything else ends them.
+relation alts_step(fs, below, t, w, st2, ev):
+  fresh (barcol, k, x, l, c, b):
+    [barcol] == fs
+    [k, x, l, c, b] == t
+    conde
+    | w == #'bar
+      fresh (same):
+        same == math/eq(c, barcol)
+        conde
+        | b == false
+          alts_block(fs, below, c, st2, ev)
+        | b == true
+          conde
+          | same == true
+            alts_block(fs, below, c, st2, ev)
+          | same == false
+            alts_end(below, t, w, st2, ev)
+    | w == #'stop
+      alts_end(below, t, w, st2, ev)
+    | w == #'comma
+      alts_end(below, t, w, st2, ev)
+    | w == #'colon
+      alts_end(below, t, w, st2, ev)
+    | w == #'open
+      alts_end(below, t, w, st2, ev)
+    | w == #'term
+      alts_end(below, t, w, st2, ev)
+
+relation alts_block(fs, below, c, st2, ev):
+  ev == [[#'block]]
+  st2 == [[#'start, #'block, false, c], [#'alts, & fs], & below]
+
+relation alts_end(below, t, w, st2, ev):
+  fresh (e2):
+    ev == [[], & e2]
+    group_step(below, t, w, st2, e2)

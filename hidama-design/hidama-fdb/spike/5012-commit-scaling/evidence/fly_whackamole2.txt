@@ -1,0 +1,13 @@
+New app created: hidama-fdb-spike
+image=registry.fly.io/hidama-fdb-spike:deployment-01M8PBN8RDV8NWGX5MWRDY9WEJ
+machines: cg1=080e6e06c946e8 cg3=8911154b04d728 cg2=286565d3f12d98 cg4=862102aeed7128 node6=48ed5d22f92568 node5=874440da52de78 node4=83dd423c1e3368 node3=891edd5b149e08 node2=84ee11dbe35328 node1=86550d4b914728 
+CF=hidama:spike@[fdaa:0:5132:a7b:282:1a03:ad48:2]:4500:tls,[fdaa:0:5132:a7b:343:a798:1b85:2]:4500:tls,[fdaa:0:5132:a7b:116:bfd9:a3d1:2]:4500:tls
+wait 1: The database is unavailable; type `status' for more information.
+cfg 1: Database created
+=== GRV WHACK (cp=4 res=2 log=3 fixed; 4 clients x 2 x 200 = 1600 VR players, 7s) ===
+grv=1 -> commits/s=2084 p99=6307.2(max) | MOLE: limited_by=workload
+grv=4 -> commits/s=5370 p99=393.2(max) | MOLE: limited_by=workload
+grv=8 -> commits/s=5204 p99=451.2(max) | MOLE: limited_by=workload
+=== TEARDOWN ===
+Destroyed app hidama-fdb-spike
+apps left: 0

@@ -1,0 +1,4 @@
+K=4 P=96 nodes=[node1 node2 node3 node4 node5 node6 node7 node8 node9 ] cluster=hidama:spike@[fd00:dead:beef::17]:4500:tls,[fd00:dead:beef::18]:4500:tls,[fd00:dead:beef::19]:4500:tls
+mid-run limited_by=workload | node cpu: node1=5.1 node2=2.8 node3=6.2 node4=3.3 node5=4.3 node6=5.0 node7=5.4 node8=6.6 node9=4.2 
+per-client: P=96 commits/s=428 p50=68.0 p90=178.6 p99=501.0 errfrac=0.000 P=96 commits/s=411 p50=75.5 p90=190.9 p99=477.6 errfrac=0.000 P=96 commits/s=443 p50=65.7 p90=168.4 p99=478.1 errfrac=0.000 P=96 commits/s=418 p50=74.5 p90=187.1 p99=497.9 errfrac=0.000 
+AGGREGATE commits/s = 1700

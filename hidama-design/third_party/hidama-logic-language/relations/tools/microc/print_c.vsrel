@@ -1,0 +1,182 @@
+// A MicroC term (microc.vsrel's) printed as Trust-Lean prints it (MicroC/PrettyPrint.lean, microCFuncToString),
+// as tokens: a number, an identifier [#'id, x], or a punctuation symbol the driver writes as its characters
+// (sp " ", nl newline, lp "(", rp ")", lb "{", rb "}", lk "[", rk "]", semi ";", comma ",", assign "=", star "*",
+// plus "+", minus "-", eqeq "==", lt "<", andand "&&", oror "||", amp "&", bar "|", caret "^", shl "<<", shr ">>", bang "!",
+// u "u"). Every relation takes the tokens it writes as a difference list: o holds them, followed by r.
+
+relation c_binop(op, t):
+  conde
+  | op == #'add
+    t == #'plus
+  | op == #'sub
+    t == #'minus
+  | op == #'mul
+    t == #'star
+  | op == #'eq
+    t == #'eqeq
+  | op == #'lt
+    t == #'lt
+  | op == #'land
+    t == #'andand
+  | op == #'lor
+    t == #'oror
+  | op == #'band
+    t == #'amp
+  | op == #'bor
+    t == #'bar
+  | op == #'bxor
+    t == #'caret
+  | op == #'shl
+    t == #'shl
+  | op == #'shr
+    t == #'shr
+
+relation c_unop(op, t):
+  conde
+  | op == #'lnot
+    t == #'bang
+  | op == #'neg
+    t == #'minus
+
+// `5u`, `true`, `x`, `(a + b)`, `(!a)`.
+relation c_expr(e, o, r):
+  conde
+  | fresh (n):
+      [#'lit, n] == e
+      [n, #'u, & r] == o
+  | fresh (b):
+      [#'bool, b] == e
+      [[#'id, b], & r] == o
+  | fresh (x):
+      [#'var, x] == e
+      [[#'id, x], & r] == o
+  | fresh (op, a, b, t, o1, o2, o3):
+      [#'bin, op, a, b] == e
+      c_binop(op, t)
+      [#'lp, & o1] == o
+      c_expr(a, o1, o2)
+      [#'sp, t, #'sp, & o3] == o2
+      c_expr(b, o3, [#'rp, & r])
+  | fresh (op, a, t, o1):
+      [#'un, op, a] == e
+      c_unop(op, t)
+      [#'lp, t, & o1] == o
+      c_expr(a, o1, [#'rp, & r])
+
+// A condition: a binary expression prints its own parentheses; anything else gets a pair.
+relation c_cond(e, o, r):
+  conde
+  | fresh (op, a, b):
+      [#'bin, op, a, b] == e
+      c_expr(e, o, r)
+  | fresh (x, o1):
+      [#'var, x] == e
+      [#'lp, & o1] == o
+      c_expr(e, o1, [#'rp, & r])
+  | fresh (n, o1):
+      [#'lit, n] == e
+      [#'lp, & o1] == o
+      c_expr(e, o1, [#'rp, & r])
+  | fresh (b, o1):
+      [#'bool, b] == e
+      [#'lp, & o1] == o
+      c_expr(e, o1, [#'rp, & r])
+  | fresh (op, a, o1):
+      [#'un, op, a] == e
+      [#'lp, & o1] == o
+      c_expr(e, o1, [#'rp, & r])
+
+relation c_stmt(s, o, r):
+  conde
+  | fresh (x, e, o1):
+      [#'assign, x, e] == s
+      [[#'id, x], #'sp, #'assign, #'sp, & o1] == o
+      c_expr(e, o1, [#'semi, & r])
+  | fresh (x, buf, i, o1):
+      [#'load, x, buf, i] == s
+      [[#'id, x], #'sp, #'assign, #'sp, [#'id, buf], #'lk, & o1] == o
+      c_expr(i, o1, [#'rk, #'semi, & r])
+  | fresh (buf, i, e, o1, o2):
+      [#'store, buf, i, e] == s
+      [[#'id, buf], #'lk, & o1] == o
+      c_expr(i, o1, [#'rk, #'sp, #'assign, #'sp, & o2])
+      c_expr(e, o2, [#'semi, & r])
+  | fresh (c, t, f, o1, o2, o3, o4):
+      [#'ite, c, t, f] == s
+      [[#'id, #'if], #'sp, & o1] == o
+      c_cond(c, o1, [#'sp, #'lb, #'sp, & o2])
+      c_block(t, o2, [#'sp, #'rb, #'sp, [#'id, #'else], #'sp, #'lb, #'sp, & o3])
+      c_block(f, o3, [#'sp, #'rb, & r])
+  | fresh (c, body, o1, o2):
+      [#'while, c, body] == s
+      [[#'id, #'while], #'sp, & o1] == o
+      c_cond(c, o1, [#'sp, #'lb, #'sp, & o2])
+      c_block(body, o2, [#'sp, #'rb, & r])
+  | fresh (e, o1):
+      [#'ret, e] == s
+      [[#'id, #'return], #'sp, & o1] == o
+      c_expr(e, o1, [#'semi, & r])
+
+// A list of statements: `;` when empty, else the statements a space apart.
+relation c_block(ss, o, r):
+  conde
+  | ss == []
+    [#'semi, & r] == o
+  | fresh (s):
+      [s] == ss
+      c_stmt(s, o, r)
+  | fresh (s, t, rest, o1):
+      [s, t, & rest] == ss
+      c_stmt(s, o, [#'sp, & o1])
+      c_block([t, & rest], o1, r)
+
+relation c_type(t, o, r):
+  conde
+  | t == #'u32
+    [[#'id, #'uint32_t], & r] == o
+  | t == #'ptr_u32
+    [[#'id, #'uint32_t], #'sp, #'star, [#'id, #'restrict], & r] == o
+  | t == #'bool
+    [[#'id, #'bool], & r] == o
+
+relation c_params(ps, o, r):
+  conde
+  | ps == []
+    [[#'id, #'void], & r] == o
+  | fresh (x, t, rest, o1):
+      [[x, t], & rest] == ps
+      c_type(t, o, [#'sp, [#'id, x], & o1])
+      c_params_tail(rest, o1, r)
+
+relation c_params_tail(ps, o, r):
+  conde
+  | ps == []
+    o == r
+  | fresh (x, t, rest, o1, o2):
+      [[x, t], & rest] == ps
+      [#'comma, #'sp, & o1] == o
+      c_type(t, o1, [#'sp, [#'id, x], & o2])
+      c_params_tail(rest, o2, r)
+
+// `uint32_t x = 0u; (void)x;` and a newline for each local (`bool x = false; ...`).
+relation c_decls(ds, o, r):
+  conde
+  | ds == []
+    o == r
+  | fresh (x, rest, o1, o2):
+      [[x, #'u32], & rest] == ds
+      c_type(#'u32, o, [#'sp, [#'id, x], #'sp, #'assign, #'sp, 0, #'u, #'semi, #'sp, #'lp, [#'id, #'void], #'rp, [#'id, x], #'semi, #'nl, & o1])
+      c_decls(rest, o1, r)
+  | fresh (x, rest, o1):
+      [[x, #'bool], & rest] == ds
+      c_type(#'bool, o, [#'sp, [#'id, x], #'sp, #'assign, #'sp, [#'id, #'false], #'semi, #'sp, #'lp, [#'id, #'void], #'rp, [#'id, x], #'semi, #'nl, & o1])
+      c_decls(rest, o1, r)
+
+// The function: its signature, ` {`, the locals, `{ body }`, a newline and `}`.
+relation c_func(f, o):
+  fresh (name, ret, params, locals, body, o1, o2, o3, o4):
+    [#'func, name, ret, params, locals, body] == f
+    c_type(ret, o, [#'sp, [#'id, name], #'lp, & o1])
+    c_params(params, o1, [#'rp, #'sp, #'lb, #'nl, & o2])
+    c_decls(locals, o2, [#'lb, #'sp, & o3])
+    c_block(body, o3, [#'sp, #'rb, #'nl, #'rb])

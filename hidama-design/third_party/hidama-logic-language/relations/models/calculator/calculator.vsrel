@@ -1,0 +1,298 @@
+// Calculator.gltf's KHR_interactivity graph, converted by tools/gltf_to_vsrel.py.
+let n0 = node_4_error
+let n1 = node_4_acc
+let n2 = node_4_entry
+let n3 = node_4_op
+let n8 = math/switch(selection: n3, default: n2, 0: n2, 1: add(n1, n2), 2: sub(n1, n2), 3: mul(n1, n2), 4: div(n1, n2))
+let n9 = select(n0, 0.0, n8)
+let n22 = or(and(math/eq(n3, 4), lt(abs(sub(0.0, n2)), max(mul(0.000001, max(abs(n2), 0.0)), 0.00000000000000000000000000000000000000000001121039))), not(lt(abs(n8), 999999.5)))
+let n23 = node_4_typing
+let n24 = not(n0)
+let n26 = mul(pointer float3 "/nodes/13/translation", float3(-1.0, 1.0, 1.0))
+let n32 = node_4_display
+let n34 = mul(select(n23, n2, 0.0), 10.0)
+let n35 = add(n34, 9.0)
+let n39 = mul(pointer float3 "/nodes/12/translation", float3(-1.0, 1.0, 1.0))
+let n45 = mul(pointer float3 "/nodes/5/translation", float3(-1.0, 1.0, 1.0))
+let n50 = add(n34, 8.0)
+let n54 = mul(pointer float3 "/nodes/11/translation", float3(-1.0, 1.0, 1.0))
+let n61 = add(n34, 7.0)
+let n65 = mul(pointer float3 "/nodes/10/translation", float3(-1.0, 1.0, 1.0))
+let n70 = add(n34, 6.0)
+let n74 = mul(pointer float3 "/nodes/9/translation", float3(-1.0, 1.0, 1.0))
+let n77 = add(n34, 1.0)
+let n83 = mul(pointer float3 "/nodes/19/translation", float3(-1.0, 1.0, 1.0))
+let n89 = mul(pointer float3 "/nodes/18/translation", float3(-1.0, 1.0, 1.0))
+let n95 = mul(pointer float3 "/nodes/20/translation", float3(-1.0, 1.0, 1.0))
+let n101 = mul(pointer float3 "/nodes/14/translation", float3(-1.0, 1.0, 1.0))
+let n118 = mul(pointer float3 "/nodes/6/translation", float3(-1.0, 1.0, 1.0))
+let n124 = mul(pointer float3 "/nodes/15/translation", float3(-1.0, 1.0, 1.0))
+let n129 = add(n34, 3.0)
+let n133 = abs(n32)
+let n138 = mul(pointer float3 "/nodes/7/translation", float3(-1.0, 1.0, 1.0))
+let n143 = add(n34, 4.0)
+let n147 = mul(pointer float3 "/nodes/16/translation", float3(-1.0, 1.0, 1.0))
+let n172 = mul(pointer float3 "/nodes/8/translation", float3(-1.0, 1.0, 1.0))
+let n177 = add(n34, 5.0)
+let n184 = mul(pointer float3 "/nodes/17/translation", float3(-1.0, 1.0, 1.0))
+let n189 = sub(6.0, add(add(add(add(add(1.0, select(ge(n133, 10.0), 1.0, 0.0)), select(ge(n133, 100.0), 1.0, 0.0)), select(ge(n133, 1000.0), 1.0, 0.0)), select(ge(n133, 10000.0), 1.0, 0.0)), select(ge(n133, 100000.0), 1.0, 0.0)))
+let n201 = node_4_dispNeg
+let n202 = node_4_dispScaled
+let n207 = node_4_dispDecimals
+let n216 = abs(n207)
+let n223 = gt(n207, 0.0)
+let n243 = or(le(5.0, n207), ge(n202, 100000.0))
+let n253 = extract2(combine2(div(select(n0, 14.0, select(or(le(6.0, n207), ge(n202, 1000000.0)), add(rem(floor(div(n202, 1000000.0)), 10.0), select(and(n223, lt(abs(sub(n207, 6.0)), max(mul(0.000001, max(6.0, n216)), 0.00000000000000000000000000000000000000000001121039))), 16.0, 0.0)), select(and(n201, n243), 13.0, 14.0))), 32.0), 0.0))
+let n259 = floor(add(mul(n133, pow(10.0, n189)), 0.5))
+let n286 = or(le(4.0, n207), ge(n202, 10000.0))
+let n295 = extract2(combine2(div(select(n0, 14.0, select(n243, add(rem(floor(div(n202, 100000.0)), 10.0), select(and(n223, lt(abs(sub(n207, 5.0)), max(mul(0.000001, max(5.0, n216)), 0.00000000000000000000000000000000000000000001121039))), 16.0, 0.0)), select(and(n201, n286), 13.0, 14.0))), 32.0), 0.0))
+let n331 = or(le(3.0, n207), ge(n202, 1000.0))
+let n351 = extract2(combine2(div(select(n0, 10.0, select(n286, add(rem(floor(div(n202, 10000.0)), 10.0), select(and(n223, lt(abs(sub(n207, 4.0)), max(mul(0.000001, max(4.0, n216)), 0.00000000000000000000000000000000000000000001121039))), 16.0, 0.0)), select(and(n201, n331), 13.0, 14.0))), 32.0), 0.0))
+let n357 = ge(n259, 1000000.0)
+let n358 = select(n357, sub(n189, 1.0), n189)
+let n401 = or(le(2.0, n207), ge(n202, 100.0))
+let n409 = extract2(combine2(div(select(n0, 11.0, select(n331, add(rem(floor(div(n202, 1000.0)), 10.0), select(and(n223, lt(abs(sub(n207, 3.0)), max(mul(0.000001, max(3.0, n216)), 0.00000000000000000000000000000000000000000001121039))), 16.0, 0.0)), select(and(n201, n401), 13.0, 14.0))), 32.0), 0.0))
+let n416 = select(n357, div(n259, 10.0), n259)
+let n417 = rem(n416, 10000.0)
+let n419 = rem(n416, 100000.0)
+let n428 = rem(n416, 1000.0)
+let n486 = or(le(1.0, n207), ge(n202, 10.0))
+let n488 = rem(n416, 100.0)
+let n511 = extract2(combine2(div(select(n0, 11.0, select(n401, add(rem(floor(div(n202, 100.0)), 10.0), select(and(n223, lt(abs(sub(n207, 2.0)), max(mul(0.000001, max(2.0, n216)), 0.00000000000000000000000000000000000000000001121039))), 16.0, 0.0)), select(and(n201, n486), 13.0, 14.0))), 32.0), 0.0))
+let n518 = add(n34, 2.0)
+let n559 = or(le(0.0, n207), ge(n202, 1.0))
+let n562 = rem(n416, 10.0)
+let n578 = extract2(combine2(div(select(n0, 12.0, select(n486, add(rem(floor(div(n202, 10.0)), 10.0), select(and(n223, lt(abs(sub(n207, 1.0)), max(mul(0.000001, max(1.0, n216)), 0.00000000000000000000000000000000000000000001121039))), 16.0, 0.0)), select(and(n201, n559), 13.0, 14.0))), 32.0), 0.0))
+let n609 = sub(n358, min(add(add(add(add(select(lt(abs(sub(0.0, n562)), max(mul(0.000001, max(abs(n562), 0.0)), 0.00000000000000000000000000000000000000000001121039)), 1.0, 0.0), select(lt(abs(sub(0.0, n488)), max(mul(0.000001, max(abs(n488), 0.0)), 0.00000000000000000000000000000000000000000001121039)), 1.0, 0.0)), select(lt(abs(sub(0.0, n428)), max(mul(0.000001, max(abs(n428), 0.0)), 0.00000000000000000000000000000000000000000001121039)), 1.0, 0.0)), select(lt(abs(sub(0.0, n417)), max(mul(0.000001, max(abs(n417), 0.0)), 0.00000000000000000000000000000000000000000001121039)), 1.0, 0.0)), select(lt(abs(sub(0.0, n419)), max(mul(0.000001, max(abs(n419), 0.0)), 0.00000000000000000000000000000000000000000001121039)), 1.0, 0.0)), n358))
+let n615 = floor(add(div(n416, pow(10.0, sub(n358, n609))), 0.5))
+let n634 = extract2(combine2(div(select(n0, 11.0, select(n559, add(rem(floor(div(n202, 1.0)), 10.0), select(and(n223, lt(abs(sub(n207, 0.0)), max(mul(0.000001, max(0.0, n216)), 0.00000000000000000000000000000000000000000001121039))), 16.0, 0.0)), select(and(n201, or(le(-1.0, n207), ge(n202, 0.1))), 13.0, 14.0))), 32.0), 0.0))
+
+on start:
+  var node_4_acc = 0.0
+  var node_4_typing = false
+  var node_4_error = false
+  var node_4_display = 0.0
+  var node_4_op = 0
+  var node_4_entry = 0.0
+  var node_4_dispNeg = false
+  var node_4_dispScaled = 0.0
+  var node_4_dispDecimals = 0.0
+  node_4_entry := 0.0
+  node_4_acc := 0.0
+  node_4_op := 0
+  node_4_typing := false
+  node_4_error := false
+  node_4_display := 0.0
+  Refresh(ref "/nodes/4")
+
+on select 5:
+  sequence
+  | branch and(n24, lt(n77, 1000000.0))
+    | node_4_display := n77
+      node_4_entry := n32
+      node_4_typing := true
+      Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/5/translation" := mul(add(n45, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/5/translation" := mul(add(n45, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+
+on select 14:
+  sequence
+  | branch and(n24, lt(n34, 1000000.0))
+    | node_4_display := n34
+      node_4_entry := n32
+      node_4_typing := true
+      Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/14/translation" := mul(add(n101, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/14/translation" := mul(add(n101, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+
+on select 6:
+  sequence
+  | branch and(n24, lt(n518, 1000000.0))
+    | node_4_display := n518
+      node_4_entry := n32
+      node_4_typing := true
+      Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/6/translation" := mul(add(n118, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/6/translation" := mul(add(n118, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+
+on select 7:
+  sequence
+  | branch and(n24, lt(n129, 1000000.0))
+    | node_4_display := n129
+      node_4_entry := n32
+      node_4_typing := true
+      Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/7/translation" := mul(add(n138, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/7/translation" := mul(add(n138, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+
+on select 8:
+  sequence
+  | branch and(n24, lt(n143, 1000000.0))
+    | node_4_display := n143
+      node_4_entry := n32
+      node_4_typing := true
+      Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/8/translation" := mul(add(n172, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/8/translation" := mul(add(n172, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+
+on Refresh(targetNodeRef ref):
+  branch ref/eq(targetNodeRef, ref "/nodes/4")
+  | node_4_dispDecimals := n609
+    node_4_dispScaled := n615
+    node_4_dispNeg := and(lt(n32, 0.0), gt(n615, 0.0))
+    sequence
+    | pointer float2 "/materials/4/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/offset" := combine2(n634.0, sub(sub(1.0, n634.1), extract2(pointer float2 "/materials/4/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/scale").1))
+    | pointer float2 "/materials/5/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/offset" := combine2(n578.0, sub(sub(1.0, n578.1), extract2(pointer float2 "/materials/5/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/scale").1))
+    | pointer float2 "/materials/6/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/offset" := combine2(n511.0, sub(sub(1.0, n511.1), extract2(pointer float2 "/materials/6/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/scale").1))
+    | pointer float2 "/materials/7/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/offset" := combine2(n409.0, sub(sub(1.0, n409.1), extract2(pointer float2 "/materials/7/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/scale").1))
+    | pointer float2 "/materials/8/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/offset" := combine2(n351.0, sub(sub(1.0, n351.1), extract2(pointer float2 "/materials/8/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/scale").1))
+    | pointer float2 "/materials/9/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/offset" := combine2(n295.0, sub(sub(1.0, n295.1), extract2(pointer float2 "/materials/9/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/scale").1))
+    | pointer float2 "/materials/10/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/offset" := combine2(n253.0, sub(sub(1.0, n253.1), extract2(pointer float2 "/materials/10/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/scale").1))
+
+on select 9:
+  sequence
+  | branch and(n24, lt(n177, 1000000.0))
+    | node_4_display := n177
+      node_4_entry := n32
+      node_4_typing := true
+      Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/9/translation" := mul(add(n74, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/9/translation" := mul(add(n74, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+
+on select 17:
+  sequence
+  | branch n24
+    | sequence
+      | branch n23
+        | node_4_error := n22
+          node_4_acc := n9
+      | node_4_op := 2
+        node_4_typing := false
+        node_4_display := n1
+        Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/17/translation" := mul(add(n184, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/17/translation" := mul(add(n184, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+
+on select 16:
+  sequence
+  | branch n24
+    | sequence
+      | branch n23
+        | node_4_error := n22
+          node_4_acc := n9
+      | node_4_op := 3
+        node_4_typing := false
+        node_4_display := n1
+        Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/16/translation" := mul(add(n147, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/16/translation" := mul(add(n147, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+
+on select 15:
+  sequence
+  | branch n24
+    | sequence
+      | branch n23
+        | node_4_error := n22
+          node_4_acc := n9
+      | node_4_op := 4
+        node_4_typing := false
+        node_4_display := n1
+        Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/15/translation" := mul(add(n124, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/15/translation" := mul(add(n124, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+
+on select 20:
+  sequence
+  | branch n24
+    | sequence
+      | branch n23
+        | node_4_error := n22
+          node_4_acc := n9
+      | node_4_op := 0
+        node_4_typing := false
+        node_4_display := n1
+        Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/20/translation" := mul(add(n95, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/20/translation" := mul(add(n95, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+
+on select 18:
+  sequence
+  | node_4_entry := 0.0
+    node_4_acc := 0.0
+    node_4_op := 0
+    node_4_typing := false
+    node_4_error := false
+    node_4_display := 0.0
+    Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/18/translation" := mul(add(n89, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/18/translation" := mul(add(n89, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+
+on select 19:
+  sequence
+  | branch n24
+    | sequence
+      | branch n23
+        | node_4_error := n22
+          node_4_acc := n9
+      | node_4_op := 1
+        node_4_typing := false
+        node_4_display := n1
+        Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/19/translation" := mul(add(n83, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/19/translation" := mul(add(n83, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+
+on select 10:
+  sequence
+  | branch and(n24, lt(n70, 1000000.0))
+    | node_4_display := n70
+      node_4_entry := n32
+      node_4_typing := true
+      Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/10/translation" := mul(add(n65, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/10/translation" := mul(add(n65, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+
+on select 11:
+  sequence
+  | branch and(n24, lt(n61, 1000000.0))
+    | node_4_display := n61
+      node_4_entry := n32
+      node_4_typing := true
+      Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/11/translation" := mul(add(n54, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/11/translation" := mul(add(n54, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+
+on select 12:
+  sequence
+  | branch and(n24, lt(n50, 1000000.0))
+    | node_4_display := n50
+      node_4_entry := n32
+      node_4_typing := true
+      Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/12/translation" := mul(add(n39, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/12/translation" := mul(add(n39, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+
+on select 13:
+  sequence
+  | branch and(n24, lt(n35, 1000000.0))
+    | node_4_display := n35
+      node_4_entry := n32
+      node_4_typing := true
+      Refresh(ref "/nodes/4")
+  | pointer float3 "/nodes/13/translation" := mul(add(n26, float3(0.0, -0.012, 0.0)), float3(-1.0, 1.0, 1.0))
+    delay 0.1
+    pointer float3 "/nodes/13/translation" := mul(add(n26, float3(0.0, 0.012, 0.0)), float3(-1.0, 1.0, 1.0))

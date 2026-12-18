@@ -1,0 +1,89 @@
+name: guestrv
+
+# The GuestRV (FlowRVStore) gate: builds .#fdbserver, builds the FlowRVStore guest ELFs in the dev shell, and
+# runs every FlowRVStore workload twice per seed under `-b on`. Pass: every run exits 0 with no Severity 40
+# event, and the two runs of a seed print the same Unseed.
+
+on:
+  push:
+    branches:
+      - fix/guestrv-*
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guestrv:
+    name: guestrv
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 330
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            # .#fdbserver alone on the 16 GB runner: two parallel compilers, one derivation at a time.
+            cores = 2
+            max-jobs = 1
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Build .#fdbserver
+        run: |
+          start=$(date +%s)
+          nix build --print-build-logs '.#fdbserver' -o result-fdbserver
+          echo "fdbserver build or download: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build the FlowRVStore guest ELFs (rv64imac, dev shell)
+        run: |
+          guests=fdbserver/workloads/guests
+          for guest in byte_smoke query_ctype query_smoke rebac_check; do
+            nix develop . --command clang --target=riscv64 -march=rv64imac -mabi=lp64 -nostdlib -nostartfiles \
+              -static -fuse-ld=lld -O2 "$guests/${guest}_guest.c" -o "$guests/${guest}_guest.elf"
+          done
+          ls -l "$guests"/*.elf
+
+      - name: FlowRVStore workloads, two runs per seed
+        run: |
+          fail=0
+          for test in FlowRVStoreFloat FlowRVStoreByteSmoke FlowRVStoreCtype FlowRVStoreQuery FlowRVStoreRebac \
+                      FlowRVStoreElf FlowRVStoreGodotMainLoop; do
+            for seed in 1 2; do
+              for run in a b; do
+                dir="$RUNNER_TEMP/sim/$test-$seed-$run"
+                mkdir -p "$dir" && cp fdbserver/workloads/guests/*.elf "$dir/"
+                ( cd "$dir" && "$GITHUB_WORKSPACE/result-fdbserver/bin/fdbserver" -r simulation \
+                    -f "$GITHUB_WORKSPACE/fdbserver/workloads/$test.toml" -s "$seed" -b on > out.log 2>&1 ) \
+                  || { echo "::error::$test seed $seed run $run exited non-zero"; tail -20 "$dir/out.log"; fail=1; }
+                grep -o 'Unseed[^0-9]*[0-9]*' "$dir/out.log" | tail -1 > "$dir/unseed"
+                if grep -lq 'Severity="40"' "$dir"/trace*.xml 2>/dev/null; then
+                  echo "::error::$test seed $seed run $run logged Severity 40"; fail=1
+                fi
+              done
+              if [ -s "$RUNNER_TEMP/sim/$test-$seed-a/unseed" ] && cmp -s "$RUNNER_TEMP/sim/$test-$seed-a/unseed" "$RUNNER_TEMP/sim/$test-$seed-b/unseed"; then
+                echo "$test seed $seed: $(cat "$RUNNER_TEMP/sim/$test-$seed-a/unseed") on both runs" | tee -a "$GITHUB_STEP_SUMMARY"
+              else
+                echo "::error::$test seed $seed: Unseed missing or different between the two runs"; fail=1
+              fi
+            done
+          done
+          exit $fail

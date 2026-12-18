@@ -1,0 +1,6 @@
+// Fixture: the store include is legal, FoundationDB is not, and a key with a runtime tag has no owner.
+#include "fdbserver/netphys/Store.h"
+#include "flow/Trace.h"
+#include <vector>
+// #include "fdbserver/netphys/Server.h"
+auto dynamic = authKey(runtimeTag, zone, 0);

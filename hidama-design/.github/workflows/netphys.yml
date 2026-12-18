@@ -1,0 +1,300 @@
+name: netphys
+
+# Builds netphysd and runs every netphys gate that needs no live FoundationDB, on each PR and push to main.
+# The v-sekai-fire Cachix cache keeps the store paths built here (pushes need CACHIX_AUTH_TOKEN).
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  vendored-trees:
+    name: vendored-trees
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          fetch-depth: 0 # the squash commits name the vendored upstream commits
+
+      - name: Each vendored tree is its upstream at the squash commit, and every store copy is one tree
+        run: |
+          python3 third_party/hidama-logic-store/scripts/check_vendored_trees.py \
+            --upstream-base https://github.com/V-Sekai-fire \
+            --same-tree third_party/hidama-logic-store \
+              third_party/hidama-logic-language/third_party/hidama-logic-store \
+              third_party/hidama-island/third_party/hidama-logic-store
+
+  netphysd-seal:
+    name: netphysd-seal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: libfdb_c does not depend on netphys sources
+        run: |
+          # Edit a netphysd file and compare derivation paths: libfdb_c must stay put, and netphysd must move,
+          # or the probe proved nothing.
+          probe=include/netphys/NetphysCore.h
+          derivation_path() { nix eval --raw ".#$1.drvPath"; }
+          libfdb_c_before=$(derivation_path libfdb_c)
+          netphysd_before=$(derivation_path netphysd)
+          trap 'git checkout -- "$probe"' EXIT
+          echo '// derivation probe' >> "$probe"
+          libfdb_c_after=$(derivation_path libfdb_c)
+          netphysd_after=$(derivation_path netphysd)
+          echo "libfdb_c: $libfdb_c_before -> $libfdb_c_after"
+          echo "netphysd: $netphysd_before -> $netphysd_after"
+          if [ "$libfdb_c_before" != "$libfdb_c_after" ]; then echo "libfdb_c changed with a netphys source edit"; exit 1; fi
+          if [ "$netphysd_before" = "$netphysd_after" ]; then echo "netphysd did not change: the probe touched nothing"; exit 1; fi
+
+      - name: Build .#netphysd
+        run: nix build --print-build-logs '.#netphysd' -o result-netphysd
+
+      - name: Every library netphysd needs resolves
+        run: |
+          readelf -d result-netphysd/bin/netphysd | grep -E 'NEEDED|RUNPATH'
+          # libm and the loader are glibc's split of the libc family, not new dependencies.
+          allowed='libfdb_c.so libc.so.6 libm.so.6 ld-linux-x86-64.so.2'
+          readelf -d result-netphysd/bin/netphysd | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' > needed.txt
+          unexpected=$(grep -vxF -f <(printf '%s\n' $allowed) needed.txt || true)
+          if [ -n "$unexpected" ]; then echo "unexpected NEEDED entries:" $unexpected; exit 1; fi
+          LD_TRACE_LOADED_OBJECTS=1 result-netphysd/bin/netphysd | tee libraries.txt
+          if grep -q 'not found' libraries.txt; then exit 1; fi
+
+      - name: netphysd starts, serves and exits without a cluster
+        run: |
+          state="$RUNNER_TEMP/netphysd"
+          mkdir -p "$state"
+          head -c 32 /dev/urandom | base64 -w0 > "$state/ca-seed.b64"
+          NETPHYSD_RUN_SECONDS=3 NETPHYSD_CLUSTER_FILE="$state/absent.cluster" \
+            NETPHYSD_CERT_DIR="$state" NETPHYSD_CA_SEED_FILE="$state/ca-seed.b64" \
+            timeout 60 result-netphysd/bin/netphysd 2>&1 | tee netphysd.log
+          grep -q 'serving WebTransport' netphysd.log
+
+      - name: netphysd takes its node id from NETPHYSD_MACHINE_ID
+        run: |
+          state="$RUNNER_TEMP/netphysd-machine-id"
+          mkdir -p "$state"
+          head -c 32 /dev/urandom | base64 -w0 > "$state/ca-seed.b64"
+          run_netphysd() {
+            NETPHYSD_RUN_SECONDS=3 NETPHYSD_CLUSTER_FILE="$state/absent.cluster" \
+              NETPHYSD_CERT_DIR="$state" NETPHYSD_CA_SEED_FILE="$state/ca-seed.b64" \
+              timeout 60 result-netphysd/bin/netphysd "$@" 2>&1
+          }
+          # With a machine id and no node id, the node id comes from the machine id.
+          env NETPHYSD_LEASE=1 NETPHYSD_MACHINE_ID=ci-runner "$(command -v bash)" -c \
+            "$(declare -f run_netphysd); state='$state'; run_netphysd" | tee machine-id.log || true
+          grep -q 'netphysd: node id [0-9]* from NETPHYSD_MACHINE_ID' machine-id.log
+          # Planted control: lease mode with neither variable must name the error and exit non-zero.
+          status=0
+          env NETPHYSD_LEASE=1 "$(command -v bash)" -c \
+            "$(declare -f run_netphysd); state='$state'; run_netphysd" > control.log 2>&1 || status=$?
+          cat control.log
+          if [ "$status" -eq 0 ]; then echo "control: lease mode without a node id exited 0"; exit 1; fi
+          grep -q 'netphysd: lease mode (NETPHYSD_LEASE=1) needs a node id' control.log
+
+  netphys-tools:
+    name: netphys-tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      # Needs no Nix build, so it runs first and a missing inventory row fails the job in seconds. The
+      # inventory is the island's; this repository holds code of every owner, so it checks every row.
+      - name: Key inventory lists every key netphys builds
+        run: |
+          python3 third_party/hidama-island/scripts/check_netphys_key_inventory.py --self-test
+          python3 third_party/hidama-island/scripts/check_netphys_key_inventory.py --root . --inventory third_party/hidama-island/key_inventory.tsv
+
+      - name: Every hidama file stays inside its layer
+        run: |
+          python3 scripts/check_netphys_layers.py --self-test
+          python3 scripts/check_netphys_layers.py
+
+      - name: netphys sources name no hosting vendor
+        run: |
+          python3 scripts/check_netphys_vendor_names.py --self-test
+          python3 scripts/check_netphys_vendor_names.py
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Build the netphys tools (.#netphys-tools)
+        run: nix build --print-build-logs '.#netphys-tools' -o result-tools
+
+      - name: lease_differential
+        run: result-tools/bin/lease_differential
+
+      - name: merge_differential
+        run: result-tools/bin/merge_differential
+
+      - name: route_differential
+        run: result-tools/bin/route_differential
+
+      - name: ghost_differential
+        run: result-tools/bin/ghost_differential
+
+      - name: throw_across_proof
+        run: result-tools/bin/throw_across_proof
+
+      - name: ghost_replay_proof
+        run: result-tools/bin/ghost_replay_proof
+
+      - name: predict_differential (the position predictor against Predict.lean's vectors)
+        run: result-tools/bin/predict_differential tools/predict_golden.csv
+
+      - name: Build the bring-up binaries (.#seed, .#netphys-wtclient) and start each
+        run: |
+          nix build --print-build-logs '.#seed' -o result-seed
+          nix build --print-build-logs '.#netphys-wtclient' -o result-wtclient
+          # Neither binary has a --help; run each bare. A cluster or server that is absent makes it exit or
+          # time out, which is fine. 126 and 127 mean the binary or one of its libraries does not load.
+          for binary in result-seed/bin/seed result-wtclient/bin/netphys_wtclient; do
+            readelf -d "$binary" | grep -E 'NEEDED|RUNPATH'
+            if LD_TRACE_LOADED_OBJECTS=1 "$binary" | grep -q 'not found'; then exit 1; fi
+            status=0
+            timeout 20 "$binary" </dev/null >/dev/null 2>&1 || status=$?
+            echo "$binary exited with $status"
+            if [ "$status" = 126 ] || [ "$status" = 127 ]; then exit 1; fi
+          done
+
+      - name: Build the load client (.#netphys-loadclient)
+        run: nix build --print-build-logs '.#netphys-loadclient' -o result-loadclient
+
+      - name: netphys_loadclient self-test (session count and pacing against a loopback stub)
+        timeout-minutes: 5
+        run: result-loadclient/bin/netphys_loadclient self-test
+
+      - name: Build the resident MuJoCo guest ELF (.#mujoco-guest)
+        run: nix build --print-build-logs '.#mujoco-guest' -o result-guest
+
+      - name: resident_proof determinism (double run, bit-identical per-tick digests)
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf determinism
+
+      - name: resident_proof broadcast (a tick's frames come from memory and dead-reckon onto the island's path)
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf broadcast
+
+      - name: resident_proof hold lease (a released or silent hold lets its cube fall)
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf holdlease
+
+      - name: resident_proof release (a RELEASE hands back the controls with the hold)
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf release
+
+      - name: resident_proof throw (a throw leaves the hand at the velocity its pushes carry)
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf throw
+
+      # Runs even when a step above failed, so one run reports every resident gate.
+      - name: resident_proof holdsample (a thinned hand stream drives the cube along the every-tick path)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf holdsample
+
+      - name: resident_proof holdfeed (netphysd feeds each push as a sample; a ghost replays it and takes over)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf holdfeed
+
+      - name: resident_proof spin (a prop's frame carries its angular velocity)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf spin
+
+      - name: resident_proof holdinsolver (a knock on a held cube decays over ticks; the cube follows the hand)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: result-tools/bin/resident_proof result-guest/share/mjc_world_guest.elf holdinsolver
+
+      # Last, and run even when a step above failed, so one run reports the feed's gate and the resident ones.
+      - name: space_feed_proof
+        if: ${{ !cancelled() }}
+        run: result-tools/bin/space_feed_proof
+
+  format:
+    name: clang-format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      # The clang-format hook of .pre-commit-config.yaml (outside third_party and hidama-fdb), with prek and
+      # clang-format 19 from the flake.
+      - name: clang-format 19 changes no C or C++ file outside third_party and hidama-fdb
+        run: nix develop .#format --command prek run --all-files --show-diff-on-failure clang-format
+
+  account-names:
+    name: account-names
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - name: Keep Windows account names out of the repository
+        run: |
+          # The repository is public and a Windows profile path names an account, so scripts find such
+          # paths at run time and docs write a placeholder. Only file:line is printed, so the log does not
+          # repeat the name.
+          if git grep -n -I -i -E '([a-z]:|/mnt/[a-z])[\\/]+users[\\/]+[a-z0-9_]' -- . | cut -d: -f1,2 | grep .; then
+            echo "::error::a Windows profile path is in the repository (see the lines above)"
+            exit 1
+          fi

@@ -1,0 +1,27 @@
+# Deterministic vector reductions — CORRECTED, well-loaded probes (RFD66606-5016)
+# clang 21, host x86 AVX. All builds: -ffp-contract=off -fno-fast-math (determinism-legal). Upper
+# bound = what vectorization buys on real hardware; the libriscv JIT would realize less, FlowRV more
+# (dispatch amortization). Supersedes the earlier under-loaded N=48 column-access probe.
+
+KEY DISTINCTION: "deterministic reduction" means PINNED ORDER/GROUPING, not STRICTLY SEQUENTIAL.
+  - strict-sequential accumulator  : s=0; for i: s+=a[i]*b[i];           -> clang will NOT vectorize it
+      (vectorizing needs reassociation, which -fno-fast-math forbids) -> no speedup.
+  - pinned NL-lane partition        : NL fixed accumulators, combined in FIXED order at the end
+      -> bit-REPRODUCIBLE (fixed grouping) AND vectorizable. Different bits from strict-sequential,
+      but identical every run and across scalar/vector builds, PROVIDED NL (i.e. VLEN) is pinned.
+
+DOT PRODUCT, N=2^20, x400 (memory-bandwidth-bound):
+  seq (strict)     scalar 481 ms / autovec 498 ms   hash 40184756c93a707a  (no vector win: can't reassoc)
+  partition(NL=8)  scalar 446 ms / autovec 334 ms   hash 40184756c93a729e  (1.45x; capped by DRAM b/w)
+  -> partition hash identical scalar==vector (bit-perfect); differs from seq only by fixed grouping.
+
+MATMUL 256x256, x60, Bt transposed (COMPUTE-bound, data reuse):
+  partition(NL=8)  scalar 230.1 ms / autovec 92.7 ms   hash 4051610000000000 (BOTH)
+  -> 2.48x faster AND bit-identical. This is the honest well-loaded result.
+
+CONCLUSION (corrects the earlier "vectors buy nothing on reductions"):
+  Determinism and vector speedup are COMPATIBLE. A pinned-partition / fixed-order-tree reduction with
+  a pinned VLEN gives real speedup (~2.5x compute-bound f64 here, more with wider SIMD) while staying
+  bit-perfect. The ONLY thing determinism forbids is run-to-run-VARIABLE ordering (-ffast-math trees,
+  float atomics, unpinned VLEN). Pin the grouping and vectors pay off. So vectors are deferred for an
+  IMPLEMENTATION reason (libriscv RVV is a non-functional stub; FlowRV lacks V), NOT a determinism one.

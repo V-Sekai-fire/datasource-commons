@@ -1,0 +1,25 @@
+1796437384.383462 desk systemd[379]: Stopped t5-netphysd.service - /usr/bin/taskset -c 7 /nix/store/idpcwkydxz34lh74df57lz3cnncpna6f-foundationdb-vsekai-netphysd-8.0.1/bin/netphysd.
+1796437384.383567 desk systemd[379]: t5-netphysd.service: Consumed 3.000s CPU time, 276.8M memory peak, 0B memory swap peak.
+1796437384.540100 desk systemd[379]: Started t5-netphysd.service - /usr/bin/taskset -c 7 /nix/store/idpcwkydxz34lh74df57lz3cnncpna6f-foundationdb-vsekai-netphysd-8.0.1/bin/netphysd.
+1796437384.691787 desk taskset[383288]: netphysd: CA source = Bao-sourced seed (mounted secret, DeriveKeyPair) (root stable across rotations)
+1796437384.775568 desk taskset[383288]: netphysd: cert sha-256 (serverCertificateHashes, base64url) = f3wX_Ewg98FzNAvlOgRya3fQOxbhFB-jdNqHr7zD8LU
+1796437384.850228 desk taskset[383288]: netphysd: leaf validity 1796437324 .. 1797560524 (13 days); cert dir /home/fire/.local/state/t5-sizing/certs; discovery :7484/cert-hash
+1796437384.850228 desk taskset[383288]: netphysd: binding UDP to 127.0.0.1 (Fly fly-global-services path)
+1796437384.930428 desk taskset[383288]: netphysd: node 41 (index 0 of 1) commits through nearest FDB via cluster file /home/fire/.local/state/t5-sizing/fdb.cluster
+1796437384.930428 desk taskset[383288]: netphysd: LEASE MODE node=41 ttl=3000ms renew=1000ms candidate zones=1
+1796437385.017756 desk taskset[383288]: netphysd: published routing endpoint node 41 -> 127.0.0.1:7483:7484
+1796437385.094823 desk taskset[383288]: netphysd: node 41 CLAIMED island zone=9022 (epoch=1, durable tick=0)
+1796437389.733147 desk taskset[383288]: netphysd: island zone=9022 resident MuJoCo world UP -- stepping per committed-op tick (cubes=20 epoch=1 tick=0 sha b0bfc6c94ca4)
+1796437389.733147 desk taskset[383288]: netphysd: serving WebTransport on udp 127.0.0.1:7483  islands=1  (fd 7)
+1796437406.610263 desk taskset[383288]: netphysd: island zone=9022 sim tick 64  awake=16  components=16  digest=bacc15b5fafcc13b
+1796437407.253347 desk taskset[383288]: netphysd: new peer 127.0.0.1:46749
+1796437409.730609 desk taskset[383288]: netphysd: new peer 127.0.0.1:46069
+1796437411.815355 desk taskset[383288]: netphysd: new peer 127.0.0.1:48442
+1796437413.570617 desk taskset[383288]: netphysd: new peer 127.0.0.1:46286
+1796437415.659967 desk taskset[383288]: netphysd: RESET by player 1000 -> world re-init
+1796437415.659967 desk taskset[383288]: netphysd: op=4 gid=0 player=1000 -> COMMITTED
+1796437419.810340 desk taskset[383288]: netphysd: op=0 gid=1 player=1000 -> COMMITTED
+1796437423.351310 desk taskset[383288]: netphysd: op=0 gid=3 player=1000 -> COMMITTED
+1796437426.371386 desk taskset[383288]: netphysd: op=0 gid=4 player=1000 -> COMMITTED
+1796437429.730418 desk taskset[383288]: netphysd: op=0 gid=5 player=1000 -> COMMITTED
+1796437433.572082 desk taskset[383288]: netphysd: op=0 gid=6 player=1000 -> COMMITTED

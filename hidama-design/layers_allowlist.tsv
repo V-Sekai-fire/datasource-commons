@@ -1,0 +1,23 @@
+# Layer violations on main, read by scripts/check_netphys_layers.py. Never add a line: a move
+# pull request deletes the lines it fixes first (the gate goes red), then moves the code (green).
+kind	file	detail
+builder	workloads/NetphysServer.cpp	authKey
+key	include/netphys/NetphysHold.h	authKey 4
+key	include/netphys/NetphysHold.h	authKey 5
+key	include/netphys/NetphysHold.h	authKey 9
+key	include/netphys/NetphysSnapshot.h	authKey 4
+key	include/netphys/NetphysSnapshot.h	authKey 5
+key	src/netphysd_main.cpp	authKey 12
+key	src/netphysd_main.cpp	authKey 13
+key	src/netphysd_main.cpp	authKey 15
+key	src/netphysd_main.cpp	authKey 4
+key	src/netphysd_main.cpp	authKey 5
+key	src/netphysd_main.cpp	authKey 9
+key	tools/conflict_probe.cpp	authKey 4
+key	tools/conflict_probe.cpp	authKey 9
+key	tools/resident_proof.cpp	authKey 4
+key	tools/resident_proof.cpp	authKey 5
+key	tools/resident_proof.cpp	authKey 9
+key	tools/seed.cpp	authKey 17
+key	workloads/NetphysServer.cpp	authKey 4
+key	workloads/NetphysServer.cpp	authKey 5

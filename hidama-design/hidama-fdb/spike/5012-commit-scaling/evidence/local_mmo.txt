@@ -1,0 +1,6 @@
+N=3 PROCS=4 proxies=3 coord=3 CF=hidama:spike@[fd00:dead:beef::17]:4500:tls,[fd00:dead:beef::18]:4500:tls,[fd00:dead:beef::19]:4500:tls
+configure: Database created
+roles: Configuration changed
+recruited: {'commit_proxy': 3, 'grv_proxy': 1, 'resolver': 3, 'log': 3, 'storage': 12}
+=== MMO run (procs=2 threads=50, flat-out, 8s) ===
+players=100 commits/s=477 p50=197.4 p90=230.4 p99=407.5 retry_frac=0.002 | limited_by=workload | cpu: node1=11.5 node2=9.8 node3=8.5 mmoclient=56.6 

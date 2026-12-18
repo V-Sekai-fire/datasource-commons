@@ -1,0 +1,24 @@
+1796437336.016152 desk systemd[379]: Stopping t5-netphysd.service - /usr/bin/taskset -c 6,7 /nix/store/idpcwkydxz34lh74df57lz3cnncpna6f-foundationdb-vsekai-netphysd-8.0.1/bin/netphysd...
+1796437336.030715 desk taskset[381246]: netphysd: shutting down (served=11 broadcasts=3202 peers=1)
+1796437336.112345 desk systemd[379]: Stopped t5-netphysd.service - /usr/bin/taskset -c 6,7 /nix/store/idpcwkydxz34lh74df57lz3cnncpna6f-foundationdb-vsekai-netphysd-8.0.1/bin/netphysd.
+1796437336.112476 desk systemd[379]: t5-netphysd.service: Consumed 30.711s CPU time, 276.7M memory peak, 0B memory swap peak.
+1796437336.324002 desk systemd[379]: Started t5-netphysd.service - /usr/bin/taskset -c 7 /nix/store/idpcwkydxz34lh74df57lz3cnncpna6f-foundationdb-vsekai-netphysd-8.0.1/bin/netphysd.
+1796437336.413778 desk taskset[381990]: netphysd: CA source = Bao-sourced seed (mounted secret, DeriveKeyPair) (root stable across rotations)
+1796437336.572118 desk taskset[381990]: netphysd: cert sha-256 (serverCertificateHashes, base64url) = UIuV00bQDBCG0Ft-uBGOWrrQvtl4eHFzYWzKmdlOA9U
+1796437336.572118 desk taskset[381990]: netphysd: leaf validity 1796437276 .. 1797560476 (13 days); cert dir /home/fire/.local/state/t5-sizing/certs; discovery :7484/cert-hash
+1796437336.572118 desk taskset[381990]: netphysd: binding UDP to 127.0.0.1 (Fly fly-global-services path)
+1796437336.650992 desk taskset[381990]: netphysd: node 41 (index 0 of 1) commits through nearest FDB via cluster file /home/fire/.local/state/t5-sizing/fdb.cluster
+1796437336.650992 desk taskset[381990]: netphysd: LEASE MODE node=41 ttl=3000ms renew=1000ms candidate zones=1
+1796437336.658749 desk taskset[381990]: netphysd: published routing endpoint node 41 -> 127.0.0.1:7483:7484
+1796437336.671640 desk taskset[381990]: netphysd: node 41 CLAIMED island zone=9021 (epoch=1, durable tick=0)
+1796437341.130891 desk taskset[381990]: netphysd: island zone=9021 resident MuJoCo world UP -- stepping per committed-op tick (cubes=16 epoch=1 tick=0 sha b0bfc6c94ca4)
+1796437341.130891 desk taskset[381990]: netphysd: serving WebTransport on udp 127.0.0.1:7483  islands=1  (fd 7)
+1796437358.102979 desk taskset[381990]: netphysd: island zone=9021 sim tick 64  awake=16  components=16  digest=bacc15b5fafcc13b
+1796437361.777428 desk taskset[381990]: netphysd: island zone=9021 sim tick 128  awake=0  components=16  digest=b3f2bf53360d3c53
+1796437364.979353 desk taskset[381990]: netphysd: island zone=9021 sim tick 192  awake=0  components=16  digest=b3f2bf53360d3c53
+1796437367.697912 desk taskset[381990]: netphysd: island zone=9021 sim tick 256  awake=0  components=16  digest=b3f2bf53360d3c53
+1796437370.505914 desk taskset[381990]: netphysd: island zone=9021 sim tick 320  awake=0  components=16  digest=b3f2bf53360d3c53
+1796437373.546660 desk taskset[381990]: netphysd: island zone=9021 sim tick 384  awake=0  components=16  digest=b3f2bf53360d3c53
+1796437376.415455 desk taskset[381990]: netphysd: island zone=9021 sim tick 448  awake=0  components=16  digest=b3f2bf53360d3c53
+1796437379.461878 desk taskset[381990]: netphysd: island zone=9021 sim tick 512  awake=0  components=16  digest=b3f2bf53360d3c53
+1796437382.428487 desk taskset[381990]: netphysd: island zone=9021 sim tick 576  awake=0  components=16  digest=b3f2bf53360d3c53
