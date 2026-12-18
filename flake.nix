@@ -84,15 +84,15 @@
           ./packaging/fdb-runtime
           ./packaging/fdbserver-lib
           ./packaging/netphys-flow
-          # Vendored subrepo trees + folded-in deploy config: no build step reads them, so keeping them
+          # Vendored guest trees and folded-in deploy config: no build step reads them, so keeping them
           # out of src holds every derivation hash (and its Cachix entry) steady against the base repo —
           # the monorepo's fdbserver/libfdb_c keep substituting instead of recompiling 300 MB+ of engine.
-          # The vendored Godot engine and the freestanding guests now live under ./guests; the former
-          # ./tools, ./hidama-design and ./tidepool-fire (and the FDB-layer siblings) now live under
+          # The freestanding guests live under ./guests; the assembled engine is fetched at
+          # .#godot-engine-source and the cube-sandbox client is not carried at all. The former
+          # ./tools, ./hidama-design and ./tidepool-fire (and the FDB-layer siblings) live under
           # ./layers, including ./layers/tidecaller, which builds apart from the tree against .#fdb-runtime.
-          # No step of the library or fdbserver build reads either tree.
+          # No step of the library or fdbserver build reads any of these trees.
           ./guests
-          ./client
           ./layers
           ./packaging/fly
         ]
@@ -493,6 +493,17 @@
         rev = "6fec7717bc103fee373a48b0269123d1dedd1c96";
         hash = "sha256-j3So21Y7oyEIcyoAbf/ukJ5h6SvyisEO4UlBD6ykO9I=";
       };
+      # .#godot-engine-source — the assembled engine the cube-sandbox guests are built against. It was
+      # vendored at guests/godot (14,438 files, 7.9 M lines); it is a git-subrepo assembly of pinned
+      # commits of V-Sekai-fire/godot-4-8-stable, so the tree lives as one pinned commit there and is
+      # fetched. guests/README.md records the seven pins, and why replaying assembly.txt no longer
+      # gives this tree.
+      godotEngineSource = pkgs.fetchgit {
+        url = "https://github.com/V-Sekai-fire/godot-4-8-stable.git";
+        rev = "780382cd0c1f1ab873a8af5a150882c0aba754ee";
+        hash = "sha256-oYo+zfOx/h6B2wCokUokWrGW+FLzy7Jag6nnv+wdmuA=";
+      };
+
       mujocoGuestToolchain = pkgs.symlinkJoin {
         name = "mujoco-guest-toolchain";
         paths = [
@@ -1131,6 +1142,7 @@ EOF
         netphysd-flow-asan = netphysFlowAsan;
         netphysd-flow-sim = netphysFlowSim;
         # Plan I layer outputs (sketch; see the derivations in the let block).
+        godot-engine-source = godotEngineSource;
         mujoco-guest = mujocoGuestDrv;
         libnetphys = libnetphysDrv;
         netphysd = netphysdDrv;
