@@ -55,19 +55,6 @@ jobs:
           name: v-sekai-fire
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
-      # Second cache level: the Nix store itself, in GHA's cache, keyed by the lock file. Nix store paths
-      # are content-addressed by their inputs, so a prefix restore can only serve paths that still match
-      # their hash -- a stale entry is never substituted, it is simply not found. Cachix stays the first
-      # level (the shared, warmable cache); this level keeps a PR from re-downloading the world when
-      # Cachix misses or its token is absent.
-      - name: Cache the Nix store
-        uses: V-Sekai-fire/gha-actions/cache@29f2cbb9b3d6d446d47f5c85240a3eb6fea4b3f2 # v5.1.0
-        with:
-          path: /nix
-          key: nixstore-${{ runner.os }}-${{ hashFiles('flake.lock') }}
-          restore-keys: |
-            nixstore-${{ runner.os }}-
-
       # The repository carries only the fork's overlay; Apple's tree is fetched by the flake. The seal
       # gate appends a byte to flow/Error.cpp as its planted control, so lay the composed source over
       # the checkout first, as the tidy job does.
@@ -169,19 +156,6 @@ jobs:
         with:
           name: v-sekai-fire
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
-
-      # Second cache level: the Nix store itself, in GHA's cache, keyed by the lock file. Nix store paths
-      # are content-addressed by their inputs, so a prefix restore can only serve paths that still match
-      # their hash -- a stale entry is never substituted, it is simply not found. Cachix stays the first
-      # level (the shared, warmable cache); this level keeps a PR from re-downloading the world when
-      # Cachix misses or its token is absent.
-      - name: Cache the Nix store
-        uses: V-Sekai-fire/gha-actions/cache@29f2cbb9b3d6d446d47f5c85240a3eb6fea4b3f2 # v5.1.0
-        with:
-          path: /nix
-          key: nixstore-${{ runner.os }}-${{ hashFiles('flake.lock') }}
-          restore-keys: |
-            nixstore-${{ runner.os }}-
 
       - name: Build the netphys tools (.#netphys-tools)
         run: nix build --print-build-logs '.#netphys-tools' -o result-tools

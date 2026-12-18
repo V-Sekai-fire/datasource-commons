@@ -67,19 +67,6 @@ jobs:
           name: v-sekai-fire
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
-      # Second cache level: the Nix store itself, in GHA's cache, keyed by the lock file. Nix store paths
-      # are content-addressed by their inputs, so a prefix restore can only serve paths that still match
-      # their hash -- a stale entry is never substituted, it is simply not found. Cachix stays the first
-      # level (the shared, warmable cache); this level keeps a PR from re-downloading the world when
-      # Cachix misses or its token is absent.
-      - name: Cache the Nix store
-        uses: V-Sekai-fire/gha-actions/cache@29f2cbb9b3d6d446d47f5c85240a3eb6fea4b3f2 # v5.1.0
-        with:
-          path: /nix
-          key: nixstore-${{ runner.os }}-${{ hashFiles('flake.lock') }}
-          restore-keys: |
-            nixstore-${{ runner.os }}-
-
       # --- Blocking: the toolchain and every cross dependency build and are Windows COFF ------------
       - name: Build the llvm-mingw toolchain and cross deps
         run: |
