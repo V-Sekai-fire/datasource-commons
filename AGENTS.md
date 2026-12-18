@@ -15,7 +15,7 @@ On top of upstream the fork carries only **additive** content:
   WebTransport edge. `CARVE_MAP.md` is the map of what is the layer and what stays in the workload;
   `key_inventory.md` documents the gate that keeps `key_inventory.tsv` in step with the key builders.
 - `fdbserver/workloads/` — the simulation drivers of all of it: `FlowRVStore.cpp` (the interpreter as a
-  workload), `NetphysServer.cpp`, `NetphysCompute.cpp`, `HidamaWt.cpp`, `FlowQuicUdp.cpp`,
+  workload), `NetphysServer.cpp`, `NetphysCompute.cpp`,
   `workloads/RelEngine.{h,cpp}` (the Plan E engine the workloads evaluate against) and their `.toml`s.
 - `guests/` — the freestanding RISC-V (rv64imac) guest trees: `avbd`, `lean`. The assembled Godot engine is fetched at `.#godot-engine-source` (a pinned commit of `V-Sekai-fire/godot-4-8-stable`) instead of being carried in the tree; `guests/README.md` has the pins.
 - `contrib/fz/` — a vendored sans-io QUIC/HTTP-3 stack (picoquic on FoundationDB's OpenSSL, plus the

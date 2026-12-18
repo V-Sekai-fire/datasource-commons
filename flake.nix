@@ -135,9 +135,9 @@
       # hidama code unnoticed.
       withoutHidamaPostPatch = ''
         substituteInPlace CMakeLists.txt --replace-fail \
-          'add_subdirectory(contrib/fz)  # spike 5014: fz WebTransport/QUIC libs for the HidamaWt in-sim workload' ""
+          'add_subdirectory(contrib/fz)  # fz WebTransport/QUIC libs for the netphys workloads' ""
         substituteInPlace fdbserver/workloads/CMakeLists.txt --replace-fail \
-          $'  fdbserver_mocks3\n  fz_ca    # spike 5014: HidamaWt in-sim CA + QUIC (headers propagate PUBLIC from these targets)\n  fz_quic\n  netphys) # Plan I Stage 2: the ONE sanctioned place libnetphys meets fdbserver internals (the gate)' \
+          $'  fdbserver_mocks3\n  fz_ca    # NetphysServer in-sim CA + QUIC (headers propagate PUBLIC from these targets)\n  fz_quic\n  netphys) # Plan I Stage 2: the ONE sanctioned place libnetphys meets fdbserver internals (the gate)' \
           '  fdbserver_mocks3)'
       '';
 
@@ -224,7 +224,7 @@
       });
 
       # The simulation server: the same from-scratch 8.0 derivation, but built to the `fdbserver` binary
-      # (which compiles the FlowRVStore/RelEngine/HidamaWt/fz workloads) so the BUGGIFY determinism gate
+      # (which compiles the FlowRVStore/RelEngine/Netphys/fz workloads) so the BUGGIFY determinism gate
       # can run `fdbserver -r simulation -b on`. ROCKSDB stays off — simulation uses the memory/ssd
       # engines, not rocksdb — so this avoids the heavy rocksdb ExternalProject.
       fdbserverDrv = fdbTree.overrideAttrs (old: {
@@ -299,16 +299,14 @@
       });
 
       # The hidama code in this tree, named once: fz, netphys, and the workloads, test files and guests of
-      # FlowQuicUdp, FlowRVStore, HidamaWt, NetphysServer and RelEngine, with the Flow adapter that
-      # NetphysServer uses. The cut moves it to the hidama-* repositories. Until then
+      # FlowRVStore, NetphysServer and RelEngine, with the Flow adapter that
+      # NetPhysServer uses. The cut moves it to the hidama-* repositories. Until then
       # the outputs built from hidamaFreeSource leave it out.
       hidamaPaths = [
         ./contrib/fz
         ./fdbserver/netphys
         ./fdbserver/workloads/guests
         ./fdbserver/workloads/flowrvstore_guest.h
-        ./fdbserver/workloads/FlowQuicUdp.cpp
-        ./fdbserver/workloads/FlowQuicUdp.toml
         ./fdbserver/workloads/FlowRVStore.cpp
         ./fdbserver/workloads/FlowRVStore-netphys.toml
         ./fdbserver/workloads/FlowRVStoreByteSmoke.toml
@@ -317,8 +315,6 @@
         ./fdbserver/workloads/FlowRVStoreFloat.toml
         ./fdbserver/workloads/FlowRVStoreQuery.toml
         ./fdbserver/workloads/FlowRVStoreRebac.toml
-        ./fdbserver/workloads/HidamaWt.cpp
-        ./fdbserver/workloads/HidamaWt.toml
         ./fdbserver/workloads/NetphysFlowTxn.h
         ./fdbserver/workloads/NetphysServer.cpp
         ./fdbserver/workloads/NetphysServer.toml

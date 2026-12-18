@@ -1,5 +1,5 @@
 # Spike 5014 (in-sim) — build only the fz WebTransport/QUIC + session-CA libraries, for linking into
-# fdbserver's HidamaWt workload. Upstream fz's zone/asset layer (its SQLite journal + casync) is NOT
+# fdbserver's netphys workloads. Upstream fz's zone/asset layer (its SQLite journal + casync) is NOT
 # vendored here: it is ported to hidama's spec/Hidama/Zone.lean, where the cross-zone hand-over is one
 # strict-serializable commit and the SQLite journal becomes relational-logic programming in
 # FoundationDB (the ETNF relations are the log, not SQLite). fz's session CA and QUIC now run on FoundationDB's
@@ -27,7 +27,7 @@ target_link_libraries(fz_quic PUBLIC fz_picoquic fz_ca OpenSSL::SSL)
 
 # --- casync content-addressed asset store (spike 5014) -------------------------------------------
 # Off by default on the 8.0 base: it needs cmake/CompileZstd.cmake, which 8.0 dropped (zstd handling
-# restructured). casync is unused by the HidamaWt/FlowRVStore BUGGIFY workloads; re-home its zstd onto
+# restructured). casync is unused by the netphys/FlowRVStore BUGGIFY workloads; re-home its zstd onto
 # the 8.0 path before enabling. The ChunkStore is re-homed onto FoundationDB (src/casync/casync_fdb.h);
 # SHA-512/256 is FDB's OpenSSL (EVP), compression the fork's bundled zstd.
 if(FZ_BUILD_CASYNC)

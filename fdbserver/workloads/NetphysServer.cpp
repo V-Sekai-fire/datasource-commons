@@ -1,11 +1,10 @@
 /*
  * NetphysServer.cpp — Plan H S0: the externally-reachable netphys WebTransport SERVER role.
  *
- * FlowQuicUdp (RFD 5018) proved the sans-io fz_quic core over a real Net2/Sim2 IUDPSocket as a
- * loopback echo. This extends that one driver into a server that accepts many browser WebTransport
- * sessions, routes each incoming GRAB/TAKE/RELEASE datagram to the authority, and pushes a STATE feed:
+ * Drives the sans-io fz_quic core over a real Net2/Sim2 IUDPSocket as a server that accepts many browser
+ * WebTransport sessions, routes each incoming GRAB/TAKE/RELEASE datagram to the authority, and pushes a STATE feed:
  * after every commit it broadcasts the affected EntityPacket to all sessions, plus a periodic full
- * snapshot of the cube subspace. The authority is rebacApply — reused verbatim from HidamaWt.cpp:81-108
+ * snapshot of the cube subspace. The authority is rebacApply
  * (spec/Hidama/Authority.lean: holds=9, owner/controls=4, clock=5); per Plan H it is NOT unified with
  * the op-32 referee. The fz_ca short-lived self-signed leaf's SHA-256 is exposed (base64url) so a
  * browser pins it via serverCertificateHashes.
@@ -59,7 +58,7 @@ enum {
 // The transform the STATE push carries, stored on its own authority tag: posUm[3] i64 + vel[3] i16 + rot[3] i16.
 enum { TF_TAG = 10, TF_LEN = 36 };
 
-// keys mirror spec/Hidama + netphys_gen.py: tag byte + big-endian zone + big-endian gid (HidamaWt.cpp:44).
+// keys mirror spec/Hidama + netphys_gen.py: tag byte + big-endian zone + big-endian gid.
 Key authKey(uint8_t tag, uint32_t zone, uint32_t gid) {
 	std::string s(9, '\0');
 	s[0] = (char)tag;
@@ -204,8 +203,8 @@ struct NetphysServerWorkload : TestWorkload {
 
 	// The REBAC authority commit — now CARVED into libnetphys (netphys::rebacApply, NetphysCore.h). The
 	// gate drives it on a fresh Flow transaction wrapped as the NetphysTxn concept, so the observed
-	// outcomes come from the carved layer, not an inline copy. Behaviour-identical to HidamaWt.cpp:
-	// same read/write/commit order, 1020 -> terminal CONFLICT.
+	// outcomes come from the carved layer, not an inline copy: reads, writes,
+	// then commits, and 1020 -> terminal CONFLICT.
 	static Future<int> rebacApply(Database cx, uint32_t zone, uint32_t gid, uint32_t player, int action) {
 		Transaction tr(cx);
 		FlowTxnAdapter adapter{ &tr };
