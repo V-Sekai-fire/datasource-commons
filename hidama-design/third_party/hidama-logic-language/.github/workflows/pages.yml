@@ -1,0 +1,77 @@
+name: pages
+
+# Draws relations/examples with vsrel_diagrams --all (each baked from its .expected answers, which the drawn run must
+# log exactly), and each relations/models program with its glTF model; checks that each model's program behaves as the model's own graph; and writes the page that shows them, then
+# publishes them to GitHub Pages from main. A pull request builds and checks
+# them without publishing.
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: diagrams
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - name: Draw the examples and the models' programs, and the page
+        run: |
+          g++ -std=c++17 -O2 -Wall -Irelations/compiler relations/tools/vsrel_diagrams.cpp -o vsrel_diagrams
+          cd relations
+          ../vsrel_diagrams --all
+          python3 tools/diagrams_page.py diagrams examples models
+          # A model's program is shown as text only: its drawing is not published.
+          for program in models/*/*.vsrel; do
+            rm -f "diagrams/$(basename "$program" .vsrel).lot"
+          done
+
+      - name: Check that each model's program is its graph converted, and behaves as the model's own graph
+        run: |
+          cd relations
+          for program in models/*/*.vsrel; do
+            for model in "$(dirname "$program")"/*.gltf; do
+              python3 tools/gltf_to_vsrel.py "$model" "$RUNNER_TEMP/converted.vsrel"
+              cmp "$RUNNER_TEMP/converted.vsrel" "$program"
+              python3 tools/same_behavior.py ../vsrel_diagrams "$model" "$program" 100
+            done
+          done
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: relations/diagrams
+
+  deploy:
+    name: deploy
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

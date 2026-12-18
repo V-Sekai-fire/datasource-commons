@@ -1,0 +1,10 @@
+populating 40^3 = 64000 bodies on a spatial lattice...
+
+== axis c: AOI prefix cell (depth 3, W=2097152 codes) around body at (512,512,512) ==
+  true cell members (spatial neighbours): 125
+  positional ONE range read [base, base+W): returned 125 keys, 125 of them the true members
+  recall    = 1.000  precision = 1.000
+  hashed-key equal-width window: returned 125 keys, 1 of the same neighbours (scattered)
+  hashed recall = 0.008  (a hashed PK cannot answer an AOI range read)
+
+RESULT: PASS

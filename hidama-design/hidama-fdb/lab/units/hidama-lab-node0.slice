@@ -1,0 +1,3 @@
+[Unit]
+Description=hidama lab: node 0 (one cgroup, so one write kills or freezes the whole node)
+Documentation=https://github.com/V-Sekai-fire/hidama-fdb/tree/main/lab

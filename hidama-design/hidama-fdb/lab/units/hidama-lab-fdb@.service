@@ -1,0 +1,17 @@
+[Unit]
+Description=hidama lab: FoundationDB on node %i
+Documentation=https://github.com/V-Sekai-fire/hidama-fdb/tree/main/lab
+PartOf=hidama-lab.target
+
+[Service]
+Type=exec
+Slice=hidama-lab-node%i.slice
+ExecStart=%h/.local/state/hidama-lab/bin/node.sh fdb %i
+# A fault is a SIGKILL of the whole node slice (lab.sh kill); the node stays down until lab.sh up.
+Restart=on-failure
+RestartSec=2
+RestartPreventExitStatus=SIGKILL
+TimeoutStopSec=15
+
+[Install]
+WantedBy=hidama-lab.target

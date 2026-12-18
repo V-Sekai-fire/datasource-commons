@@ -1,0 +1,5 @@
+  [PASS] seed 12345 -> Unseed 82409 (reproduced across two runs)
+  [PASS] seed 99999 -> Unseed 44959 (reproduced across two runs)
+  [PASS] different seeds -> different interleaving (82409 vs 44959)
+
+IN-SIM DETERMINISM PASSED

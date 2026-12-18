@@ -1,0 +1,13 @@
+version = 1
+
+# REUSE (https://reuse.software) copyright + license coverage for hidama-cube-sandbox.
+#
+# The whole tree is MIT, Copyright (c) 2026 K. S. Ernest (iFire) Lee. This catch-all
+# annotation carries that, so JSON, CSV fixtures and generated files need no per-file
+# headers. precedence = "closest" means any file that already carries its own SPDX
+# header keeps that header; this entry only fills in files that lack the information.
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 K. S. Ernest (iFire) Lee <fire@users.noreply.github.com>"
+SPDX-License-Identifier = "MIT"

@@ -1,0 +1,186 @@
+// A vsrel term (microc.vsrel's `on_start` block) printed as vsrel source, as the Lean printer prints it
+// (TrustLean/Vsrel/Print.lean in V-Sekai-fire/trust-lean): a `// microc:` signature line, `on start:`, the `var`s,
+// one `var __ixN = 0` for each index that is not a variable, then the statements. Tokens as in print_c.vsrel, plus
+// ind "  ", pipe "|", colon ":", slash "/", quote '"', walrus ":=", cmt "// ". Each relation writes a difference
+// list (o holds its tokens, followed by r); a statement takes the tokens that open its first line (pre) apart from
+// those that open its others (ind), which is how an arm's `| ` replaces its first line's indent; k0 is the next
+// __ix number before it and k1 after.
+
+relation put(l, o, r):
+  conde
+  | l == []
+    o == r
+  | fresh (x, rest, o1):
+      [x, & rest] == l
+      [x, & o1] == o
+      put(rest, o1, r)
+
+relation v_args(as, o, r):
+  conde
+  | as == []
+    o == r
+  | fresh (a):
+      [a] == as
+      v_expr(a, o, r)
+  | fresh (a, b, rest, o1):
+      [a, b, & rest] == as
+      v_expr(a, o, [#'comma, #'sp, & o1])
+      v_args([b, & rest], o1, r)
+
+// `5`, `true`, `x`, `math/add(a, b)`.
+relation v_expr(e, o, r):
+  conde
+  | fresh (n):
+      [#'lit, n] == e
+      [n, & r] == o
+  | fresh (b):
+      [#'bool, b] == e
+      [[#'id, b], & r] == o
+  | fresh (x):
+      [#'var, x] == e
+      [[#'id, x], & r] == o
+  | fresh (name, args, o1):
+      [#'call, name, args] == e
+      [[#'id, #'math], #'slash, [#'id, name], #'lp, & o1] == o
+      v_args(args, o1, [#'rp, & r])
+
+// `pointer int "/buf/{i}"`: it is the index's tokens.
+relation v_ptr(buf, it, o, r):
+  fresh (o1, o2):
+    [[#'id, #'pointer], #'sp, [#'id, #'int], #'sp, #'quote, #'slash, [#'id, buf], #'slash, #'lb, & o1] == o
+    put(it, o1, [#'rb, #'quote, & r])
+
+// The index of a read or write. A variable names itself (it); anything else is written `__ixN := e` on a line of
+// its own first (after pre), and the statement's own line then opens with ind (next_pre).
+relation v_index(i, pre, ind, k0, k1, it, o, r, next_pre):
+  conde
+  | fresh (x):
+      [#'var, x] == i
+      [[#'id, x]] == it
+      k1 == k0
+      o == r
+      next_pre == pre
+  | fresh (n):
+      [#'lit, n] == i
+      v_temp(i, pre, ind, k0, k1, it, o, r, next_pre)
+  | fresh (name, args):
+      [#'call, name, args] == i
+      v_temp(i, pre, ind, k0, k1, it, o, r, next_pre)
+
+relation v_temp(i, pre, ind, k0, k1, it, o, r, next_pre):
+  fresh (o1, o2):
+    [[#'id, #'__ix], k0] == it
+    k1 == math/add(k0, 1)
+    put(pre, o, o1)
+    [[#'id, #'__ix], k0, #'sp, #'walrus, #'sp, & o2] == o1
+    v_expr(i, o2, [#'nl, & r])
+    next_pre == ind
+
+relation v_stmt(s, pre, ind, k0, k1, o, r):
+  conde
+  | fresh (x, e, o1, o2):
+      [#'set, x, e] == s
+      k1 == k0
+      put(pre, o, o1)
+      [[#'id, x], #'sp, #'walrus, #'sp, & o2] == o1
+      v_expr(e, o2, [#'nl, & r])
+  | fresh (x, buf, i, it, o1, o2, o3, p2):
+      [#'pget, x, buf, i] == s
+      v_index(i, pre, ind, k0, k1, it, o, o1, p2)
+      put(p2, o1, o2)
+      [[#'id, x], #'sp, #'walrus, #'sp, & o3] == o2
+      v_ptr(buf, it, o3, [#'nl, & r])
+  | fresh (buf, i, e, it, o1, o2, o3, p2):
+      [#'pset, buf, i, e] == s
+      v_index(i, pre, ind, k0, k1, it, o, o1, p2)
+      put(p2, o1, o2)
+      v_ptr(buf, it, o2, [#'sp, #'walrus, #'sp, & o3])
+      v_expr(e, o3, [#'nl, & r])
+  | fresh (c, t, f, o1, o2, o3, o4, km, inner, apre):
+      [#'branch, c, t, f] == s
+      put(pre, o, o1)
+      [[#'id, #'branch], #'sp, & o2] == o1
+      v_expr(c, o2, [#'nl, & o3])
+      [#'ind, & ind] == inner
+      appendt(ind, [#'pipe, #'sp], apre)
+      v_arm(t, apre, inner, k0, km, o3, o4)
+      v_arm(f, apre, inner, km, k1, o4, r)
+  | fresh (c, body, o1, o2, o3, inner):
+      [#'while, c, body] == s
+      put(pre, o, o1)
+      [[#'id, #'while], #'sp, & o2] == o1
+      v_expr(c, o2, [#'colon, #'nl, & o3])
+      [#'ind, & ind] == inner
+      v_lines(body, inner, inner, k0, k1, o3, r)
+  | fresh (e, o1, o2):
+      [#'return, e] == s
+      k1 == k0
+      put(pre, o, o1)
+      [[#'id, #'pointer], #'sp, [#'id, #'int], #'sp, #'quote, #'slash, [#'id, #'return], #'quote, #'sp, #'walrus, #'sp, & o2] == o1
+      v_expr(e, o2, [#'nl, & r])
+
+// An arm: nothing when empty (a one-arm branch), else its lines, the first opened by apre (`| `).
+relation v_arm(ss, apre, inner, k0, k1, o, r):
+  conde
+  | ss == []
+    k1 == k0
+    o == r
+  | fresh (s, rest):
+      [s, & rest] == ss
+      v_lines(ss, apre, inner, k0, k1, o, r)
+
+// Statements: the first opened by pre, the rest by ind.
+relation v_lines(ss, pre, ind, k0, k1, o, r):
+  conde
+  | ss == []
+    k1 == k0
+    o == r
+  | fresh (s, rest, km, o1):
+      [s, & rest] == ss
+      v_stmt(s, pre, ind, k0, km, o, o1)
+      v_lines(rest, ind, ind, km, k1, o1, r)
+
+relation appendt(l, s, out):
+  conde
+  | l == []
+    s == out
+  | fresh (a, d, res):
+      [a, & d] == l
+      [a, & res] == out
+      appendt(d, s, res)
+
+// `  var x = 0` (an int) or `  var x = false` (a bool), a line each.
+relation v_vars(vs, o, r):
+  conde
+  | vs == []
+    o == r
+  | fresh (x, rest, o1):
+      [[x, #'int], & rest] == vs
+      [#'ind, [#'id, #'var], #'sp, [#'id, x], #'sp, #'assign, #'sp, 0, #'nl, & o1] == o
+      v_vars(rest, o1, r)
+  | fresh (x, rest, o1):
+      [[x, #'bool], & rest] == vs
+      [#'ind, [#'id, #'var], #'sp, [#'id, x], #'sp, #'assign, #'sp, [#'id, #'false], #'nl, & o1] == o
+      v_vars(rest, o1, r)
+
+// `  var __ixK = 0` for K from k up to (not including) kend.
+relation v_temps(k, kend, o, r):
+  conde
+  | k == kend
+    o == r
+  | fresh (k2, o1):
+      math/lt(k, kend) == true
+      [#'ind, [#'id, #'var], #'sp, [#'id, #'__ix], k, #'sp, #'assign, #'sp, 0, #'nl, & o1] == o
+      k2 == math/add(k, 1)
+      v_temps(k2, kend, o1, r)
+
+// The source: `// microc: <signature>`, `on start:`, the vars, the temporaries, the statements.
+relation v_source(b, o):
+  fresh (name, ret, params, vars, body, ob, kend, o1, o2, o3, o4):
+    [#'on_start, [name, ret, params], vars, body] == b
+    v_lines(body, [#'ind], [#'ind], 1, kend, ob, [])
+    [#'cmt, [#'id, #'microc], #'colon, #'sp, & o1] == o
+    c_type(ret, o1, [#'sp, [#'id, name], #'lp, & o2])
+    c_params(params, o2, [#'rp, #'nl, [#'id, #'on], #'sp, [#'id, #'start], #'colon, #'nl, & o3])
+    v_vars(vars, o3, o4)
+    v_temps(1, kend, o4, ob)

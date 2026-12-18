@@ -1,0 +1,9 @@
+== run hardware-float guest, REAL clang-.so JIT ==
+== RFD66606-5009 soft-float zone guest ==
+result bits: interp=c1c050524203b421  jit=c1c050524203b421  jit2=c1c050524203b421   (value=-547398788.0289346)
+jit active: yes
+  [PASS] binary translation (JIT) was active
+  [PASS] interpreter == JIT: soft-float double result is bit-identical
+  [PASS] JIT run is reproducible
+
+SOFT-FLOAT GUEST SPIKE PASSED (0 failures)

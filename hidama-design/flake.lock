@@ -1,0 +1,46 @@
+{
+  "nodes": {
+    "foundationdb": {
+      "inputs": {
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1796451007,
+        "narHash": "sha256-c5TlagRSPRKdfYgiVLEFZ+U4EBJ3ixT0D22XLajVmvM=",
+        "owner": "V-Sekai-fire",
+        "repo": "datasource-foundationdb",
+        "rev": "35ef15ed9fb9fc01b5d2ba0140aaf13e0ae9c190",
+        "type": "github"
+      },
+      "original": {
+        "owner": "V-Sekai-fire",
+        "repo": "datasource-foundationdb",
+        "rev": "35ef15ed9fb9fc01b5d2ba0140aaf13e0ae9c190",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1795911899,
+        "narHash": "sha256-OKvZpNQnLc24N/vuklyiHDYmFT4ZQRb5b3Rovh1/Hkg=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "e713fda5ec9fad59317d86214b1ee646a11896ea",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "foundationdb": "foundationdb"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

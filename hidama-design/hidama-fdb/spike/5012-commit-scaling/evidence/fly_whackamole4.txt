@@ -1,0 +1,13 @@
+New app created: hidama-fdb-spike
+image=registry.fly.io/hidama-fdb-spike:deployment-01M8PDKJWAMM190KK62YJ15ECA
+machines: 6 nodes + 16 clients
+CF=hidama:spike@[fdaa:0:5132:a7b:590:3a6c:138b:2]:4500:tls,[fdaa:0:5132:a7b:398:59e0:8395:2]:4500:tls,[fdaa:0:5132:a7b:282:6b7f:d6a:2]:4500:tls
+wait 1: The database is unavailable; type `status' for more information.
+cfg 1: Database created
+=== COMMITTER LADDER (cp=4 grv=4 res=4 log=4; each client = 2 x 200 = 400 VR players, 7s) ===
+clients=8 (3200 players) -> commits/s=4028 p99=8305.5(max) | workload maxcpu=6%
+clients=12 (4800 players) -> commits/s=10439 p99=6272.1(max) | workload maxcpu=43%
+clients=16 (6400 players) -> commits/s=12929 p99=9261.4(max) | workload maxcpu=40%
+=== TEARDOWN ===
+Destroyed app hidama-fdb-spike
+apps left: 0

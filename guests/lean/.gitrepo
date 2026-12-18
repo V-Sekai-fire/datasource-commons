@@ -1,0 +1,12 @@
+; DO NOT EDIT (unless you know what you are doing)
+;
+; This subdirectory is a git "subrepo", and this file is maintained by the
+; git-subrepo command. See https://github.com/ingydotnet/git-subrepo#readme
+;
+[subrepo]
+	remote = https://github.com/V-Sekai-fire/interactor-lean-guest.git
+	branch = main
+	commit = 55f8b5e4ff7302b387bf8e59fe7c1ec735f14838
+	parent = c799cb70863d2feed6aa7aabda334bd628b60930
+	method = merge
+	cmdver = 0.4.9

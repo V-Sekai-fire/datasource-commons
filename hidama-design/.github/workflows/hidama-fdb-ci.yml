@@ -1,0 +1,261 @@
+name: hidama-fdb
+
+# The CI of the hidama-fdb tree, which lives under hidama-fdb/ since the repository was folded in here.
+
+on:
+  push:
+    branches: [main]
+    paths: ["hidama-fdb/**", ".github/workflows/hidama-fdb-ci.yml"]
+  pull_request:
+    paths: ["hidama-fdb/**", ".github/workflows/hidama-fdb-ci.yml"]
+  merge_group:
+
+defaults:
+  run:
+    working-directory: hidama-fdb
+
+# Cancel a superseded run only on pull requests. cancel-in-progress is false for merge_group and
+# push, and each merge-queue entry has a distinct ref (so a distinct group), so the merge queue and
+# main always run their required checks to completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# All jobs run under the Nix flake so builds are reproducible (toolchains pinned by flake.lock).
+jobs:
+  spec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      # The failover standby is a replica; "ghost" is retired across the model. This gate keeps it from
+      # creeping back. Scoped to the model, so Zone.lean's AOI ghost rows and the lab's standbys are untouched.
+      - name: The failover model uses "replica", not the retired "ghost"
+        run: |
+          if git grep -In -i ghost -- domain/spec/Hidama/System ; then
+            echo "::error::'ghost' is retired in the failover model (domain/spec/Hidama/System); use 'replica'."
+            exit 1
+          fi
+      - name: Build the Lean spec (theorems)
+        run: nix develop --command bash -lc 'cd domain/spec && lake build'
+      - name: Replay the ETNF golden trace (spike 5013)
+        run: nix develop --command bash -lc 'cd domain/spec && lake exe etnf-golden ../../spike/5013-entity-etnf/fixtures/packet_golden_full.csv'
+      - name: Check the store format against FDB tuple-layer vectors
+        run: nix develop --command bash -lc 'cd domain/spec && lake exe store-vectors'
+      # The C++ codec, catalog and program loader read the committed corpora, so they must be exactly what the spec generates.
+      - name: Check the committed codec corpora are what the spec generates
+        if: ${{ !cancelled() }}
+        run: nix develop --command bash -lc 'cd domain/spec && lake exe store-corpus .lake/store-tuple-v1.txt .lake/store-rows-v1.txt .lake/store-programs-v1.txt && diff -u corpus/store-tuple-v1.txt .lake/store-tuple-v1.txt && diff -u corpus/store-rows-v1.txt .lake/store-rows-v1.txt && diff -u corpus/store-programs-v1.txt .lake/store-programs-v1.txt'
+      # The stub server and the Ecto adapter replay the wire vectors, so they must be exactly what the spec generates.
+      - name: Check the committed wire vectors are what the spec generates
+        if: ${{ !cancelled() }}
+        run: nix develop --command bash -lc 'cd domain/spec && lake exe wire-corpus .lake/wire-v1.txt && diff -u corpus/wire-v1.txt .lake/wire-v1.txt'
+      # The programs corpus's casync blob must be what desync itself makes and reads.
+      - name: Check the casync blobs against desync
+        if: ${{ !cancelled() }}
+        run: nix develop --command bash -lc '.github/scripts/check-desync-compatibility.sh'
+
+  # The witness-DAG executables (four-check gates for FlowRV, SMP, RVWMO, RelEngine, the system
+  # slice and the fenced takeover). Each runs as its own step so a red gate names itself; the system
+  # and takeover witnesses build in separate steps after the baseline gates have run.
+  witnesses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - name: Build the witness executables
+        run: nix develop --command bash -lc 'cd domain/spec && lake build flowrv-witnesses flowrv-smp-witnesses flowrv-rvwmo-witnesses relengine-witnesses'
+      - name: FlowRV witnesses
+        run: nix develop --command bash -lc 'cd domain/spec && lake exe flowrv-witnesses'
+      - name: FlowRV SMP witnesses
+        run: nix develop --command bash -lc 'cd domain/spec && lake exe flowrv-smp-witnesses'
+      - name: FlowRV RVWMO witnesses
+        run: nix develop --command bash -lc 'cd domain/spec && lake exe flowrv-rvwmo-witnesses'
+      - name: RelEngine witnesses
+        run: nix develop --command bash -lc 'cd domain/spec && lake exe relengine-witnesses'
+      - name: Build the system witnesses
+        run: nix develop --command bash -lc 'cd domain/spec && lake build system-witnesses'
+      - name: System witnesses
+        run: nix develop --command bash -lc 'cd domain/spec && lake exe system-witnesses'
+      # Runs even when the system witnesses are red, so each red gate names itself.
+      - name: Build the takeover witnesses
+        if: ${{ !cancelled() }}
+        run: nix develop --command bash -lc 'cd domain/spec && lake build takeover-witnesses'
+      - name: Takeover witnesses
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: nix develop --command bash -lc 'cd domain/spec && lake exe takeover-witnesses'
+
+  # The local lab (lab/): its scripts pass shellcheck and its systemd user units verify.
+  lab:
+    runs-on: ubuntu-latest
+    # shellcheck, node and systemd-analyze from the root flake's lab shell (the job runs in hidama-fdb/).
+    # A job's defaults.run replaces the workflow's, so working-directory is repeated here.
+    defaults:
+      run:
+        working-directory: hidama-fdb
+        shell: nix develop ..#lab --command bash -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - name: Keep Windows account names out of the repository
+        run: |
+          # The repository is public and a Windows profile path names an account, so scripts find such
+          # paths at run time and docs write a placeholder. Only file:line is printed, so the log does not
+          # repeat the name.
+          if git grep -n -I -i -E '([a-z]:|/mnt/[a-z])[\\/]+users[\\/]+[a-z0-9_]' -- . | cut -d: -f1,2 | grep .; then
+            echo "::error::a Windows profile path is in the repository (see the lines above)"
+            exit 1
+          fi
+      - name: Shellcheck the lab scripts
+        run: shellcheck -x lab/*.sh
+      - name: Measure a stall across an owner change and to the window's end
+        run: |
+          # Island 7777 stops at tick 11 for 3.5 s; the adopter takes it at epoch 2, still at tick 11, then
+          # goes on. The stall runs from the owner's last advance to the adopter's first one: 3515.6 ms.
+          trace="$(mktemp)"
+          printf 'T\t%s\t%s\t7777\t%s\t%s\t0\t%s\td\t16\t0\n' 1000000 1000 1 1 10 1015625 1015 1 1 11 \
+            4515625 4515 3 2 11 4531250 4531 3 2 12 >"$trace"
+          gap() { node lab/ticks.mjs "$trace" "$@" | node -e 'const s = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const g = s.islands["7777"].longestGap; console.log(JSON.stringify(g)); console.log(g.ms, !!g.untilWindowEnd)'; }
+          [ "$(gap | tail -n 1)" = "3515.6 false" ]
+          # A window that ends 4469 ms after the last advance, with no tick since, ends inside a longer stall.
+          [ "$(gap --to 9000 | tail -n 1)" = "4469 true" ]
+      - name: Measure an island's work per tick across an owner change
+        run: |
+          # Island 7777 ticks 8 times in one second: every 100 ms on node ID 1, then 300 ms later on node ID 3,
+          # which took it over. Pages A and B are on the first owner and see its broadcasts, so the page that saw
+          # more of them counts (A: 6); N2 is on the second owner (4). One throw succeeded, and its GRAB and
+          # RELEASE each published a snapshot: the island broadcast 8 times, 1 per tick. The cube clocks moved
+          # 24 times, 2 of them for that GRAB and RELEASE: 22 committed pushes, 2.75 per tick.
+          dir="$(mktemp -d)"
+          printf 'T\t%s\t%s\t7777\t%s\t%s\t0\t%s\td\t16\t0\n' 0 0 1 1 0 100000 100 1 1 1 200000 200 1 1 2 \
+            300000 300 1 1 3 400000 400 1 1 4 500000 500 1 1 5 800000 800 3 2 6 900000 900 3 2 7 \
+            1000000 1000 3 2 8 >"$dir/observe.tsv"
+          node lab/ticks.mjs "$dir/observe.tsv" --from 0 --to 1000 >"$dir/ticks.json"
+          cat >"$dir/raw.json" <<'EOF'
+          {"data": {
+            "A": {"frames": [], "datagrams": [-100, 7777, 1, 0, 10, 0, 0, 0, 100, 7777, 1, 0, 12, 0, 0, 0,
+              200, 7777, 1, 0, 14, 0, 0, 0, 300, 7777, 2, 0, 5, 0, 0, 0, 400, 7777, 1, 0, 16, 0, 0, 0,
+              500, 7777, 2, 0, 6, 0, 0, 0, 600, 7778, 1, 0, 40, 0, 0, 0, 700, 7777, 1, 0, 18, 0, 0, 0]},
+            "B": {"frames": [], "datagrams": [100, 7777, 1, 0, 12, 0, 0, 0, 200, 7777, 1, 0, 14, 0, 0, 0,
+              400, 7777, 1, 0, 16, 0, 0, 0, 500, 7777, 2, 0, 6, 0, 0, 0, 700, 7777, 1, 0, 18, 0, 0, 0]},
+            "N2": {"frames": [], "datagrams": [850, 7777, 1, 0, 25, 0, 0, 0, 900, 7777, 1, 0, 28, 0, 0, 0,
+              950, 7777, 2, 0, 9, 0, 0, 0, 1000, 7777, 1, 0, 30, 0, 0, 0]}},
+           "throws": [{"at": 50, "player": "A", "zone": 7777, "gid": 1, "ok": true},
+            {"at": 600, "player": "B", "zone": 7777, "gid": 2, "ok": false},
+            {"at": 400, "player": "N2", "zone": 7778, "gid": 1, "ok": true}]}
+          EOF
+          work() { node lab/page-metrics.mjs work "$dir/raw.json" "$dir/ticks.json" 7777 --from 0 --to 1000 | node -e '
+            const w = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(JSON.stringify(w));
+            console.log(w.ticksPerS, w.tickMs.p50, w.tickMs.p90, w.tickMs.max, w.broadcastsPerTick, w.committedPushesPerTick,
+            w.committedGrabReleasePerS, w.packetsFrom.join())'; }
+          [ "$(work | tail -n 1)" = "8 100 300 300 1 2.75 2 A,N2" ]
+      - name: Measure what a page drew of an island through a fault
+        run: |
+          # Page A draws cube 1 of island 7777 at 10 fps. The cube rests for 3 frames (300 ms), then jumps 1.9 m
+          # in one 100 ms frame, 1.051 m more than the fastest throw covers, while the page is offline for 200 ms.
+          # Cube 2 is held by another player, so its 5 m jump is no correction. The island's STATE feed is silent
+          # for 500 ms and the cube's hlc goes back once; the datagram of island 7778 does not count.
+          raw="$(mktemp)"
+          cat >"$raw" <<'EOF'
+          {"cubeStride": 6, "data": {"A": {"frames": [
+            [0, 1, 7777, 1, 0, 0, 0, 0, 7777, 2, 0, 0, 0, 2],
+            [100, 1, 7777, 1, 0.1, 0, 0, 0, 7777, 2, 5, 0, 0, 2],
+            [200, 1, 7777, 1, 0.1, 0, 0, 0],
+            [300, 1, 7777, 1, 0.1, 0, 0, 0],
+            [400, 1, 7777, 1, 0.1, 0, 0, 0],
+            [500, 0, 7777, 1, 2, 0, 0, 0],
+            [600, 0, 7777, 1, 2, 0, 0, 0],
+            [700, 1, 7777, 1, 2.1, 0, 0, 0]],
+            "datagrams": [0, 7777, 1, 0, 1, 0, 0, 0, 100, 7777, 1, 0, 2, 0, 0, 0, 300, 7778, 1, 0, 1, 0, 0, 0,
+              600, 7777, 1, 0, 1, 0, 0, 0]}}}
+          EOF
+          metrics() { node lab/page-metrics.mjs "$raw" A 7777 | node -e 'const v = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            console.log(JSON.stringify(v)); console.log(v.fps, v.stall.frames, v.stall.ms, v.correction.excessM, v.offlineMs,
+            v.state.longestGapMs, v.state.hlcRegressions, v.mostHeld)'; }
+          [ "$(metrics | tail -n 1)" = "10 3 300 1.051 200 500 1 1" ]
+      - name: Answer discovery after the node it named is killed
+        run: |
+          # Three stand-ins answer discovery as nodes 0, 1 and 2. The page server's front forwards /discovery/
+          # to the first node that answers, as the host's proxy does, so a page's disc still answers after node 0
+          # is killed.
+          for node in 0 1 2; do
+            node -e 'const node = Number(process.argv[1]); require("node:http").createServer((request, response) =>
+              response.end(JSON.stringify({ node, path: request.url }))).listen(17444 + 10 * node, "127.0.0.1")' "$node" &
+            echo "$!" >"$RUNNER_TEMP/discovery-$node.pid"
+          done
+          node lab/serve.mjs "$(mktemp -d)" 127.0.0.1 18080 http://127.0.0.1:17444,http://127.0.0.1:17454,http://127.0.0.1:17464 &
+          owner() { curl -sf --max-time 5 "http://127.0.0.1:18080/discovery/owner?zone=7777"; }
+          for _ in $(seq 50); do curl -s -o /dev/null http://127.0.0.1:18080/ && curl -s -o /dev/null http://127.0.0.1:17464/ && break; sleep 0.2; done
+          [ "$(owner)" = '{"node":0,"path":"/owner?zone=7777"}' ]
+          kill "$(cat "$RUNNER_TEMP/discovery-0.pid")"
+          [ "$(owner)" = '{"node":1,"path":"/owner?zone=7777"}' ]
+      - name: Lay out the netphysd slots of each lab mode
+        run: |
+          # one: one netphysd hosts every island. four: four netphysd, one island each, slot 3 on node 1, no ghosts.
+          export HIDAMA_LAB_STATE="$(mktemp -d)"
+          lab/lab.sh mode one
+          bash -c 'source lab/lab.env && [ "${LAB_NETPHYSD_NODES[*]}" = "0" ]'
+          lab/lab.sh mode four
+          bash -c 'source lab/lab.env && [ "${LAB_NETPHYSD_NODES[*]}" = "0 1 2 1" ] && [ "$LAB_GHOSTS" = 0 ]'
+      - name: Verify the lab's systemd user units, as lab.sh install lays them out
+        run: |
+          # systemd-analyze --user needs a runtime directory, and a runner has no user session.
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$(mktemp -d)}"
+          lab/lab.sh install
+          systemd-analyze --user verify hidama-lab-fdb@0.service hidama-lab-netphysd@0.service \
+            hidama-lab-page.service hidama-lab-node0.slice hidama-lab-node1.slice hidama-lab-node2.slice \
+            hidama-lab.target
+
+  # Integration gates (smoke / strong-consistency / ETNF / 400K) run against a real FDB from the
+  # flake on a plain Linux runner; added as the milestones land.
+  flake-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - name: Blocklist the FoundationDB Python binding
+        run: python3 .github/scripts/check-no-fdb-python-binding.py
+      - name: nix flake check
+        run: nix flake check

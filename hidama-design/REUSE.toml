@@ -1,0 +1,30 @@
+version = 1
+
+# REUSE (https://reuse.software) copyright + license coverage for hidama-netphysd.
+#
+# The tree is Apache-2.0, Copyright (c) 2026 K. S. Ernest (iFire) Lee, except where an
+# annotation below says otherwise. This catch-all annotation carries that, so source files,
+# scripts, CI files and test data need no per-file headers. precedence = "closest" means any
+# file that already carries its own SPDX header keeps that header; this entry only fills in
+# files that lack the information. Each tree vendored under third_party/ has its own REUSE.toml,
+# which governs the files under it.
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 K. S. Ernest (iFire) Lee <fire@users.noreply.github.com>"
+SPDX-License-Identifier = "Apache-2.0"
+
+# The clang-format and clang-tidy settings are the FoundationDB fork's.
+[[annotations]]
+path = [".clang-format", ".clang-tidy"]
+precedence = "closest"
+SPDX-FileCopyrightText = "Apple Inc. and the FoundationDB project authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+# The overrides of the vendored trees' own REUSE.toml files, repeated: reuse adds the catch-all
+# above to an override in a nested REUSE.toml instead of replacing it.
+[[annotations]]
+path = "third_party/hidama-wt/fz/thirdparty/mbedtls/**"
+precedence = "override"
+SPDX-FileCopyrightText = "The Mbed TLS Contributors"
+SPDX-License-Identifier = "Apache-2.0"

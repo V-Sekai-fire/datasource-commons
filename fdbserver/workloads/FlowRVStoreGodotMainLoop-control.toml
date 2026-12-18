@@ -1,0 +1,23 @@
+# Planted control for FlowRVStoreGodotMainLoop.toml: it MUST FAIL.
+#
+# Identical to the migration test, except node B loads the NO_RESUME guest, which ignores the tuple keys
+# and recomputes from tick 0. It therefore reports 64, not 128, so node B's expectReport = 128 assertion
+# fails. This proves the migration test's pass is load-bearing on the resume: a node B that does NOT read
+# node A's committed state is caught. If this control ever passes, the migration test proves nothing.
+
+[[test]]
+testTitle = 'GodotMainLoopNodeA'
+clearAfterTest = false
+
+    [[test.workload]]
+    testName = 'FlowRVStore'
+    expectReport = 64
+    guestElf = 'godot_mainloop_guest.elf'
+
+[[test]]
+testTitle = 'GodotMainLoopNodeBNoResume'
+
+    [[test.workload]]
+    testName = 'FlowRVStore'
+    expectReport = 128
+    guestElf = 'godot_mainloop_noresume_guest.elf'

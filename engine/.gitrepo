@@ -1,0 +1,12 @@
+; DO NOT EDIT (unless you know what you are doing)
+;
+; This subdirectory is a git "subrepo", and this file is maintained by the
+; git-subrepo command. See https://github.com/ingydotnet/git-subrepo#readme
+;
+[subrepo]
+	remote = https://github.com/V-Sekai-fire/godot-4-8-stable.git
+	branch = dev/4-8-main
+	commit = 7d1b2084bae98d5b0cd208d15b0ce2c24ca9c1f4
+	parent = c715ee18a815b1d292ca053242784ced3fc7cb75
+	method = merge
+	cmdver = 0.4.9

@@ -1,0 +1,13 @@
+# hidama lab offline lock: written by lab.sh pin, checked by lab.sh check-offline
+# kind name path hash
+store fdbserver /nix/store/h26nj4hx1k8s2myd2f5cr58pwqlxnfmz-foundationdb-vsekai-fdbserver-8.0.1 sha256:055aiqvnyhylavhmbkzswnhcii3m3yih2ydsbpfbc9nl1bjjjmy7
+store netphysd /nix/store/g8b0axigm6iccnqx9j18jh65x37pkcj7-foundationdb-vsekai-netphysd-8.0.1 sha256:0yrd5g0laigk1j19837dzd9mgcbd7ralpj23vmd6d41d2f53bkr9
+store seed /nix/store/1758db69kx5zm2vf2szq6acxhk71c1hv-foundationdb-vsekai-seed-8.0.1 sha256:1j2fzqq31gkzpka6bxbh9kx0c83wsff204n9ik73ywvjx3p9bkby
+store netphys_wtclient /nix/store/jkm6ssgjdvgbzcr6kgcxchwcqa00grxn-foundationdb-vsekai-netphys-wtclient-8.0.1 sha256:0m5x975g4hykhm6fdmk4cni4xg2c3n40zj6lh0lcr5mbdxc9vnvr
+store bwrap /nix/store/dk88liwfgr1c3zgv1ic54kd01x58if5q-bubblewrap-0.13.1 sha256:1z59vyha8bgkpknx3s8xz6d29ap6xzs2g8f2ha0xrkq2kk2v9xpw
+store shellcheck /nix/store/gm8jkqq246ryz3zdpwkyz6z4rk6wf63a-shellcheck-0.11.0-bin sha256:0mm9cj7qb2yw5ckn2d6w4l6s8srind7wcyf97xa4xbbfq6742wkr
+store playwright /nix/store/9qh1n25irdkfv1hs5wfwz6qb8f2vb7ix-playwright-test-1.64.1 sha256:0ywm0ccixqxd7wmznv6lcwpf0nbf34l2s9p8sgg2aay8q4yc0ykp
+store playwright_browsers /nix/store/7smgq9p7vkbgcayr193w07a9nzsvqjpx-playwright-browsers sha256:11shl1rczp4lqxwnpp3838yc135gk28j7lgzzqw0qdbwbgjxwp7j
+file fdbcli pinned/fdbcli sha256:733aaf4da03a79ecfd76a8abed92a71db9abd4bc26129f0dffcf4221c440fc2d
+file mjc_world_guest.elf pinned/mjc_world_guest.elf sha256:b0bfc6c94ca4ff77bcff24313e499d5211e74e3f0f8c86fb56f121505c2c173b
+file node /home/fire/.pixi/envs/nodejs/bin/node sha256:2532c44c34d441eeaef1f144a342f1f9e6a5af6abdc6ee21de62e13e8ef965b7

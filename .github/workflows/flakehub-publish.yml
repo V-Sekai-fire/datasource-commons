@@ -1,0 +1,51 @@
+name: Cache the flake in Cachix
+
+# Builds the core flake outputs on every push to main and pushes the store paths
+# to the Cachix binary cache (CACHIX_AUTH_TOKEN, a write token for the `v-sekai-fire`
+# cache) so later runs substitute them instead of recompiling.
+#
+# Nix is installed with cachix/install-nix-action; the Cachix store is added as a
+# substituter so the build pulls from the Cachix cache before building, and the
+# freshly built store paths are pushed back after each job.
+#
+# This does not publish to FlakeHub.
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch: {}
+
+concurrency:
+  group: cache-cachix-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cache-flake:
+    name: Cache the flake in Cachix
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 240
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            # Building the three core outputs at once exhausts the 16 GB runner; hold it
+            # to two parallel compilers and one derivation at a time (matches fdb-sidecar.yml).
+            cores = 2
+            max-jobs = 1
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Build the core flake outputs
+        run: nix build --print-build-logs '.#fdbserver' '.#fdbcli' '.#libfdb_c' -o result

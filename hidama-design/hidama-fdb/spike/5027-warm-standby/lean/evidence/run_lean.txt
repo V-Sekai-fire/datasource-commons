@@ -1,0 +1,11 @@
+[0 fence-no-window] rounds=200 stale-rejected=200 DOUBLE-WRITES=0
+  VERDICT: PASS (exactly one writer per tick; no window)
+[1 deterministic resume]
+  baseline digest=3941765339699849285  owner died at 120, survivor claimed epoch 2 from tick 120, resumed to 300
+  resumed digest=3941765339699849285  bit-identical=true
+  VERDICT: PASS
+[2 stale / returning owner]
+  returning owner (epoch 1) commit: wrote=false reason=fenced:stale-epoch (current epoch 2)
+  VERDICT: PASS (superseded owner cannot write; steps down)
+
+SUMMARY: no_window=true resume+fence=true

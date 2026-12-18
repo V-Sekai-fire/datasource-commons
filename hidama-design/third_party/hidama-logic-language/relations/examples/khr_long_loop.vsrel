@@ -1,0 +1,16 @@
+// A KHR loop of 200,000 iterations in a loop, reading a logic variable bound before it: depth first, the heap is
+// compacted at each iteration's call (the binding resolved), so the loop runs in the memory it keeps, not the
+// memory it touched.
+on start:
+  var i = 0
+  var j = 0
+  var total = 0
+  fresh (k):
+    k == 7
+    while lt(i, 4):
+      j := 0
+      while lt(j, 50000):
+        total := add(total, rem(mul(j, k), 13))
+        j := add(j, 1)
+      i := add(i, 1)
+  log("total = {total}")

@@ -1,0 +1,31 @@
+// Interleaving: relation calls are delayed, so two choices alternate their answers (microKanren's mplus).
+relation low(x):
+  conde
+  | x == 1
+  | low2(x)
+
+relation low2(x):
+  conde
+  | x == 2
+  | low3(x)
+
+relation low3(x):
+  x == 3
+
+relation high(x):
+  conde
+  | x == 10
+  | high2(x)
+
+relation high2(x):
+  conde
+  | x == 20
+  | high3(x)
+
+relation high3(x):
+  x == 30
+
+run (q):
+  conde
+  | low(q)
+  | high(q)

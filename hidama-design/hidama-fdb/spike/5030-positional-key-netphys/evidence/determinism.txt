@@ -1,0 +1,26 @@
+# axis a — determinism (-O0 build)
+== axis a.1: ORACLE (every #guard in PositionalKey.lean) ==
+  [ok] morton3DInverse (morton3D 513 27 1000) == (513,27,1000)
+  [ok] morton3DInverse (morton3D 0 0 0) == (0,0,0)
+  [ok] morton3DInverse (morton3D 1023 1023 1023) == (1023,1023,1023)
+  [ok] morton3DInverse (morton3D 1 2 4) == (1,2,4)
+  [ok] prefixBase (morton 500,500,500) 7 == prefixBase (morton 501,500,500) 7
+  [ok] morton 501,500,500 in [base, base+codeWidth 7) of morton 500,500,500
+  [ok] lexLt (posKeyOfCode 3 1000) (posKeyOfCode 3 2000)
+  [ok] lexLt (posKeyOfCode 3 0) (posKeyOfCode 3 1)
+  [ok] lexLt (posKeyOfCode 1 0xFFFFFF) (posKeyOfCode 2 0)
+== axis a.1: canonical byte layout ==
+  posKeyOfCode(3,1)   = [00 ff 00 ff 00 ff 03 00 01 00 ff 00 ff 00 ff 01 00 01]
+  posAuthKey(10,7,c,42) = [0a 00 00 00 07 07 ff f1 c0 00 00 00 2a]
+  plainAuthKey(10,7,42)  = [0a 00 00 00 07 00 00 00 2a]
+  [ok] posKeyOfCode(3,1) matches the hand-derived tuple-codec bytes
+== axis a.2: DOUBLE-RUN (two independent passes, same bodies) ==
+  pass#1 key-digest = 4c29da9a51b71446
+  pass#2 key-digest = 4c29da9a51b71446
+  [ok] double-run over 200000 bodies: byte-identical key stream
+OPTLEVEL_DIGEST 4c29da9a51b71446
+RESULT: PASS
+
+# opt-invariance: -O0 vs -O2 OPTLEVEL_DIGEST
+OPTLEVEL_DIGEST 4c29da9a51b71446
+OPTLEVEL_DIGEST 4c29da9a51b71446

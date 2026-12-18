@@ -1,0 +1,12 @@
+; DO NOT EDIT (unless you know what you are doing)
+;
+; This subdirectory is a git "subrepo", and this file is maintained by the
+; git-subrepo command. See https://github.com/ingydotnet/git-subrepo#readme
+;
+[subrepo]
+	remote = https://github.com/V-Sekai-fire/hidama-netphysd.git
+	branch = main
+	commit = 2089d3512fe8baaa90a649f1d4993eab4d5b5ab2
+	parent = e6bebf9b5b91137f1ac3203f66145670cf7ed7a4
+	method = merge
+	cmdver = 0.4.9
