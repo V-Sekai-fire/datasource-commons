@@ -32,19 +32,19 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        uses: V-Sekai-fire/gha-actions/checkout@e2d2ec7deee83dc986478cf9eb8daf25df1731a9 # v5.0.1
         with:
           # by default PR virtual "merge" commit is checked-out
           ref: ${{ github.event.pull_request.head.sha }}
 
       - name: Install Nix
-        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        uses: V-Sekai-fire/gha-actions/install-nix-action@08843801a4d78f43ef7476cfc89e2b7798322595 # v31
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
       - name: Cachix binary cache
-        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        uses: V-Sekai-fire/gha-actions/cachix-action@23fbb69bfc99d300ae5d836258f50a5b6310bce1 # v17
         with:
           name: v-sekai-fire
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
