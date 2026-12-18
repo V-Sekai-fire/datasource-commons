@@ -1,0 +1,88 @@
+name: morton-regen
+
+# The Morton key space (layers/vsekaiCommons/morton) is generated from the
+# Lean specs under layers/vsekaiCommons/morton/lean through Trust-Lean's proved printer. This job regenerates it and fails
+# on any difference from the committed files, so the checked-in C can never drift from the spec that proves
+# it. It runs the Lean toolchain through the flake's .#morton-lean dev shell (elan + git); elan and lake
+# download the toolchain and the mathlib/TrustLean closure at run time, and ~/.elan and the lake build are
+# cached across runs, so a warm run downloads nothing and only recompiles what changed.
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'layers/vsekaiCommons/morton/**'
+      - 'flake.nix'
+      - 'flake.lock'
+      - '.github/workflows/morton-regen.yml'
+  merge_group:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  morton-regen:
+    name: morton-regen
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 120
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@526118121621777ccd86f79b04685a9319637641 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      # elan's toolchain (~/.elan) and lake's build + fetched deps (.lake, incl. the mathlib/TrustLean
+      # closure) are downloaded/compiled at run time, not by nix, so they are cached here rather than in the
+      # nix store. The key tracks the toolchain pin and the dependency manifest; restore-keys lets an
+      # unrelated spec edit restore the warm closure and recompile only what changed.
+      - name: Cache Lean toolchain and lake build
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.elan
+            layers/vsekaiCommons/morton/lean/.lake
+          key: morton-lean-${{ runner.os }}-${{ hashFiles('layers/vsekaiCommons/morton/lean/lean-toolchain', 'layers/vsekaiCommons/morton/lean/lake-manifest.json', 'layers/vsekaiCommons/morton/lean/lakefile.lean') }}
+          restore-keys: |
+            morton-lean-${{ runner.os }}-
+
+      - name: Regenerate the Morton C from the Lean specs
+        run: |
+          nix develop --print-build-logs .#morton-lean --command bash -euo pipefail -c '
+            cd layers/vsekaiCommons/morton/lean
+            lake build
+            lake env lean --run Export.lean ..
+          '
+
+      - name: The committed C matches the spec (fail on drift)
+        run: |
+          if ! git diff --exit-code -- \
+            layers/vsekaiCommons/morton/morton2d_gen.c layers/vsekaiCommons/morton/morton2d_gen.h \
+            layers/vsekaiCommons/morton/scan_run_gen.c layers/vsekaiCommons/morton/scan_run_gen.h \
+            layers/vsekaiCommons/morton/row_gen.c layers/vsekaiCommons/morton/row_gen.h; then
+            echo "::error::layers/vsekaiCommons/morton generated C is out of sync with the Lean spec. Run, in layers/vsekaiCommons/morton/lean: lake build && lake env lean --run Export.lean .." >&2
+            exit 1
+          fi

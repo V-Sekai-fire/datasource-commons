@@ -1,0 +1,12 @@
+; DO NOT EDIT (unless you know what you are doing)
+;
+; This subdirectory is a git "subrepo", and this file is maintained by the
+; git-subrepo command. See https://github.com/ingydotnet/git-subrepo#readme
+;
+[subrepo]
+	remote = https://github.com/V-Sekai-fire/interactor-avbd-guest.git
+	branch = main
+	commit = 16ebee14b8242949590b45163211562f63cf00d9
+	parent = a3f92103d77c9e79aacf16786aedcdfa6f375973
+	method = merge
+	cmdver = 0.4.9
