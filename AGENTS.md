@@ -17,7 +17,7 @@ On top of upstream the fork carries only **additive** content:
 - `fdbserver/workloads/` — the simulation drivers of all of it: `FlowRVStore.cpp` (the interpreter as a
   workload), `NetphysServer.cpp`, `NetphysCompute.cpp`, `HidamaWt.cpp`, `FlowQuicUdp.cpp`,
   `workloads/RelEngine.{h,cpp}` (the Plan E engine the workloads evaluate against) and their `.toml`s.
-- `guests/` — the freestanding RISC-V (rv64imac) guest trees: `avbd`, `godot`, `lean`.
+- `guests/` — the freestanding RISC-V (rv64imac) guest trees: `avbd`, `lean`. The assembled Godot engine is fetched at `.#godot-engine-source` (a pinned commit of `V-Sekai-fire/godot-4-8-stable`) instead of being carried in the tree; `guests/README.md` has the pins.
 - `contrib/fz/` — a vendored sans-io QUIC/HTTP-3 stack (picoquic on FoundationDB's OpenSSL, plus the
   mbedTLS glue netphysd's metrics client still uses) for the WebTransport edge.
 - `layers/` — the V-Sekai layer libraries, built apart from fdbserver: `vsekaiCommons/design/` (the core
