@@ -44,6 +44,10 @@ jobs:
     steps:
       - name: Checkout code
         uses: V-Sekai-fire/gha-actions/checkout@e2d2ec7deee83dc986478cf9eb8daf25df1731a9 # v5.0.1
+        with:
+          # The burn-down record is computed from the git history of the inventory, so the
+          # default depth-1 checkout makes the record stale on every run.
+          fetch-depth: 0
 
       - name: The planted control is flagged
         run: python3 .github/scripts/check_layers_are_fdb.py --self-test
