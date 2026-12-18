@@ -2,8 +2,11 @@ name: fdb-sidecar
 
 # Builds .#fdbserver, .#fdbcli and .#libfdb_c, starts a one-process database from them and checks that
 # `fdbcli status minimal` reports it available: the FDB sidecar other repositories run in CI and dev.
-# The v-sekai-fire Cachix cache keeps the three outputs built on main, so a pull request there downloads
-# them instead of compiling. The job writes the build time and the closure sizes to its summary.
+# This job is also the cache warmer: it runs unconditionally on every push to main, and its cachix-action
+# step pushes the three outputs to the v-sekai-fire cache, so a pull request downloads them instead of
+# compiling. The retired "cache the flake in cachix" workflow built and pushed the same three outputs on
+# the same trigger; one build, one push. The job writes the build time and the closure sizes to its
+# summary.
 
 on:
   pull_request:
