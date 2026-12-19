@@ -2,20 +2,18 @@ name: fdb-sidecar
 
 # Builds .#fdbserver, .#fdbcli and .#libfdb_c, starts a one-process database from them and checks that
 # `fdbcli status minimal` reports it available: the FDB sidecar other repositories run in CI and dev.
-# This job is also the cache warmer: it runs unconditionally on every push to main, and its cachix-action
+# This job is also the cache warmer: it runs on every push to main, and its cachix-action
 # step pushes the three outputs to the v-sekai-fire cache, so a pull request downloads them instead of
 # compiling. The retired "cache the flake in cachix" workflow built and pushed the same three outputs on
 # the same trigger; one build, one push. The job writes the build time and the closure sizes to its
 # summary.
+#
+# It does NOT run as a pull-request check. A PR that changed .#fdbserver's inputs would miss the cache and
+# cold-compile fdbserver for many non-gating minutes; the warm cache pushed from main is what keeps PR
+# builds fast, so warming belongs on the merge, not on each PR. Still reachable by hand via
+# workflow_dispatch to re-warm after a cache eviction.
 
 on:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - 'flake.nix'
-      - 'flake.lock'
-      - '.github/workflows/fdb-sidecar.yml'
   merge_group:
   push:
     branches:
