@@ -38,15 +38,16 @@ typename Txn::template Result<bool> nodeEndpointPublish(Txn& p_txn, uint64_t p_n
 			co_await p_txn.commit();
 			p_txn.reset();
 			co_return true;
-		} catch (TxnError& error) {
-			if (error.code == TXN_OPERATION_CANCELLED) {
+		} catch (typename Txn::Error& error) {
+			const int errorCode = Txn::code(error);
+			if (errorCode == TXN_OPERATION_CANCELLED) {
 				throw;
 			}
-			if (error.code == TXN_NOT_COMMITTED) {
+			if (errorCode == TXN_NOT_COMMITTED) {
 				p_txn.reset();
 				co_return true; // a concurrent write of our own idempotent entry won: still published
 			}
-			transient = error.code;
+			transient = errorCode;
 		}
 		co_await p_txn.onError(transient);
 	}

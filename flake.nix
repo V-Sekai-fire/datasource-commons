@@ -77,6 +77,7 @@
           ./design
           ./AGENTS.md
           ./nix-dev.md
+          ./CHANGELOG.md
           # The Nix-in-Docker build driver reads no source at build time (it clones the
           # tree inside the container and calls `nix build`), so keep it out of src to
           # hold every derivation hash — and so its Cachix entry — steady.
@@ -320,6 +321,30 @@
         ./fdbserver/workloads/NetphysServer.toml
         ./fdbserver/workloads/RelEngine.cpp
         ./fdbserver/workloads/RelEngine.h
+        # The V-Sekai commons role registration. These three are carried copies of Apple's core files with the
+        # nine commons roles added; only the full .#fdbserver needs them. Listed here so the library builds
+        # (.#libfdb_c, .#fdb-runtime, .#fdbserver-lib) take Apple's untouched copies and keep their hashes.
+        ./fdbserver/core/WorkerSupport.cpp
+        ./fdbserver/core/include/fdbserver/core/WorkerInterface.h
+        ./fdbserver/core/include/fdbserver/core/ProcessClassRecruitment.h
+        # The IslandAuthority singleton role: its own files plus the carried Apple files that wire its
+        # recruitment. All-or-nothing — every file the role touches is listed so the library builds keep
+        # taking Apple's untouched copies (and so their hashes), and only the full .#fdbserver carries it.
+        ./fdbserver/core/include/fdbserver/core/IslandAuthorityInterface.h
+        ./fdbserver/islandauthority
+        ./fdbserver/workloads/IslandAuthorityGate.cpp
+        ./fdbserver/workloads/IslandAuthorityGate.toml
+        ./fdbserver/workloads/IslandAuthorityGate-control.toml
+        ./fdbserver/core/include/fdbserver/core/ServerDBInfo.h
+        ./fdbserver/core/include/fdbserver/core/Knobs.h
+        ./fdbserver/core/ServerKnobs.cpp
+        ./fdbserver/core/ProcessClassRecruitment.cpp
+        ./fdbserver/clustercontroller/SingletonRoles.h
+        ./fdbserver/clustercontroller/ClusterController.h
+        ./fdbserver/clustercontroller/ClusterController.cpp
+        ./fdbserver/worker/worker.cpp
+        ./fdbserver/worker/CMakeLists.txt
+        ./fdbserver/CMakeLists.txt
       ];
 
       # .#fdbserver-lib — fdbserver as a static library, for simulation programs built outside this tree:
@@ -569,6 +594,13 @@
       # the determinism proofs). No FDB, no network; built with netphysd's cmake flags; CI runs each per PR.
       netphysToolTargets = [
         "lease_differential"
+        "rebac_differential"
+        # rebac_property is the property-based generalization of rebac_differential (witness-cpp over
+        # generated inputs); the two plant_* targets build the clock-guard mutants, run in CI as expected
+        # failures (the witness-cpp planted-build discipline) -- never on the green proof path.
+        "rebac_property"
+        "rebac_property_plant_noguard"
+        "rebac_property_plant_blind"
         "merge_differential"
         "route_differential"
         "proximity_differential"
@@ -590,6 +622,10 @@
       ];
       netphysToolsDrv = fdbTree.overrideAttrs (old: {
         pname = "foundationdb-vsekai-netphys-tools";
+        # The rebac_property planted mutants (rebac_property_plant_*) are gated OFF by default so an
+        # ordinary `ninja fdbserver` configure never runs their FATAL_ERROR pattern check; this is the
+        # one build that exercises them, so turn the gate on here.
+        cmakeFlags = old.cmakeFlags ++ [ "-DNETPHYS_PLANT_REBAC=ON" ];
         ninjaFlags = netphysToolTargets;
         installPhase = ''
           runHook preInstall

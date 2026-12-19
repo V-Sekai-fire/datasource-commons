@@ -167,11 +167,12 @@ typename Txn::template Result<int> releaseLapsedHold(Txn& p_txn,
 			*r_committed = CubeAuthority{ 0, clockValue + 1 };
 		}
 		co_return OUT_COMMITTED;
-	} catch (TxnError& error) {
-		if (error.code == TXN_OPERATION_CANCELLED) {
+	} catch (typename Txn::Error& error) {
+		const int errorCode = Txn::code(error);
+		if (errorCode == TXN_OPERATION_CANCELLED) {
 			throw;
 		}
-		if (error.code == TXN_NOT_COMMITTED) {
+		if (errorCode == TXN_NOT_COMMITTED) {
 			co_return OUT_CONFLICT;
 		}
 		co_return OUT_ERR;

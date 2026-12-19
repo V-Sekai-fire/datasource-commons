@@ -102,15 +102,16 @@ typename Txn::template Result<ClaimResult> leaseClaim(Txn& p_txn,
 			co_await p_txn.commit();
 			p_txn.reset();
 			co_return ClaimResult{ true, newEpoch, tick };
-		} catch (TxnError& error) {
-			if (error.code == TXN_OPERATION_CANCELLED) {
+		} catch (typename Txn::Error& error) {
+			const int errorCode = Txn::code(error);
+			if (errorCode == TXN_OPERATION_CANCELLED) {
 				throw; // 1101: never swallowed
 			}
-			if (error.code == TXN_NOT_COMMITTED) {
+			if (errorCode == TXN_NOT_COMMITTED) {
 				p_txn.reset();
 				co_return ClaimResult{ false, 0, 0 }; // 1020: another claimer won the serializable race
 			}
-			transient = error.code;
+			transient = errorCode;
 		}
 		co_await p_txn.onError(transient);
 	}
@@ -139,8 +140,9 @@ typename Txn::template Result<int> leaseRenew(Txn& p_txn,
 			co_await p_txn.commit();
 			p_txn.reset();
 			co_return LEASE_COMMITTED;
-		} catch (TxnError& error) {
-			switch (error.code) {
+		} catch (typename Txn::Error& error) {
+			const int errorCode = Txn::code(error);
+			switch (errorCode) {
 			case TXN_OPERATION_CANCELLED:
 				throw;
 			case TXN_NOT_COMMITTED:
@@ -150,7 +152,7 @@ typename Txn::template Result<int> leaseRenew(Txn& p_txn,
 			default:
 				break;
 			}
-			transient = error.code;
+			transient = errorCode;
 		}
 		co_await p_txn.onError(transient);
 	}
@@ -180,15 +182,16 @@ typename Txn::template Result<bool> leaseTransfer(Txn& p_txn,
 			co_await p_txn.commit();
 			p_txn.reset();
 			co_return true;
-		} catch (TxnError& error) {
-			if (error.code == TXN_OPERATION_CANCELLED) {
+		} catch (typename Txn::Error& error) {
+			const int errorCode = Txn::code(error);
+			if (errorCode == TXN_OPERATION_CANCELLED) {
 				throw;
 			}
-			if (error.code == TXN_NOT_COMMITTED) {
+			if (errorCode == TXN_NOT_COMMITTED) {
 				p_txn.reset();
 				co_return false;
 			}
-			transient = error.code;
+			transient = errorCode;
 		}
 		co_await p_txn.onError(transient);
 	}
@@ -216,15 +219,16 @@ typename Txn::template Result<bool> leaseRelease(Txn& p_txn, uint32_t p_zone, ui
 			co_await p_txn.commit();
 			p_txn.reset();
 			co_return true;
-		} catch (TxnError& error) {
-			if (error.code == TXN_OPERATION_CANCELLED) {
+		} catch (typename Txn::Error& error) {
+			const int errorCode = Txn::code(error);
+			if (errorCode == TXN_OPERATION_CANCELLED) {
 				throw;
 			}
-			if (error.code == TXN_NOT_COMMITTED) {
+			if (errorCode == TXN_NOT_COMMITTED) {
 				p_txn.reset();
 				co_return false;
 			}
-			transient = error.code;
+			transient = errorCode;
 		}
 		co_await p_txn.onError(transient);
 	}
@@ -286,8 +290,9 @@ typename Txn::template Result<int> leaseCommitTick(
 			co_await p_txn.commit();
 			p_txn.reset();
 			co_return LEASE_COMMITTED;
-		} catch (TxnError& error) {
-			switch (error.code) {
+		} catch (typename Txn::Error& error) {
+			const int errorCode = Txn::code(error);
+			switch (errorCode) {
 			case TXN_OPERATION_CANCELLED:
 				throw;
 			case TXN_NOT_COMMITTED:
@@ -300,7 +305,7 @@ typename Txn::template Result<int> leaseCommitTick(
 			default:
 				break;
 			}
-			transient = error.code;
+			transient = errorCode;
 		}
 		co_await p_txn.onError(transient);
 	}
@@ -423,15 +428,16 @@ typename Txn::template Result<int> leaseAdoptCheckpoint(
 			co_await p_txn.commit();
 			p_txn.reset();
 			co_return LEASE_COMMITTED;
-		} catch (TxnError& error) {
-			if (error.code == TXN_OPERATION_CANCELLED) {
+		} catch (typename Txn::Error& error) {
+			const int errorCode = Txn::code(error);
+			if (errorCode == TXN_OPERATION_CANCELLED) {
 				throw;
 			}
-			if (error.code == TXN_NOT_COMMITTED) {
+			if (errorCode == TXN_NOT_COMMITTED) {
 				p_txn.reset();
 				co_return LEASE_CONFLICT; // 1020: terminal, the observed serializable conflict
 			}
-			transient = error.code;
+			transient = errorCode;
 		}
 		co_await p_txn.onError(transient);
 	}

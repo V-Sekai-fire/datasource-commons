@@ -212,6 +212,30 @@ inline uint64_t bigEndianU64(ByteView p_value) {
 	return result;
 }
 
+// rebacLanded — did an earlier commit of THIS action by THIS player already land? It has, when the observed
+// rows already equal what the action writes: a GRAB holds and controls the player, a TAKE controls it, a
+// STATE needs the player still in control, a RELEASE has cleared both. Paired with a clock that reached our
+// target it tells a 1021 (commit_unknown_result) replay the commit landed, so it must resolve not re-apply. (The lease
+// uses its epoch fence for the same purpose; rebacApply has none, hence this per-action post-state match.)
+inline bool rebacLanded(int p_action,
+                        uint32_t p_player,
+                        uint32_t p_holder,
+                        uint32_t p_controller,
+                        bool p_holdsPresent) {
+	switch (p_action) {
+	case ACTION_GRAB:
+		return p_holdsPresent && p_holder == p_player && p_controller == p_player;
+	case ACTION_TAKE:
+		return p_controller == p_player;
+	case ACTION_STATE:
+		return p_controller == p_player;
+	case ACTION_RELEASE:
+		return !p_holdsPresent && p_controller == 0;
+	default:
+		return false;
+	}
+}
+
 } // namespace detail
 
 // The authority rows a cube's STATE frame carries: the controls of its holder (tag 4, 0 when none) and its
@@ -224,7 +248,13 @@ struct CubeAuthority {
 /*
  * rebacApply — the REBAC authority commit of Authority.lean (holds=9, owner/controls=4, clock=5), generic
  * over the seam-A Txn. The 1020 (not_committed) branch stays terminal CONFLICT -- never routed through
- * onError -- so the conflict is observable (the zero-forks proof). A RELEASE clears the controls with the
+ * onError -- so the conflict is observable (the zero-forks proof). Every other transaction error (a
+ * transient) is handed to onError, which replays a retryable one (too_old/future_version/
+ * commit_unknown_result) or rethrows one it will not retry (e.g. timed_out, which then propagates); a
+ * replayed error never surfaces as an outcome, so the outcomes are COMMITTED, DENIED and CONFLICT.
+ * A commit_unknown_result (1021) may have LANDED, so its replay first resolves a landed commit
+ * (rebacLanded + the clock reaching our target) and does not re-apply it -- re-applying would double-bump
+ * the clock and report a committed RELEASE as DENIED. A RELEASE clears the controls with the
  * hold, as releaseTxn hands them back to the server: netphysd simulates a thrown cube itself, so the
  * thrower keeps no authority over it. A commit reports the controls and the clock it wrote through
  * r_committed, so netphysd keeps the rows without reading them back.
@@ -236,46 +266,82 @@ typename Txn::template Result<int> rebacApply(Txn& p_txn,
                                               uint32_t p_player,
                                               int p_action,
                                               CubeAuthority* r_committed = nullptr) {
-	try {
-		std::optional<ByteString> holds = co_await p_txn.get(detail::authKey(9, p_zone, p_gid));
-		std::optional<ByteString> owner = co_await p_txn.get(detail::authKey(4, p_zone, p_gid));
-		std::optional<ByteString> clock = co_await p_txn.get(detail::authKey(5, p_zone, p_gid));
-		uint64_t clockValue = clock.has_value() ? detail::bigEndianU64(*clock) : 0;
-		uint32_t controller = owner.has_value() ? detail::bigEndianU32(*owner) : 0;
-		bool blocked = holds.has_value() && detail::bigEndianU32(*holds) != p_player; // held by another
-		if (p_action == ACTION_GRAB || p_action == ACTION_TAKE) {
-			if (blocked) {
-				co_return OUT_DENIED;
+	// Reject an out-of-range action before any read or write. The dispatch below treats every code that is not
+	// GRAB/TAKE/STATE as RELEASE, but detail::rebacLanded recognises only the four defined actions, so an
+	// unknown code would commit down the RELEASE path yet never resolve its own landed 1021 -- re-opening the
+	// double-apply this function exists to prevent. Callers decode p_action from an untrusted datagram byte.
+	if (p_action < ACTION_GRAB || p_action > ACTION_RELEASE) {
+		co_return OUT_DENIED;
+	}
+	// unknownResult: a prior COMMIT threw 1021 (commit_unknown_result) and MAY have landed; committedClock is
+	// the clock value that attempt wrote (prevClock + 1). On replay we resolve a landed commit instead of
+	// re-applying, which would double-bump the clock and, for a RELEASE, re-read the empty hold and wrongly
+	// DENY. Only 1021 sets this, and 1021 is commit-only, so committedClock is always set when we resolve.
+	bool unknownResult = false;
+	uint64_t committedClock = 0;
+	for (;;) {
+		int transient = 0;
+		try {
+			std::optional<ByteString> holds = co_await p_txn.get(detail::authKey(9, p_zone, p_gid));
+			std::optional<ByteString> owner = co_await p_txn.get(detail::authKey(4, p_zone, p_gid));
+			std::optional<ByteString> clock = co_await p_txn.get(detail::authKey(5, p_zone, p_gid));
+			uint64_t clockValue = clock.has_value() ? detail::bigEndianU64(*clock) : 0;
+			uint32_t controller = owner.has_value() ? detail::bigEndianU32(*owner) : 0;
+			uint32_t holder = holds.has_value() ? detail::bigEndianU32(*holds) : 0;
+			if (unknownResult && clockValue == committedClock &&
+			    detail::rebacLanded(p_action, p_player, holder, controller, holds.has_value())) {
+				if (r_committed != nullptr) {
+					*r_committed = CubeAuthority{ controller, clockValue };
+				}
+				co_return OUT_COMMITTED; // our 1021 attempt landed; re-applying would double-apply
 			}
-			if (p_action == ACTION_GRAB) {
-				p_txn.set(detail::authKey(9, p_zone, p_gid), detail::valueU32(p_player));
+			bool blocked = holds.has_value() && holder != p_player; // held by another
+			if (p_action == ACTION_GRAB || p_action == ACTION_TAKE) {
+				if (blocked) {
+					co_return OUT_DENIED;
+				}
+				if (p_action == ACTION_GRAB) {
+					p_txn.set(detail::authKey(9, p_zone, p_gid), detail::valueU32(p_player));
+				}
+				p_txn.set(detail::authKey(4, p_zone, p_gid), detail::valueU32(p_player)); // a grab takes controls too
+				controller = p_player;
+			} else if (p_action == ACTION_STATE) {
+				if (controller != p_player) {
+					co_return OUT_DENIED;
+				}
+				p_txn.set(detail::authKey(2, p_zone, p_gid), detail::valueU32(p_player)); // stand-in transform
+			} else { // RELEASE
+				if (!(holds.has_value() && holder == p_player)) {
+					co_return OUT_DENIED;
+				}
+				p_txn.clear(detail::authKey(9, p_zone, p_gid));
+				p_txn.clear(detail::authKey(4, p_zone, p_gid)); // the controls go with the hold
+				controller = 0;
 			}
-			p_txn.set(detail::authKey(4, p_zone, p_gid), detail::valueU32(p_player)); // a grab takes controls too
-			controller = p_player;
-		} else if (p_action == ACTION_STATE) {
-			if (controller != p_player) {
-				co_return OUT_DENIED;
+			committedClock = clockValue + 1;
+			p_txn.set(detail::authKey(5, p_zone, p_gid), detail::valueU64(committedClock));
+			co_await p_txn.commit();
+			if (r_committed != nullptr) {
+				*r_committed = CubeAuthority{ controller, committedClock };
 			}
-			p_txn.set(detail::authKey(2, p_zone, p_gid), detail::valueU32(p_player)); // stand-in transform
-		} else { // RELEASE
-			if (!(holds.has_value() && detail::bigEndianU32(*holds) == p_player)) {
-				co_return OUT_DENIED;
+			co_return OUT_COMMITTED;
+		} catch (typename Txn::Error& error) {
+			const int errorCode = Txn::code(error);
+			if (errorCode == TXN_OPERATION_CANCELLED) {
+				throw; // 1101: never swallowed. Over the Flow seam actor_cancelled now reaches this catch, so an
+				       // explicit rethrow is required here or a cancelled txn would leak as OUT_ERR (a zombie actor).
 			}
-			p_txn.clear(detail::authKey(9, p_zone, p_gid));
-			p_txn.clear(detail::authKey(4, p_zone, p_gid)); // the controls go with the hold
-			controller = 0;
+			if (errorCode == TXN_NOT_COMMITTED) {
+				co_return OUT_CONFLICT; // 1020: the observed conflict, terminal (never onError)
+			}
+			if (errorCode == TXN_COMMIT_UNKNOWN_RESULT) {
+				unknownResult = true; // 1021: the commit may have landed; the replay resolves it, never re-applies
+			}
+			// Hand the rest to onError: it replays a retryable error (1007/1009/1021) or rethrows one it will
+			// not retry (e.g. 1031 timed_out, which then propagates); either way rebacApply never returns OUT_ERR.
+			transient = errorCode;
 		}
-		p_txn.set(detail::authKey(5, p_zone, p_gid), detail::valueU64(clockValue + 1));
-		co_await p_txn.commit();
-		if (r_committed != nullptr) {
-			*r_committed = CubeAuthority{ controller, clockValue + 1 };
-		}
-		co_return OUT_COMMITTED;
-	} catch (TxnError& error) {
-		if (error.code == TXN_NOT_COMMITTED) {
-			co_return OUT_CONFLICT; // 1020: the observed conflict, terminal (never onError)
-		}
-		co_return OUT_ERR;
+		co_await p_txn.onError(transient);
 	}
 }
 
@@ -361,15 +427,16 @@ public:
 				p_txn.reset();
 				pending.clear();
 				co_return OUT_COMMITTED;
-			} catch (TxnError& error) {
-				if (error.code == TXN_OPERATION_CANCELLED)
+			} catch (typename Txn::Error& error) {
+				const int errorCode = Txn::code(error);
+				if (errorCode == TXN_OPERATION_CANCELLED)
 					throw; // 1101: never swallowed
-				if (error.code == TXN_NOT_COMMITTED) {
+				if (errorCode == TXN_NOT_COMMITTED) {
 					p_txn.reset();
 					pending.clear();
 					co_return OUT_CONFLICT; // 1020: terminal, the observed conflict (fork-count==0 proof)
 				}
-				transient = error.code; // co_await is forbidden in a catch handler: onError after
+				transient = errorCode; // co_await is forbidden in a catch handler: onError after
 			}
 			co_await p_txn.onError(transient); // 1007/1009/1021: transient -> replay the attempt
 		}
@@ -538,14 +605,15 @@ public:
 				co_await p_txn.commit();
 				p_txn.reset();
 				co_return Unit{};
-			} catch (TxnError& error) {
-				if (error.code == TXN_OPERATION_CANCELLED)
+			} catch (typename Txn::Error& error) {
+				const int errorCode = Txn::code(error);
+				if (errorCode == TXN_OPERATION_CANCELLED)
 					throw;
-				if (error.code == TXN_NOT_COMMITTED) {
+				if (errorCode == TXN_NOT_COMMITTED) {
 					p_txn.reset();
 					co_return Unit{};
 				}
-				transient = error.code;
+				transient = errorCode;
 			}
 			co_await p_txn.onError(transient);
 		}

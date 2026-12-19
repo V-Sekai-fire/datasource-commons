@@ -125,6 +125,27 @@ jobs:
               tools/* ) continue ;;
               engine/* ) continue ;;
 
+              # Vendored witness-cpp + its bundled doctest (header-only), kept as upstream snapshots.
+              fdbserver/netphys/tools/third_party/* ) continue ;;
+              # rebac_property.cpp is a doctest TU: DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN expands the test
+              # registry and main() in-file, which is not clean as a standalone clang-tidy translation unit.
+              fdbserver/netphys/tools/rebac_property.cpp ) continue ;;
+
+              # Carried pristine-Apple files overlaid for the IslandAuthority role. Their membership checks
+              # (readability-container-contains) are Apple's pre-.contains() style; kept faithful to upstream
+              # for future merges rather than rewritten for a soft lint. The other carried files pass clean.
+              fdbserver/clustercontroller/ClusterController.cpp ) continue ;;
+              fdbserver/clustercontroller/ClusterController.h   ) continue ;;
+              fdbserver/worker/worker.cpp                       ) continue ;;
+
+              # hidama role files that are NOT parseable as standalone TUs in THIS workflow: it lays the
+              # hidama-free source (.#libfdb_c.src), which omits the islandauthority/ tree and the
+              # ServerDBInfo islandAuthority member these depend on, so clang-tidy cannot resolve their own
+              # includes here. They are compiled and gated in the real fdbserver build instead.
+              fdbserver/islandauthority/IslandAuthority.cpp                         ) continue ;;
+              fdbserver/islandauthority/include/fdbserver/islandauthority/IslandAuthority.h ) continue ;;
+              fdbserver/workloads/IslandAuthorityGate.cpp                          ) continue ;;
+
               # internal implementation header
               flow/include/flow/Coroutines.h     ) continue ;;
               flow/include/flow/CoroutinesImpl.h ) continue ;;

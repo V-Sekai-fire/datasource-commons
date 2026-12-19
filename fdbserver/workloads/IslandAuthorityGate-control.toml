@@ -1,0 +1,14 @@
+# Planted control for IslandAuthorityGate: island_authority_enabled = false. The cluster controller
+# recruits NO IslandAuthority worker, so dbInfo->get().islandAuthority never becomes present, the gate's
+# presence wait expires, and check() returns false. A control that PASSES would mean the gate cannot see
+# the role it claims to check, so this run MUST fail.
+[[knobs]]
+island_authority_enabled = false
+
+[[test]]
+testTitle = 'IslandAuthorityGateControl'
+    [[test.workload]]
+    testName = 'IslandAuthorityGate'
+    zone = 0
+    presenceTimeoutSeconds = 15.0
+    tickTimeoutSeconds = 5.0

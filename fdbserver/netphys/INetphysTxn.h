@@ -57,9 +57,13 @@ enum TxnErrorCode : int {
 	TXN_OPERATION_CANCELLED = 1101, // == Flow actor_cancelled: always rethrown, never swallowed
 };
 
-// An awaitable that fails delivers the raw code as this. Adapters translate Flow `Error` /
-// `fdb_error_t` -> `TxnError`. libnetphys catches it and branches on `.code` (see the guarded-commit
-// contract below). Carrying the integer code (not an opaque library error) is load-bearing.
+// A failed awaitable delivers the raw FDB code to the core through the adapter's associated ERROR type
+// (`Txn::Error`), which the core catches and reads with `Txn::code(e)`. The prod and in-memory drivers use
+// this `TxnError`: their task promises rethrow the stored exception unchanged, so it survives. The Flow
+// driver CANNOT use `TxnError` as its error type — Flow's coroutine promise maps any non-`Error` exception
+// to unknown_error(4000) at the Future boundary — so its `Txn::Error` is Flow's own `Error`. Either way the
+// core branches on the raw integer code (1020 -> terminal CONFLICT), never on a library error type; carrying
+// the integer code, not an opaque library error, is load-bearing.
 struct TxnError {
 	int code = 0;
 };
@@ -113,10 +117,11 @@ struct TxnError {
  *       applyAuthorityWrite();                       // set/clear authKey per mode
  *       co_await commit();
  *       reset(); return COMMITTED;
- *     } catch (TxnError& e) {
- *       if (e.code == TXN_OPERATION_CANCELLED) throw;         // 1101: never swallow
- *       if (e.code == TXN_NOT_COMMITTED)   { reset(); return CONFLICT; } // 1020: TERMINAL, observed
- *       co_await onError(e.code);                             // 1007/1009/1021: transient -> replay
+ *     } catch (typename Txn::Error& e) {
+ *       const int code = Txn::code(e);
+ *       if (code == TXN_OPERATION_CANCELLED) throw;           // 1101: never swallow
+ *       if (code == TXN_NOT_COMMITTED)   { reset(); return CONFLICT; } // 1020: TERMINAL, observed
+ *       co_await onError(code);                               // 1007/1009/1021: transient -> replay
  *     }
  *
  * The non-negotiable requirement on the interface: a failed get()/commit() MUST surface the raw
@@ -140,6 +145,13 @@ struct TxnError {
  *   - prod:  Result<T> = `netphys::CTask<T>`, a coroutine over `FDBFuture*` (netphysd_main.cpp).
  * `Result<void>` is spelled `Result<Unit>` (Flow has no `Future<void>`); methods with no value yield
  * `Unit`.
+ *
+ * A `Txn` adapter ALSO supplies an associated error type and a code accessor:
+ *   using Error = <the type a failed awaitable throws on this driver>;   // Flow: ::Error; prod/mem: TxnError
+ *   static int code(Error const& e);                                     // the raw FDB integer code
+ * The core catches `typename Txn::Error` and switches on `Txn::code(e)`. This is forced by the Flow driver:
+ * its awaitables are Flow `Future`s whose promise turns any non-`Error` throw into unknown_error(4000), so a
+ * neutral `TxnError` could never reach the core's `catch` over that seam (it would surface as a SevError).
  */
 
 // The unit value for an awaitable that carries no result (commit / onError). Flow has no
