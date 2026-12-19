@@ -3,6 +3,42 @@
 The frontier-learning record of iterative work on this fork: what was tried, whether the pre-registered
 gate held, what was kept, and what was not measured.
 
+## 2026-12-18 — rebacApply retries transients (fewer modes, no OUT_ERR)
+
+### What was tried
+
+The prior iteration left `NetphysServer` failing at 202/303 at its `:596` outcome check: a `rebacApply`
+transaction error other than 1020/1101 reached NetphysCore's **single-shot** terminal catch and returned
+`OUT_ERR`. `rebacApply` never implemented the `onError` replay loop its own doc contract (and the lease path)
+prescribe. The fix wraps `rebacApply` in that loop: 1101 still propagates (cancellation), 1020 stays terminal
+`OUT_CONFLICT` (the zero-forks proof, never routed through `onError`), and every other transaction error
+(too_old/future_version/commit_unknown_result/timed_out) is replayed through `onError`. `OUT_ERR` is no longer
+reachable, so `rebacApply`'s outcomes drop from four to three: COMMITTED, DENIED, CONFLICT.
+
+### Pre-registered success (defined before the run)
+
+`NetphysServer`, which failed at 202/303 with `OutcomesOk == 0` (the `OUT_ERR`), passes at 101/202/303 with
+`OutcomesOk == 1`, two same-seed runs print a bit-identical `Unseed`, and no `SevError`. The 1020→CONFLICT
+terminal path is unchanged. The `lease_`/`route_`/`ghost_differential` tools still pass with their planted
+controls firing, and the IslandAuthority Level-1 gate stays green and deterministic. Before/after control: the
+same seeds failed before this change (`OUT_ERR`).
+
+### Result (kept)
+
+All green. `NetphysServer` 101/202/303: exit 0, `OutcomesOk == 1`, `FeedSeen == 1`, bit-identical same-seed
+`Unseed` (202 → 104/104, 303 → 13323/13323), no `SevError`. Differentials pass; IslandAuthority gate green
+(202 → 30169/30169). `clang-format-19` clean; library drvPaths unchanged.
+
+### Not measured / open
+
+- **No dedicated deterministic retry unit.** The retry is proven by `NetphysServer`'s before/after under churn,
+  not by a `MemFaults`-armed unit that forces a transient commit fault in isolation. A `MemTxn` rebac-retry
+  differential (with a planted control) would make it seed-independent; not added here.
+- **conflict_probe not re-run.** It needs a live FDB cluster (CI-harness tool), so it was not run bare; the
+  1020 terminal path it proves is untouched by this change.
+- **The transient code was not pinned by number.** It no longer matters: every non-1020/1101 code now routes
+  through `onError`, so naming the specific one is unnecessary.
+
 ## 2026-12-18 — IslandAuthority as a recruited role (Level 1), and the Seam-A error-type fix it forced
 
 ### What was tried
@@ -55,13 +91,12 @@ core sim (`tests/fast/CycleTest.toml`), which exercises the recruitment/recovery
   the fix on selected seeds, not a success rate over seeds sampled as distinct problems.
 - **Dev build, not hermetic.** The gate ran on the incremental dev-shell `fdbserver` (same `FDB_CMAKE_FLAGS`),
   not the hermetic `nix build .#fdbserver` that AGENTS names as the gate build. CI runs the hermetic build.
-- **NetphysServer regressed-mode, open question.** The `unknown_error(4000)` that broke `NetphysServer` under
-  churn at 202/303 is eliminated, but it still fails there, now reaching its own `ASSERT(ok && feedSeen)` at
-  `NetphysServer.cpp:596` with `OutcomesOk` false (`feedSeen` true): a `rebacApply` transaction hits a
-  transaction error other than 1020/1101 (the exact code behind `O0="error"` was not identified) that
-  NetphysCore's single-shot terminal catch returns as `OUT_ERR` (previously fatal 4000), which NetphysServer's
-  outcome check rejects. NetphysServer already failed at these seeds before this change. Whether `rebacApply`
-  should retry that error is a separate NetphysCore/NetphysServer question, not settled here.
+- **NetphysServer regressed-mode (RESOLVED by the next iteration above).** The `unknown_error(4000)` that broke
+  `NetphysServer` under churn at 202/303 was eliminated by this iteration, but it still failed there, reaching
+  its own `ASSERT(ok && feedSeen)` at `NetphysServer.cpp:596` with `OutcomesOk` false: a `rebacApply`
+  transaction error other than 1020/1101 returned as `OUT_ERR` from NetphysCore's single-shot terminal catch,
+  which NetphysServer's outcome check rejects. The follow-up iteration (above) gave `rebacApply` the `onError`
+  replay loop, so those transients retry and NetphysServer now passes at 101/202/303.
 - **CI does not run this gate.** `guestrv.yml` (a manual gate) enumerates only the FlowRVStore tomls;
   `IslandAuthorityGate.toml` / `-control.toml` are not wired into any workflow, so the gate is local-only.
 
