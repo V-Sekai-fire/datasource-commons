@@ -17,7 +17,12 @@ def load(directory, statePrefix="", memPrefix=""):
 
 def names(directory):
     import os
-    return ("gold-", "gold-") if os.path.exists(f"{directory}/gold-state.bin") else ("", "")
+
+    return (
+        ("gold-", "gold-")
+        if os.path.exists(f"{directory}/gold-state.bin")
+        else ("", "")
+    )
 
 
 a = load(left, *names(left))
@@ -27,8 +32,8 @@ differing = 0
 for hart in range(harts):
     sa = struct.unpack_from("<64Q", a[0], hart * 512)
     sb = struct.unpack_from("<64Q", b[0], hart * 512)
-    ma = a[1][hart * memWords * 4:(hart + 1) * memWords * 4]
-    mb = b[1][hart * memWords * 4:(hart + 1) * memWords * 4]
+    ma = a[1][hart * memWords * 4 : (hart + 1) * memWords * 4]
+    mb = b[1][hart * memWords * 4 : (hart + 1) * memWords * 4]
     if sa == sb and ma == mb:
         continue
     differing += 1
@@ -40,8 +45,12 @@ for hart in range(harts):
         if sa[index] != sb[index]:
             name = f"x{index}" if index < 32 else FIELDS[index - 32]
             parts.append(f"{name} {sa[index]:#x} != {sb[index]:#x}")
-    words = [i for i in range(memWords) if ma[4 * i:4 * i + 4] != mb[4 * i:4 * i + 4]]
+    words = [
+        i for i in range(memWords) if ma[4 * i : 4 * i + 4] != mb[4 * i : 4 * i + 4]
+    ]
     if words:
-        parts.append(f"{len(words)} memory words, first at byte offset {words[0] * 4:#x}")
+        parts.append(
+            f"{len(words)} memory words, first at byte offset {words[0] * 4:#x}"
+        )
     print(f"hart {hart}: " + "; ".join(parts))
 print(f"{differing} of {harts} harts differ")
