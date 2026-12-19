@@ -86,11 +86,23 @@ typename Txn::template Result<ClaimResult> leaseClaim(Txn& p_txn,
                                                       uint64_t p_me,
                                                       uint64_t p_nowMs,
                                                       uint64_t p_ttlMs) {
+	// claimedEpoch is the epoch an attempt that then threw 1021 (commit_unknown_result) wrote. Its replay
+	// resolves a landed claim at that same epoch rather than recomputing newEpoch = cur->epoch + 1, which
+	// would bump a SECOND time to claimedEpoch + 1 -- self-consistent, but diverging from the Lean's single
+	// epoch += 1. Only 1021 sets unknownResult, so claimedEpoch is always set when the resolve fires.
+	bool unknownResult = false;
+	uint64_t claimedEpoch = 0;
 	for (;;) {
 		int transient = 0;
 		try {
 			std::optional<ByteString> raw = co_await p_txn.get(keys::authKey(keys::LEASE_TAG, p_zone, 0));
 			std::optional<keys::LeaseRecord> cur = raw.has_value() ? keys::parseLease(*raw) : std::nullopt;
+			if (unknownResult && cur.has_value() && cur->owner == p_me && cur->epoch == claimedEpoch) {
+				std::optional<ByteString> sraw = co_await p_txn.get(keys::authKey(keys::LEASE_STATE_TAG, p_zone, 0));
+				uint64_t tick = sraw.has_value() ? keys::parseU64(*sraw) : 0; // claim PRESERVES the durable tick
+				p_txn.reset();
+				co_return ClaimResult{ true, claimedEpoch, tick }; // our 1021 claim landed; no second epoch bump
+			}
 			if (cur.has_value() && cur->owner != p_me && cur->expiry > p_nowMs) {
 				p_txn.reset();
 				co_return ClaimResult{ false, 0, 0 }; // held by a live owner (expiry is the latency policy)
@@ -98,6 +110,7 @@ typename Txn::template Result<ClaimResult> leaseClaim(Txn& p_txn,
 			uint64_t newEpoch = cur.has_value() ? cur->epoch + 1 : 1; // claim BUMPS the epoch
 			std::optional<ByteString> sraw = co_await p_txn.get(keys::authKey(keys::LEASE_STATE_TAG, p_zone, 0));
 			uint64_t tick = sraw.has_value() ? keys::parseU64(*sraw) : 0; // claim PRESERVES the durable tick
+			claimedEpoch = newEpoch;
 			p_txn.set(keys::authKey(keys::LEASE_TAG, p_zone, 0), keys::leaseValue(p_me, newEpoch, p_nowMs + p_ttlMs));
 			co_await p_txn.commit();
 			p_txn.reset();
@@ -110,6 +123,9 @@ typename Txn::template Result<ClaimResult> leaseClaim(Txn& p_txn,
 			if (errorCode == TXN_NOT_COMMITTED) {
 				p_txn.reset();
 				co_return ClaimResult{ false, 0, 0 }; // 1020: another claimer won the serializable race
+			}
+			if (errorCode == TXN_COMMIT_UNKNOWN_RESULT) {
+				unknownResult = true; // the replay may find this claim landed
 			}
 			transient = errorCode;
 		}
@@ -160,6 +176,13 @@ typename Txn::template Result<int> leaseRenew(Txn& p_txn,
 
 // transfer — the merge handoff frm -> to in one txn; FENCED on frm's (owner, epoch), BUMPS the epoch so
 // frm is fenced out. Not wired into a merge yet (Stage D); provided as the proven lease primitive.
+//
+// A commit_unknown_result (1021) may have LANDED, so the replay first resolves a landed transfer. Only our
+// handoff from (p_from, p_epoch) writes (p_to, p_epoch + 1): the epoch is monotone and fenced on (p_from,
+// p_epoch), so no other claim or transfer produces that exact (owner, epoch) -- a record already there IS
+// our landed handoff. Resolving it as success avoids the false negative a blind replay would report, which
+// re-reads owner == p_to != p_from and returns false though the handoff committed, stranding the island (the
+// merge caller never brings it up).
 template <class Txn>
 typename Txn::template Result<bool> leaseTransfer(Txn& p_txn,
                                                   uint32_t p_zone,
@@ -168,11 +191,16 @@ typename Txn::template Result<bool> leaseTransfer(Txn& p_txn,
                                                   uint64_t p_to,
                                                   uint64_t p_nowMs,
                                                   uint64_t p_ttlMs) {
+	bool unknownResult = false;
 	for (;;) {
 		int transient = 0;
 		try {
 			std::optional<ByteString> raw = co_await p_txn.get(keys::authKey(keys::LEASE_TAG, p_zone, 0));
 			std::optional<keys::LeaseRecord> cur = raw.has_value() ? keys::parseLease(*raw) : std::nullopt;
+			if (unknownResult && cur.has_value() && cur->owner == p_to && cur->epoch == p_epoch + 1) {
+				p_txn.reset();
+				co_return true; // our 1021 handoff landed; re-reading would report a false negative
+			}
 			if (!cur.has_value() || cur->owner != p_from || cur->epoch != p_epoch) {
 				p_txn.reset();
 				co_return false;
@@ -190,6 +218,9 @@ typename Txn::template Result<bool> leaseTransfer(Txn& p_txn,
 			if (errorCode == TXN_NOT_COMMITTED) {
 				p_txn.reset();
 				co_return false;
+			}
+			if (errorCode == TXN_COMMIT_UNKNOWN_RESULT) {
+				unknownResult = true; // the replay may find this handoff landed
 			}
 			transient = errorCode;
 		}

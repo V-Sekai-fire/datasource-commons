@@ -146,36 +146,64 @@ inline std::vector<uint32_t> lapsedHolds(HeldHands const& p_held) {
 // go, and its clock (tag 5) advances as on every authority write. DENIED when the hold row no longer names
 // p_player; player 0, a hold a promote rebuilt before any push named its holder, matches any holder. A commit
 // reports the controls and clock it wrote through r_committed, as rebacApply does.
+//
+// This is the LIVE release path: netphysd re-invokes it every tick for each lapsed hold, and the committed
+// CubeAuthority feeds island.authority[gid-1], which cubeFrame broadcasts. So, exactly as rebacApply, the
+// commit retry must be idempotent under a 1021 (commit_unknown_result): a replay of a commit that already
+// LANDED resolves to the committed outcome rather than re-clearing the now-empty hold and reporting
+// OUT_DENIED -- a branch the caller never uses to refresh the authority, which would leave the lapsed player
+// broadcast at a stale clock. unknownResult is set only on 1021 (commit-only), so committedClock (the clock
+// that attempt wrote, prevClock + 1) is always set when the resolve fires; the clock guard keeps it from
+// claiming credit for another actor's release that overran our target.
 template <class Txn>
 typename Txn::template Result<int> releaseLapsedHold(Txn& p_txn,
                                                      uint32_t p_zone,
                                                      uint32_t p_gid,
                                                      uint32_t p_player,
                                                      CubeAuthority* r_committed = nullptr) {
-	try {
-		std::optional<ByteString> holds = co_await p_txn.get(detail::authKey(9, p_zone, p_gid));
-		std::optional<ByteString> clock = co_await p_txn.get(detail::authKey(5, p_zone, p_gid));
-		if (!holds.has_value() || (p_player != 0 && detail::bigEndianU32(*holds) != p_player)) {
-			co_return OUT_DENIED;
+	bool unknownResult = false;
+	uint64_t committedClock = 0;
+	for (;;) {
+		int transient = 0;
+		try {
+			std::optional<ByteString> holds = co_await p_txn.get(detail::authKey(9, p_zone, p_gid));
+			std::optional<ByteString> owner = co_await p_txn.get(detail::authKey(4, p_zone, p_gid));
+			std::optional<ByteString> clock = co_await p_txn.get(detail::authKey(5, p_zone, p_gid));
+			uint64_t clockValue = clock.has_value() ? detail::bigEndianU64(*clock) : 0;
+			uint32_t controller = owner.has_value() ? detail::bigEndianU32(*owner) : 0;
+			if (unknownResult && clockValue == committedClock &&
+			    detail::rebacLanded(ACTION_RELEASE, p_player, 0, controller, holds.has_value())) {
+				if (r_committed != nullptr) {
+					*r_committed = CubeAuthority{ 0, clockValue };
+				}
+				co_return OUT_COMMITTED; // our 1021 release landed; re-applying would false-DENY on the empty hold
+			}
+			if (!holds.has_value() || (p_player != 0 && detail::bigEndianU32(*holds) != p_player)) {
+				co_return OUT_DENIED;
+			}
+			p_txn.clear(detail::authKey(9, p_zone, p_gid));
+			p_txn.clear(detail::authKey(4, p_zone, p_gid));
+			committedClock = clockValue + 1;
+			p_txn.set(detail::authKey(5, p_zone, p_gid), detail::valueU64(committedClock));
+			co_await p_txn.commit();
+			if (r_committed != nullptr) {
+				*r_committed = CubeAuthority{ 0, committedClock };
+			}
+			co_return OUT_COMMITTED;
+		} catch (typename Txn::Error& error) {
+			const int errorCode = Txn::code(error);
+			if (errorCode == TXN_OPERATION_CANCELLED) {
+				throw; // 1101: never swallowed, or a cancelled txn leaks as a zombie
+			}
+			if (errorCode == TXN_NOT_COMMITTED) {
+				co_return OUT_CONFLICT; // 1020: the observed conflict, terminal (never onError)
+			}
+			if (errorCode == TXN_COMMIT_UNKNOWN_RESULT) {
+				unknownResult = true; // 1021: the commit may have landed; the replay resolves it, never re-applies
+			}
+			transient = errorCode;
 		}
-		uint64_t clockValue = clock.has_value() ? detail::bigEndianU64(*clock) : 0;
-		p_txn.clear(detail::authKey(9, p_zone, p_gid));
-		p_txn.clear(detail::authKey(4, p_zone, p_gid));
-		p_txn.set(detail::authKey(5, p_zone, p_gid), detail::valueU64(clockValue + 1));
-		co_await p_txn.commit();
-		if (r_committed != nullptr) {
-			*r_committed = CubeAuthority{ 0, clockValue + 1 };
-		}
-		co_return OUT_COMMITTED;
-	} catch (typename Txn::Error& error) {
-		const int errorCode = Txn::code(error);
-		if (errorCode == TXN_OPERATION_CANCELLED) {
-			throw;
-		}
-		if (errorCode == TXN_NOT_COMMITTED) {
-			co_return OUT_CONFLICT;
-		}
-		co_return OUT_ERR;
+		co_await p_txn.onError(transient);
 	}
 }
 
