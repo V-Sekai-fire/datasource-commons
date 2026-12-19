@@ -71,19 +71,20 @@ struct AuthorityRows {
 	uint64_t clock = 0;
 };
 static std::optional<uint32_t> readU32(std::map<std::string, std::string> const& p_store, uint8_t p_tag) {
-	std::map<std::string, std::string>::const_iterator row = p_store.find(authKeyFor(p_tag));
-	if (row == p_store.end()) {
+	std::string const key = authKeyFor(p_tag);
+	if (!p_store.contains(key)) {
 		return std::nullopt;
 	}
+	std::string const& value = p_store.at(key);
 	uint32_t result = 0;
-	for (int index = 0; index < 4 && index < (int)row->second.size(); index++) {
-		result = (result << 8) | (uint8_t)row->second[index];
+	for (int index = 0; index < 4 && index < (int)value.size(); index++) {
+		result = (result << 8) | (uint8_t)value[index];
 	}
 	return result;
 }
 static AuthorityRows readAuthority(std::map<std::string, std::string> const& p_store) {
-	std::map<std::string, std::string>::const_iterator clockRow = p_store.find(authKeyFor(5));
-	uint64_t clock = clockRow == p_store.end() ? 0 : netphys::keys::parseU64(clockRow->second);
+	std::string const clockKey = authKeyFor(5);
+	uint64_t clock = p_store.contains(clockKey) ? netphys::keys::parseU64(p_store.at(clockKey)) : 0;
 	return AuthorityRows{ readU32(p_store, 9), readU32(p_store, 4), clock };
 }
 
