@@ -266,6 +266,13 @@ typename Txn::template Result<int> rebacApply(Txn& p_txn,
                                               uint32_t p_player,
                                               int p_action,
                                               CubeAuthority* r_committed = nullptr) {
+	// Reject an out-of-range action before any read or write. The dispatch below treats every code that is not
+	// GRAB/TAKE/STATE as RELEASE, but detail::rebacLanded recognises only the four defined actions, so an
+	// unknown code would commit down the RELEASE path yet never resolve its own landed 1021 -- re-opening the
+	// double-apply this function exists to prevent. Callers decode p_action from an untrusted datagram byte.
+	if (p_action < ACTION_GRAB || p_action > ACTION_RELEASE) {
+		co_return OUT_DENIED;
+	}
 	// unknownResult: a prior COMMIT threw 1021 (commit_unknown_result) and MAY have landed; committedClock is
 	// the clock value that attempt wrote (prevClock + 1). On replay we resolve a landed commit instead of
 	// re-applying, which would double-bump the clock and, for a RELEASE, re-read the empty hold and wrongly

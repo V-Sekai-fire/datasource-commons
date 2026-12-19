@@ -39,8 +39,12 @@ open TrustLean
     differ. RELEASE's precondition (`holds == player`) is disjoint from its post-state (holds absent),
     so for RELEASE equal rows mean landed. GRAB, TAKE and STATE can satisfy their post-state before
     committing — a re-grab by the holder, a re-take by the controller, a STATE push whose precondition
-    is `controller == player` — so for those a `1` means "landed or already in that state", which is
-    the safe side for the retry (it will not double-apply). -/
+    is `controller == player` — so for those a `1` means "landed or already in that state". That is NOT
+    the safe side on its own: a `1` on a commit that did NOT land makes the caller resolve and drop the
+    write. Soundness for GRAB/TAKE/STATE comes entirely from the clock guard in NetphysCore.h
+    (`clockValue == committedClock`), which this predicate does not model: a commit that did not land did
+    not advance the clock, so the guard is false and the resolve cannot fire. This spec proves only that
+    the emitted C computes this table; it does not prove the resolve correct. -/
 def landedSpec (action player holder controller holdsPresent : UInt32) : Bool :=
   if action == 0 then (holdsPresent == 1) && (holder == player) && (controller == player)
   else if action == 1 then controller == player

@@ -320,6 +320,28 @@ int main() {
 		expectTrue("10. the planted wrong value was caught", g_caught == 1, "the clock comparison can see it");
 	}
 
+	// 11. An out-of-range action (5, outside GRAB/TAKE/STATE/RELEASE) is rejected before any read or write.
+	//    Seeded with a held cube and the landed-1021 fault armed: the guard returns OUT_DENIED ahead of the
+	//    commit path, so the fault never fires and the rows are untouched. Without the guard, action 5 runs
+	//    the RELEASE branch, commits, and -- its rebacLanded being false for an unknown code -- cannot resolve
+	//    its own landed 1021, re-opening the double-apply this gate exists to catch.
+	{
+		std::map<std::string, std::string> store;
+		seedU32(store, 9, PLAYER); // P holds
+		seedU32(store, 4, PLAYER); // P controls
+		seedClock(store, 5);
+		MemFaults faults;
+		faults.armed = { CommitFault::UNKNOWN_APPLIED };
+		int outcome = runRebac(store, faults, PLAYER, 5);
+		expectAuthority("11. an out-of-range action is denied, nothing written",
+		                outcome,
+		                readAuthority(store),
+		                Expectation{ netphys::OUT_DENIED, true, PLAYER, PLAYER, 5 });
+		expectTrue("11. the armed 1021 never fired (no commit attempted)",
+		           !faults.armed.empty(),
+		           "the guard returned before the commit path");
+	}
+
 	std::printf("RESULT: %s\n",
 	            g_fail == 0 ? "rebacApply's commit-retry is idempotent on every row"
 	                        : "NON-IDEMPOTENT REPLAY FOUND (rebacApply double-applies a landed 1021)");
