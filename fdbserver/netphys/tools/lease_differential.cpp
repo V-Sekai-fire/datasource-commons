@@ -42,6 +42,10 @@ static RefRecord readRec(std::map<std::string, std::string>& store) {
 }
 
 static int g_fail = 0;
+// A planted control runs with g_planted set: a mismatch is then the point (CAUGHT), and a match is the
+// failure (MISSED). Shared by expectRec and expectLoop.
+static bool g_planted = false;
+static int g_caught = 0;
 static void expectRec(const char* what, RefRecord got, RefRecord ref, bool wroteGot, bool wroteRef) {
 	bool ok = wroteGot == wroteRef && got.owner == ref.owner && got.epoch == ref.epoch && got.tick == ref.tick;
 	std::printf(
@@ -55,9 +59,12 @@ static void expectRec(const char* what, RefRecord got, RefRecord ref, bool wrote
 	    (unsigned long long)ref.owner,
 	    (unsigned long long)ref.epoch,
 	    (unsigned long long)ref.tick,
-	    ok ? "OK" : "DIVERGED");
-	if (!ok)
+	    g_planted ? (ok ? "MISSED" : "CAUGHT") : (ok ? "OK" : "DIVERGED"));
+	if (g_planted) {
+		g_caught += ok ? 0 : 1;
+	} else if (!ok) {
 		g_fail++;
+	}
 }
 
 // ---- 9. the owner loop's tick commit under FDB faults: hidama-fdb #138's owner-loop schedules ----------
@@ -118,8 +125,6 @@ static std::string joined(std::vector<std::string> const& p_items) {
 	}
 	return out + "]";
 }
-static bool g_planted = false; // a planted control runs: a broken check is what it must show
-static int g_caught = 0;
 static void expectLoop(const char* p_what, bool p_ok, std::string const& p_detail) {
 	if (g_planted) {
 		std::printf("  %-52s %-40s %s\n", p_what, p_detail.c_str(), p_ok ? "MISSED" : "CAUGHT");
@@ -326,6 +331,85 @@ static void ownerLoopSchedules() {
 	}
 }
 
+// ---- commit-retry idempotency: a landed 1021 on claim and transfer must equal the fault-free fold -------
+// leaseClaim and leaseTransfer retry a commit_unknown_result (1021) through onError. Such a commit may have
+// LANDED, so the replay must resolve the landed commit to the SAME (record', wrote?) the fault-free `apply`
+// gives, not recompute it: a claim that recomputed newEpoch would bump the epoch a SECOND time (E+2, not
+// the Lean's E+1), and a transfer that re-read the moved record would report a false negative though its
+// writes landed. We arm the landed-1021 fault (UNKNOWN_APPLIED), run the REAL transaction over MemTxn, and
+// compare to the IslandLease.lean oracle. Rows 1-2 FAIL on code that lacks the landed resolve. Row 3 is the
+// claim epoch guard: a NOT-landed 1021 whose pre-state is already ours, where only the epoch guard keeps the
+// resolve from firing at the unchanged epoch (this row passes with or without the fix -- claim already
+// retries a not-landed 1021 -- but a resolve WITHOUT its epoch guard reports a claim it never wrote). Row 4
+// is the planted control.
+static void commitRetryIdempotency() {
+	std::printf("commit-retry idempotency (landed 1021) vs IslandLease.lean `apply`:\n");
+	RefRecord r0{ 7, 1, 1000, 0 }; // owner 7, epoch 1, tick 0
+
+	// 1. transfer 7 -> 9 whose commit LANDED, then reported 1021. The fault-free fold is owner 9, epoch 2,
+	//    wrote == true; a replay that re-reads the moved owner and returns false is the false negative.
+	{
+		std::map<std::string, std::string> store;
+		seed(store, r0);
+		MemFaults faults;
+		faults.armed = { CommitFault::UNKNOWN_APPLIED };
+		MemTxn tx{ &store, {}, &faults };
+		bool wrote = netphys::leaseTransfer(tx, ZONE, 7, 1, 9, 0, 1000).get();
+		std::pair<RefRecord, bool> ref = refTransfer(r0, 7, 9, 1, 0, 1000);
+		expectRec("transfer(7->9), landed 1021: no false negative", readRec(store), ref.first, wrote, ref.second);
+	}
+	// 2. claim 9 (at r0's expiry, so admitted) whose commit LANDED, then reported 1021. The fault-free fold
+	//    is epoch 2 with the tick preserved; a replay that recomputes newEpoch double-bumps to epoch 3.
+	{
+		std::map<std::string, std::string> store;
+		seed(store, r0);
+		MemFaults faults;
+		faults.armed = { CommitFault::UNKNOWN_APPLIED };
+		MemTxn tx{ &store, {}, &faults };
+		netphys::ClaimResult claim = netphys::leaseClaim(tx, ZONE, 9, 1000, 1000).get();
+		std::pair<RefRecord, bool> ref = refClaim(r0, 9, 1000, 1000);
+		expectRec(
+		    "claim(9), landed 1021: epoch 2 not a second bump", readRec(store), ref.first, claim.claimed, ref.second);
+		expectLoop("claim(9), landed 1021: the RETURNED epoch matches",
+		           claim.epoch == ref.first.epoch && claim.tick == ref.first.tick,
+		           "epoch " + std::to_string(claim.epoch) + " tick " + std::to_string(claim.tick));
+	}
+	// 3. claim 9 on an island 9 already owns (so admitted) whose commit did NOT land (1021 UNKNOWN_LOST). The
+	//    fault-free fold is epoch 2; the attempt re-applies to it. The replay's pre-state is already ours, so
+	//    only the epoch guard (cur->epoch == the attempt's) keeps the landed resolve from firing at the
+	//    unchanged epoch 1 and reporting a claim at an epoch it never wrote.
+	{
+		std::map<std::string, std::string> store;
+		RefRecord mine{ 9, 1, 1000, 0 };
+		seed(store, mine);
+		MemFaults faults;
+		faults.armed = { CommitFault::UNKNOWN_LOST };
+		MemTxn tx{ &store, {}, &faults };
+		netphys::ClaimResult claim = netphys::leaseClaim(tx, ZONE, 9, 500, 1000).get();
+		std::pair<RefRecord, bool> ref = refClaim(mine, 9, 500, 1000);
+		expectRec(
+		    "claim(9) by self, not-landed 1021: epoch guard", readRec(store), ref.first, claim.claimed, ref.second);
+		expectLoop("claim(9) by self, not-landed 1021: RETURNED epoch matches durable",
+		           claim.epoch == ref.first.epoch,
+		           "epoch " + std::to_string(claim.epoch));
+	}
+	// 4. PLANTED CONTROL. A known-correct no-fault transfer 7 -> 9 gives owner 9, epoch 2. We assert the wrong
+	//    epoch 3 a double-bump would produce; the harness MUST catch it (CAUGHT), proving the epoch comparison
+	//    can see a wrong value, so rows 1-2 prove something.
+	{
+		std::map<std::string, std::string> store;
+		seed(store, r0);
+		MemTxn tx{ &store, {} };
+		bool wrote = netphys::leaseTransfer(tx, ZONE, 7, 1, 9, 0, 1000).get();
+		int caughtBefore = g_caught;
+		g_planted = true;
+		expectRec("4. PLANTED: wrong epoch 3 must be caught", readRec(store), RefRecord{ 9, 3, 1000, 0 }, wrote, true);
+		g_planted = false;
+		expectLoop(
+		    "4. the planted wrong value was caught", g_caught == caughtBefore + 1, "the epoch comparison can see it");
+	}
+}
+
 int main() {
 	std::printf("lease_differential -- C++ NetphysLease.h vs IslandLease.lean `apply` (#guard scenarios)\n");
 	std::map<std::string, std::string> store;
@@ -499,6 +583,7 @@ int main() {
 	// clang-format on
 
 	ownerLoopSchedules();
+	commitRetryIdempotency();
 
 	std::printf("RESULT: %s\n",
 	            g_fail == 0 ? "C++ lease MATCHES the Lean oracle on every scenario" : "DIVERGENCES FOUND");

@@ -601,6 +601,7 @@
         "rebac_property"
         "rebac_property_plant_noguard"
         "rebac_property_plant_blind"
+        "hold_differential"
         "merge_differential"
         "route_differential"
         "proximity_differential"

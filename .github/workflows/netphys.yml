@@ -166,6 +166,9 @@ jobs:
       - name: rebac_differential
         run: result-tools/bin/rebac_differential
 
+      - name: hold_differential
+        run: result-tools/bin/hold_differential
+
       - name: rebac_property
         run: result-tools/bin/rebac_property
 
