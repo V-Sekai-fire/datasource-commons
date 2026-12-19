@@ -21,17 +21,19 @@
 /*
  * The GuestRV case file, read by every path (the Lean gold, the C print, the Slang print, FlowRV):
  *
- *   uint64 magic, hartCount, memWords      then  uint64 state[hartCount * 64]  then  uint32 mem[hartCount * memWords]
+ *   uint64 magic, hartCount, memWords      then  uint64 state[hartCount * 128]  then  uint32 mem[hartCount * memWords]
  *
- * A hart's state is x0..x31 then pc, status, count, budget, guestBase, memBytes, memBase, cause (GuestRV.stateFields);
- * its memory is the window mem[memBase, memBase + memWords) holding guest addresses [guestBase, guestBase +
+ * A hart's state is x0..x31, then pc, status, count, budget, guestBase, memBytes, memBase, cause, vl, vtype, vstart,
+ * vxrm, vxsat (GuestRV.stateFields), then from word 64 the vector registers v0..v31, two words each (VLEN 128); its
+ * memory is the window mem[memBase, memBase + memWords) holding guest addresses [guestBase, guestBase +
  * memBytes).
  */
 #pragma once
 #include <stdint.h>
 
 #define GUESTRV_MAGIC 0x3156525453455547ull /* "GUESTRV1" */
-#define GUESTRV_STATE_WORDS 64u
+#define GUESTRV_STATE_WORDS 128u
+#define GUESTRV_VECTOR_OFFSET 64u
 #define GUESTRV_HEADER_BYTES 24u
 
 enum {
@@ -43,4 +45,9 @@ enum {
 	GUESTRV_MEM_BYTES = 37,
 	GUESTRV_MEM_BASE = 38,
 	GUESTRV_CAUSE = 39,
+	GUESTRV_VL = 40,
+	GUESTRV_VTYPE = 41,
+	GUESTRV_VSTART = 42,
+	GUESTRV_VXRM = 43,
+	GUESTRV_VXSAT = 44,
 };

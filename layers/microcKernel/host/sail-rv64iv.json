@@ -292,13 +292,27 @@
    "supported": false
   },
   "V": {
-   "support_level": "Disabled"
+   "support_level": "Integer",
+   "vlen_exp": 7,
+   "elen_exp": 6,
+   "reserved_behavior": {
+    "illegal_vtype": "IllegalVtype_SetVill",
+    "vstart_out_of_bounds": "Vstart_Illegal"
+   },
+   "vl_use_ceil": false,
+   "max_index_eew_exp": 6,
+   "vstart": {
+    "zero_required": {
+     "arith": true,
+     "scalar_move": true
+    }
+   }
   }
  },
  "base": {
   "mstatus": {
    "fs_legal_states": "ExtContext_Off",
-   "vs_legal_states": "ExtContext_Off"
+   "vs_legal_states": "ExtContext_FourState"
   }
  }
 }

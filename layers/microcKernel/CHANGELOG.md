@@ -1,0 +1,86 @@
+# GuestRV frontier record
+
+The frontier-learning record of GuestRV's growth (the `frontier-learning` skill): what each iteration tried, whether
+frontier success rose, what was kept. The judge is the RISC-V specification through sail-riscv 0.12, with Spike as a
+second opinion.
+
+## Iteration 1 — Zve64x, first levels (pre-registered 2026-12-19, before any vector code)
+
+- Machine: Zve64x with VLEN 128 and ELEN 64 (`zve64x_zvl128b`), Zicsr for the vector CSRs only, a user-mode hart.
+  Tail and mask elements stay undisturbed, which the agnostic policies allow; sail is configured as above
+  (`host/sail-rv64iv.json`).
+- Levels: `config` (vsetvli, vsetivli, vsetvl with legal and reserved vtypes; vl, vtype, vlenb, vxrm, vxsat, vcsr
+  read and written), `load-store` (unit-stride vle and vse at every EEW, masked and not), `arith` (vadd, vsub, vrsub,
+  vand, vor, vxor, vmin, vmax and their unsigned forms; .vv, .vx, .vi), `shift` (vsll, vsrl, vsra), `compare` (vms*,
+  vmerge, vmv.v), `reduce` (vred*, vmv.x.s, vmv.s.x).
+- Seeds: 8 a level, each one SEW and LMUL situation: e8 m1, e16 m2, e32 m4, e64 m8, e8 mf8, e16 mf4, e32 mf2, e64
+  m1, with the seed also drawing the program.
+- Success, per seed: GuestRV's state at the hart's trap equals sail's: x and v registers, vl, vtype, vstart, vxrm,
+  vxsat, every memory word, pc as mepc and the cause as mcause. GuestRV's prints must also equal its Lean gold; a print
+  that does not is a printer defect, not a level result.
+- Planted defects, one a level, each to be found 8 of 8 before the level's result counts: `config` vl not clamped to
+  VLMAX; `load-store` the mask ignored; `arith` vsub's operands swapped; `shift` the shift amount masked to 6 bits at
+  every SEW; `compare` vmslt compared unsigned; `reduce` the scalar operand vs1[0] ignored.
+- Rule: a level is done at 8 of 8 on a calibrated level. Work goes to the frontier (regret above 0) first, then to
+  the next level.
+
+### Amendments before the run (2026-12-19)
+
+- The `config` defect is built as vl one past VLMAX when AVL reaches VLMAX (`vl_off_by_one`), a clamp that is wrong
+  rather than missing.
+- No program writes a nonzero vstart: sail traps vector arithmetic on one (`vstart.zero_required`), which the spec
+  permits, where Spike resumes, so such programs would test the choice, not GuestRV.
+- The judge sets the vector state in machine mode (VS Initial, whole-register loads, vsetvl, vxrm, vxsat) and saves
+  it in the trap handler (vl, vtype, vstart, vxrm, vxsat, whole-register stores). Spike may disagree only where it
+  traps misaligned data, as before, or executes a vector encoding that GuestRV and sail refuse; those harts are
+  judged by sail alone and counted.
+- Bring-up ran the judge on seeds 1, 2 and 5 of every level and seeds 3 and 4 of `load-store` (128 harts each) and
+  fixed what it found, so those seeds are not fresh draws: a masked instruction reading v0 as a vector source is
+  reserved (two EEWs for one register) and sail traps it; sail allows v0 as a masked store's data; shifts were taken
+  for compares (funct6 above 0x17), skipping their v0 and alignment checks; vcpop.m and vfirst.m, which Zve64x has,
+  were refused, and the `reduce` level now generates them.
+
+### Result (2026-12-19, `guestrv_frontier.sh`, 128 harts a seed)
+
+| level | success | regret | planted defect found | counts |
+|---|---|---|---|---|
+| config | 8/8 | 0 | `vl_off_by_one` 8/8 | yes |
+| load-store | 8/8 | 0 | `mask_ignored` 8/8 | yes |
+| arith | 8/8 | 0 | `swapped_subtract` 8/8 | yes |
+| shift | 8/8 | 0 | `wide_shift_mask` 6/8 | no: uncalibrated |
+| compare | 7/8 | 0.125 | `unsigned_less_than` 7/8 | no: uncalibrated |
+| reduce | 8/8 | 0 | `reduction_without_scalar` 8/8 | yes |
+
+- `shift`: the defect cannot be seen at SEW 64, where the right mask is 6 bits too (seeds 4 and 8, e64 m8 and e64
+  m1). The check was blind there by construction, so the level's 8/8 says nothing.
+- `compare` seed 4 (e64 m8): the gold refused the cases, 1002 instructions over 128 harts. With groups of 8 the
+  generator's replacement for a v0 base was often v0 again, so masked instructions read v0 as a source and trapped at
+  once. A generator defect, not a GuestRV one; the level does not count either way.
+- Kept: everything. The frontier is `shift` and `compare`, both for calibration, not for GuestRV.
+
+## Iteration 2 — calibrate shift and compare (pre-registered 2026-12-19, before the changes)
+
+- Changes: the `shift` defect becomes `shift_right_kinds_swapped` (vsrl arithmetic, vsra logical), visible at every
+  SEW; the generator's replacement for a v0 group base is a nonzero aligned base.
+- Seeds 9 to 16 for every level: the same eight situations in the same order, new programs, none seen in bring-up.
+- Success, defects for the other levels, and the rule: as in iteration 1.
+
+### Result (2026-12-19, `FIRST_SEED=9 guestrv_frontier.sh`, 128 harts a seed)
+
+| level | success | regret | planted defect found | counts |
+|---|---|---|---|---|
+| config | 8/8 | 0 | `vl_off_by_one` 8/8 | yes |
+| load-store | 8/8 | 0 | `mask_ignored` 8/8 | yes |
+| arith | 8/8 | 0 | `swapped_subtract` 8/8 | yes |
+| shift | 8/8 | 0 | `shift_right_kinds_swapped` 8/8 | yes |
+| compare | 8/8 | 0 | `unsigned_less_than` 8/8 | yes |
+| reduce | 7/8 | 0.125 | `reduction_without_scalar` 8/8 | yes |
+
+- Every level calibrated. `reduce` seed 14 (e32 mf2), hart 4: a random word the generator plants to test reserved
+  encodings was `vsuxseg3ei8.v`, an indexed segment store. Zve64x has it, sail runs it, GuestRV refuses it: GuestRV
+  implements only unit-stride memory. Not a reduction defect; it is the next frontier, the Zve64x encodings not yet
+  implemented (strided, indexed, segment, whole-register, mask and fault-only-first memory; the rest of the integer
+  arithmetic), which any random word can reach.
+- `guestrv_proof.sh` passes with the vector machine (the rv64i `spec` seeds now run under the Zve64x judge). The
+  speed program on the RTX 4090 went from 940 us to 1260 us median: each hart now carries 32 vector registers.
+- Kept: everything.

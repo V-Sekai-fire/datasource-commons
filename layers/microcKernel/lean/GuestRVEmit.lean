@@ -27,7 +27,7 @@ Writes GuestRV's prints and the gold for a case file (host/guestrv_cases.h):
 
 The gold runs every hart under `evalMicroC_uint64`, one `step` per evaluation: the environment after each step is
 copied back into a hash map, which keeps a long run linear. That copy names the cells a step can change: the
-scalars, the registers and, after a store, the words at the store's offset. Before trusting it, the emitter checks it
+scalars, the registers, the vector registers and, after a store, the words it can reach. Before trusting it, the emitter checks it
 against one evaluation of the whole `run` loop on the first harts, every scalar, register and memory word.
 -/
 
@@ -46,6 +46,9 @@ def number (value : Value) : Nat :=
 
 def registerKey (index : Nat) : String := s!"x[{index}]"
 def memoryKey (index : Nat) : String := s!"mem[{index}]"
+def vectorKey (index : Nat) : String := s!"v[{index}]"
+/-- Fuel for one step: its longest element loop is 128 iterations (e8, LMUL 8). -/
+def stepFuel : Nat := 300
 
 structure Cases where
   bytes : ByteArray
@@ -56,7 +59,7 @@ def stateOffset (_cases : Cases) (hart word : Nat) : Nat := 24 + (hart * stateWo
 def memoryOffset (cases : Cases) (index : Nat) : Nat := 24 + cases.harts * stateWords * 8 + index * 4
 
 def scalarKeys : List String :=
-  localNames ++ stateFields.map (·.1) ++ (List.range 32).map registerKey
+  localNames run ++ stateFields.map (·.1) ++ (List.range 32).map registerKey ++ (List.range 64).map vectorKey
 
 def loadHart (cases : Cases) (hart : Nat) : Store := Id.run do
   let mut store : Store := {}
@@ -64,7 +67,9 @@ def loadHart (cases : Cases) (hart : Nat) : Store := Id.run do
     store := store.insert (registerKey index) (.int (readWord cases.bytes (stateOffset cases hart index) 8))
   for (name, word) in stateFields do
     store := store.insert name (.int (readWord cases.bytes (stateOffset cases hart word) 8))
-  for name in localNames do
+  for index in List.range 64 do
+    store := store.insert (vectorKey index) (.int (readWord cases.bytes (stateOffset cases hart (vectorStateOffset + index)) 8))
+  for name in localNames run do
     store := store.insert name (.int 0)
   let memBase := number (store.getD "memBase" (.int 0))
   for index in List.range cases.memWords do
@@ -75,15 +80,22 @@ def loadHart (cases : Cases) (hart : Nat) : Store := Id.run do
 def environment (store : Store) : MicroCEnv := fun name => store.getD name (.int 0)
 
 def stepOnce (cases : Cases) (store : Store) : Except String Store := do
-  match evalMicroC_uint64 1 (environment store) step with
+  match evalMicroC_uint64 stepFuel (environment store) step with
   | some (.normal, after) =>
     let mut store := scalarKeys.foldl (fun s name => s.insert name (after name)) store
+    let memBase := number (after "memBase")
+    let mut reached : List Nat := []
     if number (after "op") == 0x23 then
-      let memBase := number (after "memBase")
       let first := number (after "offset") / 4
-      for index in [first, first + 1, first + 2] do
-        if index < cases.memWords then
-          store := store.insert (memoryKey (memBase + index)) (after (memoryKey (memBase + index)))
+      reached := [first, first + 1, first + 2]
+    -- A vector store reaches at most vl elements of 8 bytes from x[rs1].
+    if number (after "op") == 0x27 then
+      let base := (number (after "a") - number (after "guestBase")) % 2 ^ 64
+      if base < cases.memWords * 4 then
+        reached := (List.range (number (after "vl") * 2 + 3)).map (base / 4 + ·)
+    for index in reached do
+      if index < cases.memWords then
+        store := store.insert (memoryKey (memBase + index)) (after (memoryKey (memBase + index)))
     return store
   | some (outcome, _) => throw s!"a step ended with {repr outcome}"
   | none => throw "a step failed to evaluate (an ill-typed value or a shift of 64 or more)"
@@ -103,6 +115,7 @@ def stateBytes (store : Store) (out : ByteArray) : ByteArray := Id.run do
   let mut out := out
   for index in List.range stateWords do
     let value := if index < 32 then store.getD (registerKey index) (.int 0)
+      else if vectorStateOffset ≤ index then store.getD (vectorKey (index - vectorStateOffset)) (.int 0)
       else match stateFields.find? (·.2 == index) with
         | some (name, _) => store.getD name (.int 0)
         | none => .int 0
@@ -117,18 +130,17 @@ def hex64 (value : UInt64) : String :=
   "".pushn '0' (16 - digits.length) ++ digits
 
 /-- The step-wise harness against one evaluation of `run`: every scalar, register and word of the window. -/
-def checkHarness (cases : Cases) (hart budget : Nat) : Except String Unit := do
+def checkHarness (cases : Cases) (hart budget : Nat) : Except String Bool := do
   let start := (loadHart cases hart).insert "budget" (.int budget)
   let stepwise ← runHart cases start
-  match evalMicroC_uint64 (budget + 2) (environment start) run with
+  match evalMicroC_uint64 (budget + stepFuel) (environment start) run with
   | some (.normal, whole) =>
     let memBase := number (start.getD "memBase" (.int 0))
     let keys := scalarKeys ++ (List.range cases.memWords).map (memoryKey ∘ (memBase + ·))
     for key in keys do
       if number (whole key) != number (stepwise.getD key (.int 0)) then
         throw s!"hart {hart}: the step-wise harness and the whole run differ at {key}"
-    if number (stepwise.getD "count" (.int 0)) == 0 then
-      throw s!"hart {hart}: no instruction ran, so the check saw nothing"
+    return number (stepwise.getD "count" (.int 0)) != 0
   | _ => throw s!"hart {hart}: the whole run did not end normally"
 
 /-- What every final hart must satisfy, whatever ran: x0 is zero, the count is within the budget and is the budget
@@ -151,17 +163,28 @@ def main (args : List String) : IO UInt32 := do
   IO.FS.writeFile s!"{directory}/guestrv.slang" (printSlang)
   IO.FS.writeFile s!"{directory}/guestrv_broken.slang" (printSlang { slang := true, breakShiftRightArithmetic := true })
   IO.FS.writeFile s!"{directory}/guestrv_gen.c" (printC)
+  for defect in allDefects do
+    IO.FS.writeFile s!"{directory}/guestrv_defect_{defect.name}.c" (printC { slang := false, defect })
   let bytes ← IO.FS.readBinFile casesPath
   if readWord bytes 0 8 != 0x3156525453455547 then
     IO.eprintln s!"FAIL {casesPath} is not a GuestRV case file"
     return 1
   let cases : Cases := { bytes, harts := readWord bytes 8 8, memWords := readWord bytes 16 8 }
-  for hart in List.range (min 2 cases.harts) do
+  -- The first two harts that run an instruction; a hart whose first instruction traps shows the check nothing.
+  let mut checked := 0
+  for hart in List.range cases.harts do
+    if checked == 2 then break
     match checkHarness cases hart 150 with
-    | .ok () => IO.println s!"harness agrees with the whole run on hart {hart}"
+    | .ok true =>
+      IO.println s!"harness agrees with the whole run on hart {hart}"
+      checked := checked + 1
+    | .ok false => pure ()
     | .error message =>
       IO.eprintln s!"FAIL {message}"
       return 1
+  if checked < min 2 cases.harts then
+    IO.eprintln "FAIL the harness check found no hart that runs an instruction"
+    return 1
   let mut state := ByteArray.empty
   let mut memory := ByteArray.empty
   let mut statuses : Array Nat := #[0, 0, 0]

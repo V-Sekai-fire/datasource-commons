@@ -28,11 +28,12 @@ One source for every machine that runs RISC-V content: the step below is printed
 ELF) and to Slang (SPIR-V on a GPU, one hart per invocation). Its meaning is Trust-Lean's `evalMicroC_uint64`,
 so a register is a 64-bit value that wraps and a shift of 64 or more is an evaluation error.
 
-The judge is the RISC-V specification, through sail-riscv: a hart is a user-mode rv64i hart with Zifencei, its memory
-the one window below, misaligned data accesses allowed. Every reserved encoding raises illegal-instruction. A trap
-leaves the state as it was, pc on the instruction, and records the cause (mcause); an ECALL stops with status 1 for
-the host to serve, every other trap with status 2. M, A, C, F, D and Zicsr are not yet implemented, so their
-encodings are illegal instructions, as they are on an rv64i hart. GuestRV replaces FlowRV (fdbserver/netphys/FlowRV.h),
+The judge is the RISC-V specification, through sail-riscv: a hart is a user-mode rv64i hart with Zifencei and part of
+Zve64x (VLEN 128, ELEN 64; see `CHANGELOG.md` for which instructions), its memory the one window below, misaligned
+scalar data accesses allowed. Every reserved encoding raises illegal-instruction. A trap leaves the state as it was,
+pc on the instruction, and records the cause (mcause); an ECALL stops with status 1 for the host to serve, every
+other trap with status 2. M, A, C, F, D and the rest of Zve64x are not yet implemented, so their encodings are
+illegal instructions here, which for the rest of Zve64x the judge does not accept. Zicsr reaches the vector CSRs only. GuestRV replaces FlowRV (fdbserver/netphys/FlowRV.h),
 which is checked against the same cases but is not the reference.
 
 Guest memory is an array of 32-bit words, `mem[memBase + offset / 4]`, for guest addresses
@@ -232,6 +233,332 @@ def registerArithmeticWord : MicroCStmt :=
         (5, write (signExtend32 (shiftRightArithmetic (signExtend32 a) (shamt32 b))))] illegal)
       illegal)
 
+/-! ## Zve64x: VLEN 128, ELEN 64
+
+The vector register file is `v`, 64 words of 64 bits, register r in words 2r and 2r + 1. An element of SEW bits sits
+at bit `i * SEW` of its register group, whose registers are consecutive. Tail and inactive elements stay undisturbed,
+which both agnostic policies allow. -/
+
+/-- Planted defects for the frontier's calibration: each breaks one level and must be found 8 of 8. -/
+inductive Defect where
+  | none
+  | vlOffByOne
+  | maskIgnored
+  | swappedSubtract
+  | shiftRightKindsSwapped
+  | unsignedLessThan
+  | reductionWithoutScalar
+  deriving BEq, Repr, Inhabited
+
+def Defect.name : Defect → String
+  | .none => "none"
+  | .vlOffByOne => "vl_off_by_one"
+  | .maskIgnored => "mask_ignored"
+  | .swappedSubtract => "swapped_subtract"
+  | .shiftRightKindsSwapped => "shift_right_kinds_swapped"
+  | .unsignedLessThan => "unsigned_less_than"
+  | .reductionWithoutScalar => "reduction_without_scalar"
+
+def allDefects : List Defect :=
+  [.vlOffByOne, .maskIgnored, .swappedSubtract, .shiftRightKindsSwapped, .unsignedLessThan, .reductionWithoutScalar]
+
+def vectorRegisterBytes : Nat := 16
+
+def vectorWord (register element width : MicroCExpr) : MicroCExpr :=
+  -- The `& 63` never binds for a legal access (an aligned group ends by v31); it keeps a planted defect in bounds.
+  bitAnd (plus (times register (literal 2)) (shiftRight (times element width) (literal 6))) (literal 63)
+def elementShift (element width : MicroCExpr) : MicroCExpr := bitAnd (times element width) (literal 63)
+def widthMask (width : MicroCExpr) : MicroCExpr := shiftRight (literal allOnes) (minus (literal 64) width)
+def readElement (register element width : MicroCExpr) : MicroCExpr :=
+  bitAnd (shiftRight (.arrayAccess (var "v") (vectorWord register element width)) (elementShift element width))
+    (widthMask width)
+def writeElement (register element width value : MicroCExpr) : MicroCStmt :=
+  let index := vectorWord register element width
+  .store (var "v") index
+    (bitOr (bitAnd (.arrayAccess (var "v") index)
+        (bitXor (literal allOnes) (shiftLeft (widthMask width) (elementShift element width))))
+      (shiftLeft (bitAnd value (widthMask width)) (elementShift element width)))
+def signOf (width : MicroCExpr) : MicroCExpr := shiftLeft (literal 1) (minus width (literal 1))
+def signExtendElement (e width : MicroCExpr) : MicroCExpr := minus (bitXor e (signOf width)) (signOf width)
+def maskBitOf (register element : MicroCExpr) : MicroCExpr :=
+  bitAnd (shiftRight (.arrayAccess (var "v")
+      (bitAnd (plus (times register (literal 2)) (shiftRight element (literal 6))) (literal 63)))
+    (bitAnd element (literal 63))) (literal 1)
+def maskBit (element : MicroCExpr) : MicroCExpr := maskBitOf (literal 0) element
+def writeMaskBit (register element bit : MicroCExpr) : MicroCStmt :=
+  let index := bitAnd (plus (times register (literal 2)) (shiftRight element (literal 6))) (literal 63)
+  .store (var "v") index
+    (bitOr (bitAnd (.arrayAccess (var "v") index)
+        (bitXor (literal allOnes) (shiftLeft (literal 1) (bitAnd element (literal 63)))))
+      (shiftLeft bit (bitAnd element (literal 63))))
+
+def i : MicroCExpr := var "i"
+def sew : MicroCExpr := var "sew"
+def isOne (e : MicroCExpr) : MicroCExpr := equal e (literal 1)
+def aligned (register : MicroCExpr) (group : String) : MicroCExpr :=
+  isZero (bitAnd register (minus (var group) (literal 1)))
+
+/-- `lmulBiased` is log2(LMUL) + 3, so LMUL 1/8 is 0 and 8 is 6; 7 marks the reserved encoding 4. -/
+def decodeLmul (vlmul : MicroCExpr) : MicroCStmt :=
+  switchOn vlmul [(0, assign "lmulBiased" (literal 3)), (1, assign "lmulBiased" (literal 4)),
+    (2, assign "lmulBiased" (literal 5)), (3, assign "lmulBiased" (literal 6)), (5, assign "lmulBiased" (literal 0)),
+    (6, assign "lmulBiased" (literal 1)), (7, assign "lmulBiased" (literal 2))] (assign "lmulBiased" (literal 7))
+
+/-- The current vtype's SEW, register-group size and VLMAX; `vill` is 1 when vtype is illegal. -/
+def vectorSetup : MicroCStmt := seqs [
+  assign "vill" (shiftRight (var "vtype") (literal 63)),
+  assign "vsew" (bitAnd (shiftRight (var "vtype") (literal 3)) (literal 7)),
+  decodeLmul (bitAnd (var "vtype") (literal 7)),
+  assign "sew" (shiftLeft (literal 8) (bitAnd (var "vsew") (literal 3))),
+  .ite (less (var "lmulBiased") (literal 3)) (assign "groupRegisters" (literal 1))
+    (assign "groupRegisters" (shiftLeft (literal 1) (bitAnd (minus (var "lmulBiased") (literal 3)) (literal 7)))),
+  assign "vm" (field 25 1),
+  assign "funct6" (field 26 6)]
+
+/-- vsetvli, vsetivli and vsetvl. A reserved vtype sets vill and vl 0 (sail's IllegalVtype_SetVill). -/
+def vectorConfigure (defect : Defect) : MicroCStmt :=
+  let decide := seqs [
+    assign "newSew" (bitAnd (shiftRight (var "newVtype") (literal 3)) (literal 7)),
+    decodeLmul (bitAnd (var "newVtype") (literal 7)),
+    assign "vlmax" (shiftLeft (literal 1) (bitAnd (minus (plus (literal 1) (var "lmulBiased")) (var "newSew")) (literal 63))),
+    -- vsetvli x0, x0 keeps vl, and is reserved (so sets vill) when it would change VLMAX.
+    .ite (either (either (either (negate (isZero (shiftRight (var "newVtype") (literal 8))))
+          (equal (var "lmulBiased") (literal 7)))
+        (either (less (literal 3) (var "newSew")) (less (var "lmulBiased") (var "newSew"))))
+        (both (isOne (var "keepVl")) (either (isOne (var "vill")) (negate (equal (var "vlmax") (var "oldVlmax"))))))
+      (seqs [assign "vtype" (literal signBit), assign "vl" (literal 0)])
+      (seqs [
+        assign "vtype" (var "newVtype"),
+        .ite (isOne (var "keepVl")) .skip
+          (.ite (less (var "avl") (var "vlmax")) (assign "vl" (var "avl"))
+            (if defect == .vlOffByOne then assign "vl" (plus (var "vlmax") (literal 1))
+             else assign "vl" (var "vlmax")))]),
+    assign "vstart" (literal 0),
+    write (var "vl")]
+  let avlFromRegister := .ite (negate (isZero (var "rs1"))) (assign "avl" a)
+    (.ite (negate (isZero (var "rd"))) (assign "avl" (literal allOnes)) (assign "keepVl" (literal 1)))
+  let oldVlmax := seqs [vectorSetup,
+    assign "oldVlmax" (shiftLeft (literal 1) (bitAnd (minus (plus (literal 1) (var "lmulBiased")) (var "vsew")) (literal 63)))]
+  seqs [assign "keepVl" (literal 0), oldVlmax,
+  .ite (isZero (field 31 1))
+    (seqs [assign "newVtype" (bitAnd (shiftRight (var "ins") (literal 20)) (literal 0x7ff)), avlFromRegister, decide])
+    (.ite (equal (field 30 2) (literal 3))
+      (seqs [assign "newVtype" (bitAnd (shiftRight (var "ins") (literal 20)) (literal 0x3ff)),
+        assign "avl" (var "rs1"), decide])
+      (.ite (equal (field 25 7) (literal 0x40)) (seqs [assign "newVtype" b, avlFromRegister, decide]) illegal))]
+
+/-- The second operand of an OPIVV, OPIVI or OPIVX element: vs1[i], simm5 (uimm5 for shifts), or x[rs1]. -/
+def rightOperand (unsignedImmediate : Bool) : MicroCStmt :=
+  switchOn (var "f3") [
+    (0, assign "right" (readElement (var "rs1") i sew)),
+    (3, assign "right" (bitAnd (if unsignedImmediate then var "rs1" else signExtend (var "rs1") 5) (widthMask sew)))]
+    (assign "right" (bitAnd a (widthMask sew)))
+
+def signedLeft : MicroCExpr := signExtendElement (var "left") sew
+def signedRight : MicroCExpr := signExtendElement (var "right") sew
+
+/-- One element loop over [0, vl): `body` sees `left` (vs2[i]) and `right`, and is skipped for an inactive element
+unless `allActive`. -/
+def elementLoop (body : MicroCStmt) (unsignedImmediate : Bool := false) (allActive : Bool := false) : MicroCStmt :=
+  let active := if allActive then literal 1 else bitOr (var "vm") (maskBit i)
+  seqs [assign "i" (literal 0),
+    .while_ (less i (var "vl")) (seqs [
+      whenTrue (isOne active) (seqs [
+        assign "left" (readElement (var "rs2") i sew), rightOperand unsignedImmediate, body]),
+      assign "i" (plus i (literal 1))])]
+
+def writeMask (condition : MicroCExpr) : MicroCStmt :=
+  .ite condition (writeMaskBit (var "rd") i (literal 1)) (writeMaskBit (var "rd") i (literal 0))
+
+def writeDestination (value : MicroCExpr) : MicroCStmt := writeElement (var "rd") i sew value
+def chooseSigned (condition : MicroCExpr) (ifTrue ifFalse : MicroCExpr) : MicroCStmt :=
+  .ite condition (writeDestination ifTrue) (writeDestination ifFalse)
+
+def integerOperation (defect : Defect) : List (Nat × MicroCStmt) :=
+  let lessSignedElements (x y : MicroCExpr) :=
+    if defect == .unsignedLessThan then less x y else lessSigned (signExtendElement x sew) (signExtendElement y sew)
+  [(0x00, writeDestination (plus (var "left") (var "right"))),
+   (0x02, writeDestination (if defect == .swappedSubtract then minus (var "right") (var "left")
+      else minus (var "left") (var "right"))),
+   (0x03, writeDestination (minus (var "right") (var "left"))),
+   (0x04, chooseSigned (less (var "right") (var "left")) (var "right") (var "left")),
+   (0x05, chooseSigned (lessSigned signedRight signedLeft) (var "right") (var "left")),
+   (0x06, chooseSigned (less (var "left") (var "right")) (var "right") (var "left")),
+   (0x07, chooseSigned (lessSigned signedLeft signedRight) (var "right") (var "left")),
+   (0x09, writeDestination (bitAnd (var "left") (var "right"))),
+   (0x0a, writeDestination (bitOr (var "left") (var "right"))),
+   (0x0b, writeDestination (bitXor (var "left") (var "right"))),
+   (0x18, writeMask (equal (var "left") (var "right"))),
+   (0x19, writeMask (negate (equal (var "left") (var "right")))),
+   (0x1a, writeMask (less (var "left") (var "right"))),
+   (0x1b, writeMask (lessSignedElements (var "left") (var "right"))),
+   (0x1c, writeMask (negate (less (var "right") (var "left")))),
+   (0x1d, writeMask (negate (lessSignedElements (var "right") (var "left")))),
+   (0x1e, writeMask (less (var "right") (var "left"))),
+   (0x1f, writeMask (lessSignedElements (var "right") (var "left")))]
+
+def shiftOperation (defect : Defect) : List (Nat × MicroCStmt) :=
+  let amount := bitAnd (var "right") (minus sew (literal 1))
+  let logical := writeDestination (shiftRight (var "left") amount)
+  let arithmetic := writeDestination (shiftRightArithmetic (signExtendElement (var "left") sew) amount)
+  let swapped := defect == .shiftRightKindsSwapped
+  [(0x25, writeDestination (shiftLeft (var "left") amount)),
+   (0x28, if swapped then arithmetic else logical),
+   (0x29, if swapped then logical else arithmetic)]
+
+/-- Which funct6 values take which operand forms (OPIVV, OPIVX, OPIVI), as the spec's tables list them. -/
+def formsOf (funct6 : Nat) : List Nat :=
+  if [0x00, 0x09, 0x0a, 0x0b, 0x18, 0x19, 0x1c, 0x1d, 0x25, 0x28, 0x29].contains funct6 then [0, 3, 4]
+  else if [0x02, 0x04, 0x05, 0x06, 0x07, 0x1a, 0x1b].contains funct6 then [0, 4]
+  else if [0x03].contains funct6 then [3, 4]
+  else if [0x1e, 0x1f].contains funct6 then [3, 4]
+  else []
+
+def formAllowed (funct6 : Nat) : MicroCExpr :=
+  (formsOf funct6).foldl (fun acc form => either acc (equal (var "f3") (literal form))) (.litBool false)
+
+/-- OPIVV, OPIVI and OPIVX: element-wise integer work, compares into a mask, and vmerge/vmv.v. -/
+def integerVector (defect : Defect) : MicroCStmt :=
+  let isCompare := both (less (literal 0x17) (var "funct6")) (less (var "funct6") (literal 0x20))
+  let arms := (integerOperation defect ++ shiftOperation defect).map fun (funct6, body) =>
+    let isShift := [0x25, 0x28, 0x29].contains funct6
+    (funct6, .ite (formAllowed funct6) (elementLoop body (unsignedImmediate := isShift)) illegal)
+  let merge := .ite (isZero (var "vm"))
+    (seqs [whenTrue (isZero (var "rd")) illegal,
+      whenTrue (equal (var "status") (literal 0))
+        (elementLoop (.ite (isOne (maskBit i)) (writeDestination (var "right")) (writeDestination (var "left")))
+          (allActive := true))])
+    (.ite (isZero (var "rs2")) (elementLoop (writeDestination (var "right")) (allActive := true)) illegal)
+  -- Destinations and sources are register groups, aligned to the group size; a compare's destination is a mask.
+  let groupsAligned := both (aligned (var "rs2") "groupRegisters")
+    (both (either (negate (equal (var "f3") (literal 0))) (aligned (var "rs1") "groupRegisters"))
+      (either (both isCompare (negate (equal (var "funct6") (literal 0x17)))) (aligned (var "rd") "groupRegisters")))
+  let maskOverlap := both (isZero (var "vm")) (both (isZero (var "rd"))
+    (negate (both isCompare (negate (equal (var "funct6") (literal 0x17))))))
+  .ite (either (negate groupsAligned) maskOverlap) illegal
+    (switchOn (var "funct6") ((0x17, merge) :: arms) illegal)
+
+/-- OPMVV: the reductions, vmv.x.s, vcpop.m and vfirst.m. -/
+def maskedVector (defect : Defect) : MicroCStmt :=
+  let reduce (combine : MicroCStmt) := seqs [
+    assign "accumulator" (if defect == .reductionWithoutScalar then literal 0 else readElement (var "rs1") (literal 0) sew),
+    assign "i" (literal 0),
+    .while_ (less i (var "vl")) (seqs [
+      whenTrue (isOne (bitOr (var "vm") (maskBit i)))
+        (seqs [assign "left" (readElement (var "rs2") i sew), combine]),
+      assign "i" (plus i (literal 1))]),
+    whenTrue (less (literal 0) (var "vl")) (writeElement (var "rd") (literal 0) sew (var "accumulator"))]
+  let combineWith (value : MicroCExpr) := assign "accumulator" (bitAnd value (widthMask sew))
+  let accumulator := var "accumulator"
+  let pick (condition : MicroCExpr) := whenTrue condition (assign "accumulator" (var "left"))
+  let reductions : List (Nat × MicroCStmt) := [
+    (0x00, reduce (combineWith (plus accumulator (var "left")))),
+    (0x01, reduce (combineWith (bitAnd accumulator (var "left")))),
+    (0x02, reduce (combineWith (bitOr accumulator (var "left")))),
+    (0x03, reduce (combineWith (bitXor accumulator (var "left")))),
+    (0x04, reduce (pick (less (var "left") accumulator))),
+    (0x05, reduce (pick (lessSigned signedLeft (signExtendElement accumulator sew)))),
+    (0x06, reduce (pick (less accumulator (var "left")))),
+    (0x07, reduce (pick (lessSigned (signExtendElement accumulator sew) signedLeft)))]
+  let maskLoop (body : MicroCStmt) := seqs [assign "i" (literal 0),
+    .while_ (less i (var "vl")) (seqs [
+      whenTrue (isOne (bitAnd (bitOr (var "vm") (maskBit i)) (maskBitOf (var "rs2") i))) body,
+      assign "i" (plus i (literal 1))])]
+  -- VWXUNARY0: vmv.x.s, and vcpop.m and vfirst.m, whose source is a mask like v0, so v0 may be both.
+  let moveToScalar := switchOn (var "rs1") [
+    (0x00, .ite (isOne (var "vm")) (write (signExtendElement (readElement (var "rs2") (literal 0) sew) sew)) illegal),
+    (0x10, seqs [assign "accumulator" (literal 0),
+      maskLoop (assign "accumulator" (plus (var "accumulator") (literal 1))), write (var "accumulator")]),
+    (0x11, seqs [assign "accumulator" (literal allOnes),
+      maskLoop (whenTrue (equal (var "accumulator") (literal allOnes)) (assign "accumulator" i)),
+      write (var "accumulator")])] illegal
+  .ite (both (less (var "funct6") (literal 8)) (negate (aligned (var "rs2") "groupRegisters"))) illegal
+    (switchOn (var "funct6") ((0x10, moveToScalar) :: reductions) illegal)
+
+/-- OPMVX: vmv.s.x. -/
+def scalarToVector : MicroCStmt :=
+  .ite (both (equal (var "funct6") (literal 0x10)) (both (isOne (var "vm")) (isZero (var "rs2"))))
+    (whenTrue (less (literal 0) (var "vl")) (writeElement (var "rd") (literal 0) sew a))
+    illegal
+
+/-- A masked instruction that also reads v0 as a vector source reads one register at two EEWs (the mask's is 1),
+which the spec reserves; sail traps it. -/
+def maskReadAsSource : MicroCExpr :=
+  both (isZero (var "vm")) (both
+    (negate (both (equal (var "f3") (literal 2)) (equal (var "funct6") (literal 0x10))))
+    (either (isZero (var "rs2"))
+      (both (either (equal (var "f3") (literal 0)) (equal (var "f3") (literal 2))) (isZero (var "rs1")))))
+
+def operateVector (defect : Defect) : MicroCStmt :=
+  .ite (equal (var "f3") (literal 7)) (vectorConfigure defect)
+    (seqs [vectorSetup,
+      .ite (either (either (isOne (var "vill")) (negate (isZero (var "vstart")))) maskReadAsSource) illegal
+        (switchOn (var "f3") [(0, integerVector defect), (3, integerVector defect), (4, integerVector defect),
+          (2, maskedVector defect), (6, scalarToVector)] illegal)])
+
+/-- Unit-stride vle and vse (LOAD-FP and STORE-FP with a vector width). A fault at element i leaves the elements
+before it done, sets vstart to i and traps, as the spec's precise vector traps require. -/
+def vectorMemory (defect : Defect) (isStore : Bool) : MicroCStmt :=
+  let eewCode := switchOn (var "f3") [(0, assign "eewCode" (literal 0)), (5, assign "eewCode" (literal 1)),
+    (6, assign "eewCode" (literal 2)), (7, assign "eewCode" (literal 3))] (assign "eewCode" (literal 9))
+  let eew := shiftLeft (literal 8) (bitAnd (var "eewCode") (literal 3))
+  let active := if defect == .maskIgnored then literal 1 else bitOr (var "vm") (maskBit i)
+  let address := plus a (times i (shiftRight eew (literal 3)))
+  let perWidth (width : Nat) : MicroCStmt :=
+    memoryAccess address width (if isStore then storeAccessFault else loadAccessFault)
+      (if isStore then storeValue width else loadValue width)
+  let element := seqs [
+    if isStore then assign "b" (readElement (var "rd") i eew) else .skip,
+    switchOn (var "eewCode") [(0, perWidth 1), (1, perWidth 2), (2, perWidth 4)] (perWidth 8),
+    .ite (equal (var "status") (literal 0))
+      (if isStore then .skip else writeElement (var "rd") i eew (var "value"))
+      (seqs [assign "vstart" i, .break_])]
+  seqs [vectorSetup, eewCode,
+    -- EMUL = EEW / SEW * LMUL, kept biased like LMUL; it must lie in [1/8, 8].
+    assign "emulBiased" (minus (plus (var "lmulBiased") (var "eewCode")) (var "vsew")),
+    .ite (either (isOne (var "vill"))
+        (either (equal (var "eewCode") (literal 9))
+          (either (negate (isZero (shiftRight (var "ins") (literal 26)))) (negate (isZero (var "rs2"))))))
+      illegal
+      (.ite (less (literal 6) (plus (var "emulBiased") (literal 0))) illegal
+        (seqs [
+          .ite (less (var "emulBiased") (literal 3)) (assign "emulRegisters" (literal 1))
+            (assign "emulRegisters" (shiftLeft (literal 1) (bitAnd (minus (var "emulBiased") (literal 3)) (literal 7)))),
+          -- Masked, v0 cannot be a load's destination; as a store's data sail allows it.
+          .ite (either (negate (aligned (var "rd") "emulRegisters"))
+              (if isStore then .litBool false else both (isZero (var "vm")) (isZero (var "rd"))))
+            illegal
+            (seqs [assign "i" (var "vstart"),
+              .while_ (less i (var "vl")) (seqs [
+                whenTrue (isOne active) element,
+                assign "i" (plus i (literal 1))]),
+              whenTrue (equal (var "status") (literal 0)) (assign "vstart" (literal 0))])]))]
+
+/-- Zicsr for the vector CSRs, the only ones a user-mode hart here has; every other CSR is an illegal instruction. -/
+def vectorCsr : MicroCStmt :=
+  let csr := shiftRight (var "ins") (literal 20)
+  let readOnly := less (literal 0xc1f) (var "csr")
+  let current := switchOn (var "csr") [
+    (0x008, assign "current" (var "vstart")), (0x009, assign "current" (var "vxsat")),
+    (0x00a, assign "current" (var "vxrm")),
+    (0x00f, assign "current" (bitOr (shiftLeft (var "vxrm") (literal 1)) (var "vxsat"))),
+    (0xc20, assign "current" (var "vl")), (0xc21, assign "current" (var "vtype")),
+    (0xc22, assign "current" (literal vectorRegisterBytes))] (assign "known" (literal 0))
+  let source := .ite (isZero (bitAnd (var "f3") (literal 4))) (assign "source" a) (assign "source" (var "rs1"))
+  let newValue := switchOn (bitAnd (var "f3") (literal 3)) [(1, assign "newValue" (var "source")),
+    (2, assign "newValue" (bitOr (var "current") (var "source")))]
+    (assign "newValue" (bitAnd (var "current") (bitXor (literal allOnes) (var "source"))))
+  let store := switchOn (var "csr") [
+    (0x008, assign "vstart" (bitAnd (var "newValue") (literal 127))),
+    (0x009, assign "vxsat" (bitAnd (var "newValue") (literal 1))),
+    (0x00a, assign "vxrm" (bitAnd (var "newValue") (literal 3))),
+    (0x00f, seqs [assign "vxrm" (bitAnd (shiftRight (var "newValue") (literal 1)) (literal 3)),
+      assign "vxsat" (bitAnd (var "newValue") (literal 1))])] .skip
+  let writes := either (equal (bitAnd (var "f3") (literal 3)) (literal 1)) (negate (isZero (var "rs1")))
+  seqs [assign "csr" csr, assign "known" (literal 1), current,
+    .ite (either (isZero (var "known")) (both writes readOnly)) illegal
+      (seqs [source, newValue, whenTrue writes store, write (var "current")])]
+
 def decodeFields : MicroCStmt := seqs [
   assign "op" (lowBits (var "ins") 7),
   assign "rd" (field 7 5),
@@ -251,7 +578,7 @@ def decodeFields : MicroCStmt := seqs [
   assign "next" (plus (var "pc") (literal 4)),
   assign "writes" (literal 0)]
 
-def execute : MicroCStmt :=
+def execute (defect : Defect) : MicroCStmt :=
   switchOn (var "op") [
     (0x37, write (var "immU")),
     (0x17, write (plus (var "pc") (var "immU"))),
@@ -271,14 +598,18 @@ def execute : MicroCStmt :=
     -- ignores imm, rs1 and rd. A hart re-fetches every instruction, so neither has more to do.
     (0x0f, .ite (less (var "f3") (literal 2)) .skip illegal),
     (0x73, .ite (equal (var "ins") (literal 0x00000073)) (trap environmentCall)
-      (.ite (equal (var "ins") (literal 0x00100073)) (trap breakpoint) illegal))]
+      (.ite (equal (var "ins") (literal 0x00100073)) (trap breakpoint)
+        (.ite (both (negate (isZero (var "f3"))) (negate (equal (var "f3") (literal 4)))) vectorCsr illegal))),
+    (0x57, operateVector defect),
+    (0x07, vectorMemory defect false),
+    (0x27, vectorMemory defect true)]
     illegal
 
 /-- One instruction of a user-mode rv64i hart. -/
-def step : MicroCStmt := seqs [
+def step (defect : Defect := .none) : MicroCStmt := seqs [
   .ite (inArena (var "pc") 4)
     (seqs [assign "offset" (minus (var "pc") (var "guestBase")), loadValue 4, assign "ins" (var "value"),
-      .ite (equal (bitAnd (var "ins") (literal 3)) (literal 3)) (seqs [decodeFields, execute]) illegal])
+      .ite (equal (bitAnd (var "ins") (literal 3)) (literal 3)) (seqs [decodeFields, execute defect]) illegal])
     (trap fetchAccessFault),
   whenTrue (equal (var "status") (literal 0)) (seqs [
     whenTrue (equal (var "writes") (literal 1)) (.store (var "x") (var "rd") (var "result")),
@@ -287,15 +618,17 @@ def step : MicroCStmt := seqs [
     assign "count" (plus (var "count") (literal 1))])]
 
 def runCondition : MicroCExpr := both (equal (var "status") (literal 0)) (less (var "count") (var "budget"))
-def run : MicroCStmt := .while_ runCondition step
+def run (defect : Defect := .none) : MicroCStmt := .while_ runCondition (step defect)
 
 /-! ## The hart record, shared by the Lean harness, the C print and the Slang print -/
 
 /-- 64-bit words per hart in the `state` buffer: x0..x31, then these. -/
-def stateWords : Nat := 64
+def stateWords : Nat := 128
 def stateFields : List (String × Nat) :=
   [("pc", 32), ("status", 33), ("count", 34), ("budget", 35), ("guestBase", 36), ("memBytes", 37), ("memBase", 38),
-   ("cause", 39)]
+   ("cause", 39), ("vl", 40), ("vtype", 41), ("vstart", 42), ("vxrm", 43), ("vxsat", 44)]
+/-- The vector registers' 64 words follow the fields. -/
+def vectorStateOffset : Nat := 64
 
 /-! ## Printers -/
 
@@ -304,11 +637,13 @@ structure Target where
   slang : Bool
   /-- A planted printer defect for the reverse control: arithmetic right shifts printed as logical ones. -/
   breakShiftRightArithmetic : Bool := false
+  /-- A planted interpreter defect for the frontier's calibration. -/
+  defect : Defect := .none
 
 partial def printExpression (target : Target) : MicroCExpr → String
   | .litInt n => s!"{n}ull"
   | .litU32 n => s!"{n.toNat}ull"
-  | .litBool value => if value then "true" else "false"
+  | .litBool value => if target.slang then (if value then "true" else "false") else (if value then "1" else "0")
   | .varRef name => name
   | .binOp op left right =>
     "(" ++ printExpression target left ++ " " ++ microCBinOpToString op ++ " " ++ printExpression target right ++ ")"
@@ -371,24 +706,26 @@ partial def breakShiftsStatement : MicroCStmt → MicroCStmt
   | s => s
 
 def printedRun (target : Target) : MicroCStmt :=
-  if target.breakShiftRightArithmetic then breakShiftsStatement run else run
+  if target.breakShiftRightArithmetic then breakShiftsStatement (run target.defect) else run target.defect
 
-def localNames : List String :=
-  ((assignedNames run).eraseDups.filter fun name => !(stateFields.map (·.1)).contains name)
+def localNames (statement : MicroCStmt) : List String :=
+  ((assignedNames statement).eraseDups.filter fun name => !(stateFields.map (·.1)).contains name)
 
 def generatedHeader : String :=
   "Generated by guestrv_emit from Trust-Lean MicroC (V-Sekai-fire/trust-lean 39a6c26). Do not edit."
 
 /-- The body shared by both prints: copy one hart in, run, copy it out. `hart` and `state` are bound by the caller. -/
 def hartBody (target : Target) : String := Id.run do
-  let mut out := "uint64_t x[32];\n"
+  let mut out := "uint64_t x[32];\nuint64_t v[64];\n"
   out := out ++ s!"for (uint r = 0; r < 32; r++) \{ x[r] = state[hart * {stateWords} + r]; }\n"
+  out := out ++ s!"for (uint r = 0; r < 64; r++) \{ v[r] = state[hart * {stateWords} + {vectorStateOffset} + r]; }\n"
   for (name, index) in stateFields do
     out := out ++ s!"uint64_t {name} = state[hart * {stateWords} + {index}];\n"
-  for name in localNames do
+  for name in localNames (printedRun target) do
     out := out ++ s!"uint64_t {name} = 0ull;\n"
   out := out ++ printStatement target (printedRun target) ++ "\n"
   out := out ++ s!"for (uint r = 0; r < 32; r++) \{ state[hart * {stateWords} + r] = x[r]; }\n"
+  out := out ++ s!"for (uint r = 0; r < 64; r++) \{ state[hart * {stateWords} + {vectorStateOffset} + r] = v[r]; }\n"
   for (name, index) in stateFields do
     out := out ++ s!"state[hart * {stateWords} + {index}] = {name};\n"
   return out

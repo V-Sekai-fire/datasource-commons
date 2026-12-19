@@ -64,7 +64,8 @@ Every hart in a workgroup runs the same ELF, so a warp fetches mostly one instru
 branch apart, the warp runs the lanes whose program counter is lowest, which brings them back together at the
 end of every `if` and loop of structured code without any extra instruction.
 
-GuestRV is integer-only, so its two prints agree bit for bit, and it is MicroC, so its semantics are Lean's and
+GuestRV is integer-only (rv64i and, growing by frontier learning, the integer vector extension Zve64x at VLEN
+128), so its two prints agree bit for bit, and it is MicroC, so its semantics are Lean's and
 its prints are checked against that. The RISC-V specification judges what those semantics must be, through
 sail-riscv 0.12, the specification's formal model, with Spike as a second opinion. A hart is a user-mode hart:
 every reserved encoding raises illegal-instruction, a trap leaves the state as it was and records its mcause,
@@ -389,3 +390,7 @@ The design is not a measured result.
 - v1 (Draft) — 2026-12-19: ONNX enters through jaxonnxruntime in the flake: `onnx-to-stablehlo` refuses any
   version but jax 0.12.0.1 with StableHLO 1.22.0 (API 9), checks its outputs against onnxruntime 1.27.1, and
   writes StableHLO text and a 1.22.0 portable artifact.
+- v1 (Draft) — 2026-12-19: GuestRV gains part of Zve64x (VLEN 128): vsetvl*, the vector CSRs, unit-stride loads
+  and stores, integer arithmetic, shifts, compares, merges, reductions and the scalar moves. It grows by frontier
+  learning, recorded in `layers/microcKernel/CHANGELOG.md`: six levels of 8 seeds each, judged by sail-riscv, each
+  calibrated by a planted defect found 8 of 8. The vector register file slows the GPU speed program by a third.

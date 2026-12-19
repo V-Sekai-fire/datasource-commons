@@ -21,14 +21,17 @@
 /*
  * Writes a GuestRV case file of seeded random rv64i programs, one per hart.
  *
- *   guestrv_cases <out.bin> <seed> <harts> <budget> [spec|loops|program=<code.bin>]
+ *   guestrv_cases <out.bin> <seed> <harts> <budget> [spec|loops|program=<code.bin>|vector=<level>]
  *
  * Each hart has 16 KiB at guestBase 0x80010000: 2 KiB of code, then zero, then a data region that loads and stores
  * reach through x31 (never written); x30 holds the code base for JALR. `spec`, the default, is for the judge
  * (sail-riscv and Spike): control flow only forward, so every hart ends in a trap, and the mix includes what must trap:
  * reserved encodings, misaligned jump targets, accesses outside the window, EBREAK and random words. `loops` is legal
  * code with backward branches that runs to its budget, for long runs on the GPUs and for FlowRV. `program=` puts the
- * same raw code in every hart, with random registers and data.
+ * same raw code in every hart, with random registers and data. `vector=` is `spec` for one Zve64x level of the
+ * frontier (config, load-store, arith, shift, compare, reduce): the seed picks the SEW and LMUL situation, (seed - 1)
+ * mod 8 into e8 m1, e16 m2, e32 m4, e64 m8, e8 mf8, e16 mf4, e32 mf2, e64 m1, and draws the program. No program writes
+ * a nonzero vstart: sail traps vector arithmetic on one, as the spec permits, where Spike resumes.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -93,8 +96,10 @@ static uint64_t interestingValue(void) {
 	}
 }
 
+/* x28, x30 and x31 are pointers the programs keep. */
 static uint32_t randomRegister(void) {
-	return below(30);
+	uint32_t reg = below(29);
+	return reg == 28 ? 27 : reg;
 }
 
 static int spec = 1;
@@ -151,10 +156,226 @@ static uint32_t reservedInstruction(uint32_t rd, uint32_t rs1, uint32_t rs2) {
 	}
 }
 
+/* The Zve64x levels. A level's programs are mostly its own instructions, with vsetvli in the situation and scalar
+ * rv64i around them. */
+enum { LEVEL_NONE = -1, LEVEL_CONFIG, LEVEL_LOAD_STORE, LEVEL_ARITH, LEVEL_SHIFT, LEVEL_COMPARE, LEVEL_REDUCE };
+static const char* const levelNames[] = { "config", "load-store", "arith", "shift", "compare", "reduce" };
+static int vectorLevel = LEVEL_NONE;
+static uint32_t situationSew, situationLmul;
+
+static uint32_t lmulBiased(uint32_t vlmul) {
+	return vlmul < 4 ? vlmul + 3 : vlmul - 5;
+}
+static uint32_t situationVlmax(void) {
+	return 1u << (1 + lmulBiased(situationLmul) - situationSew);
+}
+static uint32_t situationGroup(void) {
+	return situationLmul < 4 ? 1u << situationLmul : 1u;
+}
+/* The situation's vtype, with random tail and mask policies. */
+static uint32_t situationVtype(void) {
+	return below(4) << 6 | situationSew << 3 | situationLmul;
+}
+/* A register group base for the situation, misaligned one time in 128 so the alignment check is exercised; v0, the
+ * mask, one time in 4 as often as the others, since a masked instruction may not read it as a source. */
+static uint32_t groupRegister(uint32_t group) {
+	uint32_t base = below(32) & ~(group - 1);
+	if (base == 0 && below(4) != 0) {
+		base = group + (below(32 - group) & ~(group - 1));
+	}
+	return below(128) == 0 ? below(32) : base;
+}
+
+static uint32_t encodeVector(uint32_t funct6, uint32_t vm, uint32_t vs2, uint32_t vs1, uint32_t funct3, uint32_t vd) {
+	return funct6 << 26 | vm << 25 | vs2 << 20 | vs1 << 15 | funct3 << 12 | vd << 7 | 0x57;
+}
+static uint32_t encodeCsr(uint32_t csr, uint32_t rs1, uint32_t funct3, uint32_t rd) {
+	return csr << 20 | rs1 << 15 | funct3 << 12 | rd << 7 | 0x73;
+}
+
+/* vsetvli or vsetivli in the situation; AVL from a register (which may hold anything) or a small immediate. */
+static uint32_t situationConfigure(uint32_t rd) {
+	if (below(2)) {
+		return (below(32) & 0x1f) << 15 | 3u << 30 | situationVtype() << 20 | 7u << 12 | rd << 7 | 0x57;
+	}
+	return situationVtype() << 20 | randomRegister() << 15 | 7u << 12 | rd << 7 | 0x57;
+}
+
+static uint32_t randomVtype(void) {
+	switch (below(4)) {
+	case 0:
+		return situationVtype();
+	case 1:
+		return (uint32_t)(nextRandom() & 0x7ff); /* reserved more often than not */
+	default:
+		return below(4) << 6 | below(4) << 3 | (below(7) + (below(2) ? 1 : 0)) % 8;
+	}
+}
+
+/* `pending` holds a second instruction to emit after the first: vsetvl's vtype is set by an ADDI before it. */
+static uint32_t pending;
+
+static uint32_t configInstruction(uint32_t rd) {
+	static const uint32_t readable[] = { 0x008, 0x009, 0x00a, 0x00f, 0xc20, 0xc21, 0xc22 };
+	static const uint32_t writable[] = { 0x009, 0x00a, 0x00f };
+	switch (below(8)) {
+	case 0:
+		return situationConfigure(rd);
+	case 1: {
+		uint32_t rs1 = below(4) == 0 ? 0 : randomRegister();
+		return randomVtype() << 20 | rs1 << 15 | 7u << 12 | (below(4) == 0 ? 0 : rd) << 7 | 0x57;
+	}
+	case 2:
+		return 3u << 30 | (randomVtype() & 0x3ff) << 20 | below(32) << 15 | 7u << 12 | rd << 7 | 0x57;
+	case 3:
+		pending = 0x40u << 25 | 29u << 20 | (below(4) == 0 ? 0 : randomRegister()) << 15 | 7u << 12 | rd << 7 | 0x57;
+		return encodeI((int32_t)randomVtype(), 0, 0, 29, 0x13);
+	case 4:
+		return encodeCsr(readable[below(7)], 0, 2, rd); /* csrr */
+	case 5:
+		return encodeCsr(writable[below(3)], randomRegister(), 1 + below(3), rd);
+	case 6:
+		return encodeCsr(writable[below(3)], below(32), 5 + below(3), rd);
+	default:
+		/* Writes that must trap (read-only CSRs), and a vstart write of zero. */
+		return below(2) ? encodeCsr(0xc20 + below(3), 1 + below(29), 1 + below(3), rd) : encodeCsr(0x008, 0, 5, rd);
+	}
+}
+
+static uint32_t memoryInstruction(void) {
+	static const uint32_t widths[] = { 0, 5, 6, 7 };
+	uint32_t eewCode = below(4);
+	int32_t emul = (int32_t)lmulBiased(situationLmul) + (int32_t)eewCode - (int32_t)situationSew;
+	uint32_t group = emul > 3 && emul <= 6 ? 1u << (emul - 3) : 1u;
+	uint32_t vm = below(3) ? 1u : 0u;
+	uint32_t vd = groupRegister(group);
+	if (!vm && vd == 0 && below(8)) {
+		vd = group;
+	}
+	/* x29 = x31 + an 8-byte-aligned offset; one in 16 lands near the window's end so the access faults part way. */
+	int32_t offset = below(16) == 0 ? 4088 - 8 * (int32_t)below(16) : ((int32_t)below(3072) - 2048) & ~7;
+	pending = (below(2) ? 0x27u : 0x07u) | vd << 7 | widths[eewCode] << 12 | 29u << 15 | vm << 25;
+	return encodeI(offset - (offset >= 2048 ? 2048 : 0), offset >= 2048 ? 28 : 31, 0, 29, 0x13);
+}
+
+static const uint32_t integerFunctions[] = { 0x00, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x09, 0x0a, 0x0b };
+static const uint32_t shiftFunctions[] = { 0x25, 0x28, 0x29 };
+static const uint32_t compareFunctions[] = { 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f };
+
+/* The operand forms the spec lists for each funct6: OPIVV (0), OPIVX (4), OPIVI (3). */
+static int formAllowed(uint32_t funct6, uint32_t funct3) {
+	switch (funct6) {
+	case 0x02:
+	case 0x04:
+	case 0x05:
+	case 0x06:
+	case 0x07:
+	case 0x1a:
+	case 0x1b:
+		return funct3 != 3;
+	case 0x03:
+	case 0x1e:
+	case 0x1f:
+		return funct3 != 0;
+	default:
+		return 1;
+	}
+}
+
+/* An OPIVV, OPIVX or OPIVI instruction; one in 64 takes a form its funct6 does not have. */
+static uint32_t integerInstruction(uint32_t funct6, int destinationIsMask) {
+	static const uint32_t forms[] = { 0, 4, 3 };
+	uint32_t group = situationGroup();
+	uint32_t vm = below(3) ? 1u : 0u;
+	uint32_t vs2 = groupRegister(group);
+	uint32_t funct3 = forms[below(3)];
+	while (below(64) != 0 && !formAllowed(funct6, funct3)) {
+		funct3 = forms[below(3)];
+	}
+	uint32_t vs1 = funct3 == 0 ? groupRegister(group) : funct3 == 4 ? randomRegister() : below(32);
+	uint32_t vd = destinationIsMask ? (below(2) ? vs2 : below(32)) : groupRegister(group);
+	if (destinationIsMask && vd != vs2 && vd != vs1 && ((vd ^ vs2) & ~(group - 1)) == 0) {
+		vd = vs2; /* a mask destination may overlap a source group only at its first register */
+	}
+	if (destinationIsMask && funct3 == 0 && vd != vs1 && vd != vs2 && ((vd ^ vs1) & ~(group - 1)) == 0) {
+		vd = vs1;
+	}
+	if (!vm && vd == 0 && !destinationIsMask && below(8)) {
+		vd = group;
+	}
+	return encodeVector(funct6, vm, vs2, vs1, funct3, vd);
+}
+
+static uint32_t compareInstruction(void) {
+	uint32_t group = situationGroup();
+	switch (below(4)) {
+	case 0: { /* vmerge.v[vxi]m */
+		uint32_t vd = groupRegister(group);
+		return encodeVector(0x17,
+		                    0,
+		                    groupRegister(group),
+		                    below(3) == 0 ? groupRegister(group) : randomRegister(),
+		                    (uint32_t[]){ 0, 4, 3 }[below(3)],
+		                    vd == 0 && below(8) ? group : vd);
+	}
+	case 1: /* vmv.v.[vxi] */
+		return encodeVector(0x17,
+		                    1,
+		                    below(16) ? 0 : below(32),
+		                    below(2) ? groupRegister(group) : randomRegister(),
+		                    (uint32_t[]){ 0, 4, 3 }[below(3)],
+		                    groupRegister(group));
+	default:
+		return integerInstruction(compareFunctions[below(8)], 1);
+	}
+}
+
+static uint32_t reduceInstruction(uint32_t rd) {
+	uint32_t group = situationGroup();
+	switch (below(6)) {
+	case 0: { /* vmv.x.s, vcpop.m, vfirst.m, and one time in 16 a reserved VWXUNARY0 */
+		static const uint32_t unary[] = { 0x00, 0x00, 0x10, 0x11 };
+		uint32_t vs1 = below(16) ? unary[below(4)] : below(32);
+		return encodeVector(0x10, vs1 == 0 || below(2) ? 1u : 0u, below(32), vs1, 2, rd);
+	}
+	case 1: /* vmv.s.x */
+		return encodeVector(0x10, 1, below(16) ? 0 : below(32), randomRegister(), 6, below(32));
+	default: {
+		uint32_t vm = below(3) ? 1u : 0u;
+		return encodeVector(below(8), vm, groupRegister(group), below(32), 2, below(32));
+	}
+	}
+}
+
+static uint32_t vectorInstruction(uint32_t rd) {
+	if (below(10) == 0) {
+		return situationConfigure(below(4) ? rd : 0);
+	}
+	switch (vectorLevel) {
+	case LEVEL_CONFIG:
+		return configInstruction(rd);
+	case LEVEL_LOAD_STORE:
+		return memoryInstruction();
+	case LEVEL_ARITH: {
+		uint32_t funct6 = integerFunctions[below(10)];
+		return integerInstruction(funct6, 0);
+	}
+	case LEVEL_SHIFT:
+		return integerInstruction(shiftFunctions[below(3)], 0);
+	case LEVEL_COMPARE:
+		return compareInstruction();
+	default:
+		return reduceInstruction(rd);
+	}
+}
+
 static uint32_t randomInstruction(uint32_t index) {
 	uint32_t rd = randomRegister(), rs1 = randomRegister(), rs2 = randomRegister();
 	if (spec && below(96) == 0) {
 		return reservedInstruction(rd, rs1, rs2);
+	}
+	if (vectorLevel != LEVEL_NONE && below(3) != 0) {
+		return vectorInstruction(rd);
 	}
 	switch (below(20)) {
 	case 0:
@@ -238,6 +459,22 @@ int main(int argc, char** argv) {
 	uint64_t harts = strtoull(argv[3], NULL, 0);
 	uint64_t budget = strtoull(argv[4], NULL, 0);
 	spec = !(argc > 5 && (strcmp(argv[5], "loops") == 0 || strncmp(argv[5], "program=", 8) == 0));
+	if (argc > 5 && strncmp(argv[5], "vector=", 7) == 0) {
+		for (int level = 0; level < (int)(sizeof levelNames / sizeof levelNames[0]); level++) {
+			if (strcmp(argv[5] + 7, levelNames[level]) == 0) {
+				vectorLevel = level;
+			}
+		}
+		if (vectorLevel == LEVEL_NONE) {
+			fprintf(stderr, "unknown vector level %s\n", argv[5] + 7);
+			return 2;
+		}
+		static const uint32_t sews[] = { 0, 1, 2, 3, 0, 1, 2, 3 };
+		static const uint32_t lmuls[] = { 0, 1, 2, 3, 5, 6, 7, 0 };
+		uint32_t situation = (uint32_t)((strtoull(argv[2], NULL, 0) + 7) % 8);
+		situationSew = sews[situation];
+		situationLmul = lmuls[situation];
+	}
 	uint32_t program[CODE_INSTRUCTIONS] = { 0 };
 	long programWords = -1;
 	if (argc > 5 && strncmp(argv[5], "program=", 8) == 0) {
@@ -259,8 +496,20 @@ int main(int argc, char** argv) {
 		for (uint32_t reg = 1; reg < 30; reg++) {
 			record[reg] = interestingValue();
 		}
+		record[28] = guestBase + 14336u; /* x28 and x31 point into the data region and are never written */
 		record[30] = guestBase;
 		record[31] = guestBase + 12288u;
+		/* Outside the vector levels vtype starts illegal, so vector instructions trap until a vsetvl. */
+		record[GUESTRV_VTYPE] = 1ull << 63;
+		record[GUESTRV_VXRM] = below(4);
+		record[GUESTRV_VXSAT] = below(2);
+		for (uint32_t word = 0; word < 64; word++) {
+			record[GUESTRV_VECTOR_OFFSET + word] = below(2) ? nextRandom() : interestingValue();
+		}
+		if (vectorLevel != LEVEL_NONE) {
+			record[GUESTRV_VTYPE] = situationVtype();
+			record[GUESTRV_VL] = below(2) ? situationVlmax() : below(situationVlmax() + 1);
+		}
 		record[GUESTRV_PC] = guestBase;
 		record[GUESTRV_BUDGET] = budget;
 		record[GUESTRV_GUEST_BASE] = guestBase;
@@ -270,8 +519,14 @@ int main(int argc, char** argv) {
 			memcpy(window, program, sizeof program);
 		} else {
 			for (uint32_t index = 0; index < CODE_INSTRUCTIONS - 1; index++) {
-				window[index] = randomInstruction(index);
+				if (pending) {
+					window[index] = pending;
+					pending = 0;
+				} else {
+					window[index] = randomInstruction(index);
+				}
 			}
+			pending = 0;
 			window[CODE_INSTRUCTIONS - 1] = 0x00000073u;
 		}
 		for (uint32_t index = 2048; index < MEM_WORDS; index++) {

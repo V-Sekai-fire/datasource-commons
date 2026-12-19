@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-# The RISC-V specification judges GuestRV: sail-riscv 0.12 (the Sail model, configured by sail-rv64i.json to rv64i
-# with Zicsr and Zifencei) and Spike (--isa=rv64i_zicsr_zifencei) run every hart of a `spec` case file.
+# The RISC-V specification judges GuestRV: sail-riscv 0.12 (the Sail model, configured by sail-rv64iv.json to rv64i
+# with Zicsr, Zifencei and Zve64x at VLEN 128) and Spike (--isa=rv64i_zicsr_zifencei_zve64x_zvl128b) run every hart
+# of a `spec` or `vector=` case file.
 #
 #   guestrv_isa_check.py <cases.bin> <gold-dir> <work-dir> <sail_riscv_sim> <spike> <sail-config-override>
 #
 # Each hart becomes an ELF. Machine mode grants user mode the guest window and nothing else (one NAPOT PMP region),
-# loads x1..x31, and enters the window in user mode with mret. The hart's first trap goes to a handler that saves
-# x0..x31, mepc and mcause after the window and stops through tohost. The signature (the window and the saved
-# words) must equal GuestRV's state at its trap: every register and memory word, pc as mepc, cause as mcause.
+# turns the vector unit on, loads v0..v31, sets vtype, vl, vxrm and vxsat, loads x1..x31, and enters the window in
+# user mode with mret. The hart's first trap goes to a handler that saves x0..x31, mepc, mcause, vl, vtype, vstart,
+# vxrm, vxsat and v0..v31 after the window and stops through tohost. The signature (the window and the saved words)
+# must equal GuestRV's state at its trap: every register and memory word, pc as mepc, cause as mcause.
 #
 # The spec lets the execution environment either perform a misaligned load or store or trap on it. GuestRV performs
 # it, as sail is configured to; this Spike build traps (mcause 4 or 6) with no option to do otherwise, so a hart that
-# Spike stops that way is judged by sail alone and counted. Prints ISA_PASS or ISA_FAIL.
+# Spike stops that way is judged by sail alone and counted. So is a hart where GuestRV, with sail, refuses a vector
+# instruction the spec reserves that Spike executes (a masked instruction reading v0 as a vector source: one register
+# at two EEWs). Prints ISA_PASS or ISA_FAIL.
 import os
 import struct
 import subprocess
@@ -42,9 +46,9 @@ SECTIONS {
 
 
 def assembly(hart):
-    record = struct.unpack_from("<64Q", data, 24 + hart * 512)
+    record = struct.unpack_from("<128Q", data, 24 + hart * 1024)
     guestBase, memBase = record[36], record[38]
-    window = struct.unpack_from(f"<{memWords}I", data, 24 + harts * 512 + memBase * 4)
+    window = struct.unpack_from(f"<{memWords}I", data, 24 + harts * 1024 + memBase * 4)
     size = memWords * 4
     napot = (guestBase >> 2) | (size // 8 - 1)
     lines = [
@@ -63,6 +67,19 @@ def assembly(hart):
         "csrc mstatus, t0",
         "li t0, 0x200000000",
         "csrs mstatus, t0",  # UXL = 64; sail resets it to 0
+        "li t0, 0x200",
+        "csrs mstatus, t0",  # VS = Initial
+        "vsetivli x0, 0, e64, m8, tu, mu",
+        "la t0, initialVector",
+    ]
+    for group in range(0, 32, 8):
+        lines += [f"vl8re64.v v{group}, (t0)", "addi t0, t0, 128"]
+    lines += [
+        f"li t1, {record[40]:#x}",
+        f"li t2, {record[41]:#x}",
+        "vsetvl x0, t1, t2",
+        f"csrwi vxrm, {record[43]}",
+        f"csrwi vxsat, {record[44]}",
         "la x31, initialRegisters",
     ]
     lines += [f"ld x{reg}, {reg * 8}(x31)" for reg in range(1, 31)]
@@ -82,6 +99,22 @@ def assembly(hart):
         "sd x1, 256(x31)",
         "csrr x1, mcause",
         "sd x1, 264(x31)",
+        "csrr x1, vl",
+        "sd x1, 272(x31)",
+        "csrr x1, vtype",
+        "sd x1, 280(x31)",
+        "csrr x1, vstart",
+        "sd x1, 288(x31)",
+        "csrr x1, vxrm",
+        "sd x1, 296(x31)",
+        "csrr x1, vxsat",
+        "sd x1, 304(x31)",
+        "csrwi vstart, 0",  # whole-register stores start at vstart
+        "addi x1, x31, 312",
+    ]
+    for group in range(0, 32, 8):
+        lines += [f"vs8r.v v{group}, (x1)", "addi x1, x1, 128"]
+    lines += [
         "la x1, tohost",
         "li x2, 1",
         "sd x2, 0(x1)",
@@ -91,6 +124,8 @@ def assembly(hart):
         "initialRegisters:",
     ]
     lines += [f".dword {record[reg]:#x}" for reg in range(32)]
+    lines += [".balign 8", "initialVector:"]
+    lines += [f".dword {record[64 + word]:#x}" for word in range(64)]
     lines += [
         '.section .tohost, "aw"',
         ".balign 8",
@@ -104,7 +139,7 @@ def assembly(hart):
         "guestWindow:",
     ]
     lines += [f".word {word:#x}" for word in window]
-    lines += ["savedRegisters:", ".zero 272", ".global end_signature", "end_signature:"]
+    lines += ["savedRegisters:", ".zero 824", ".global end_signature", "end_signature:"]
     return "\n".join(lines) + "\n", guestBase
 
 
@@ -114,6 +149,7 @@ def signature(path):
 
 failures = 0
 spikeMisaligned = 0
+spikeReserved = 0
 causes = {}
 for hart in range(harts):
     source, guestBase = assembly(hart)
@@ -124,7 +160,7 @@ for hart in range(harts):
         [
             "clang",
             "--target=riscv64",
-            "-march=rv64i_zicsr",
+            "-march=rv64i_zicsr_zve64x",
             "-mabi=lp64",
             "-nostdlib",
             "-static",
@@ -137,7 +173,7 @@ for hart in range(harts):
         ],
         check=True,
     )
-    record = struct.unpack_from("<64Q", stateBytes, hart * 512)
+    record = struct.unpack_from("<128Q", stateBytes, hart * 1024)
     if record[33] == 0:
         print(
             f"hart {hart}: GuestRV ran to its budget without a trap, so it is not comparable"
@@ -156,10 +192,12 @@ for hart in range(harts):
         record[39],
         0,
     ]  # mepc, mcause
+    for word in [40, 41, 42, 43, 44] + list(range(64, 128)):  # vl .. vxsat, v0..v31
+        expected += [record[word] & 0xFFFFFFFF, record[word] >> 32]
     runs = {
         "spike": [
             spike,
-            "--isa=rv64i_zicsr_zifencei",
+            "--isa=rv64i_zicsr_zifencei_zve64x_zvl128b",
             f"+signature={stem}.spike.sig",
             "+signature-granularity=4",
             f"{stem}.elf",
@@ -191,6 +229,14 @@ for hart in range(harts):
         ):
             spikeMisaligned += 1
             continue
+        if name == "spike" and got != expected and record[39] == 2:
+            offset = record[38] + (record[32] - record[36]) // 4
+            instruction = struct.unpack_from(
+                "<I", data, 24 + harts * 1024 + offset * 4
+            )[0]
+            if instruction & 0x7F in (0x57, 0x07, 0x27):
+                spikeReserved += 1
+                continue
         if got != expected:
             failures += 1
             first = next(
@@ -214,7 +260,8 @@ for hart in range(harts):
                 print(f"hart {hart}: {name} differs from GuestRV at {where}")
 print(
     f"{harts} harts against sail-riscv and Spike: {failures} differences; GuestRV traps by mcause "
-    f"{dict(sorted(causes.items()))}; {spikeMisaligned} judged by sail alone (Spike traps misaligned data)"
+    f"{dict(sorted(causes.items()))}; judged by sail alone: {spikeMisaligned} (Spike traps misaligned data), "
+    f"{spikeReserved} (Spike executes a reserved vector encoding)"
 )
 print("ISA_PASS" if failures == 0 else "ISA_FAIL")
 sys.exit(0 if failures == 0 else 1)

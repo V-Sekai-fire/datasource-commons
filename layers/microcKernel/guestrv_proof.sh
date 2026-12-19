@@ -49,7 +49,7 @@ vk() {
 	local harts
 	harts=$(od -An -t u8 -j 8 -N 8 "$3/cases.bin" | tr -d ' ')
 	env VK_RUN_PUSH="$harts" ${4:+VK_RUN_DUMP="$4"} ./vk_run "$1" "$2" $(((harts + 63) / 64)) "${5:-0}" \
-		"state:$((harts * 128)):@$3/cases.bin+24" "mem:$((harts * 4096)):@$3/cases.bin+$((24 + harts * 512))"
+		"state:$((harts * 256)):@$3/cases.bin+24" "mem:$((harts * 4096)):@$3/cases.bin+$((24 + harts * 1024))"
 }
 
 check_set() {
@@ -72,7 +72,7 @@ for seed in 1 2 3 4; do
 	mkdir -p "spec-$seed" && ./guestrv_cases "spec-$seed/cases.bin" "$seed" 128 1000
 	check_set "spec-$seed"
 	python3 guestrv_isa_check.py "spec-$seed/cases.bin" "spec-$seed" "spec-$seed/isa" "$SAIL" "$SPIKE" \
-		sail-rv64i.json > "spec-$seed/judge.txt" || { cat "spec-$seed/judge.txt"; fail "the spec judge refused spec-$seed"; }
+		sail-rv64iv.json > "spec-$seed/judge.txt" || { cat "spec-$seed/judge.txt"; fail "the spec judge refused spec-$seed"; }
 	echo "spec-$seed: $(grep differences "spec-$seed/judge.txt")"
 done
 for seed in 1 2; do
@@ -90,7 +90,7 @@ vk guestrv_broken.spv "${devices[0]}" loops-1 > control-broken.txt
 echo "control: the broken print differs from the gold on loops-1"
 mkdir -p control-judge
 vk guestrv_broken.spv "${devices[0]}" spec-1 control-judge > /dev/null
-if python3 guestrv_isa_check.py spec-1/cases.bin control-judge control-judge/isa "$SAIL" "$SPIKE" sail-rv64i.json quiet \
+if python3 guestrv_isa_check.py spec-1/cases.bin control-judge control-judge/isa "$SAIL" "$SPIKE" sail-rv64iv.json quiet \
 	> control-judge/judge.txt; then
 	fail "the judge accepted the broken print"
 fi
@@ -122,7 +122,7 @@ done
 instructions=$(python3 -c "
 import struct
 data = open('bench/state.bin', 'rb').read()
-print(sum(struct.unpack_from('<Q', data, hart * 512 + 34 * 8)[0] for hart in range(len(data) // 512)))")
+print(sum(struct.unpack_from('<Q', data, hart * 1024 + 34 * 8)[0] for hart in range(len(data) // 1024)))")
 echo "speed program: $instructions guest instructions over 4096 harts, 1048576 elements"
 cat speed.txt
 echo "GUESTRV_PROOF_PASS"
