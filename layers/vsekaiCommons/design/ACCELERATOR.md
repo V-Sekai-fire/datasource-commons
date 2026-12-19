@@ -397,3 +397,7 @@ The design is not a measured result.
 - v1 (Draft) — 2026-12-19: GuestRV gains the rest of Zve64x memory as sail-riscv orders it: strided, indexed
   and segment accesses, whole-register and mask loads and stores, and fault-only-first loads. The seventh level,
   `memory-modes`, is 8 of 8 with its planted defect found 8 of 8, and the six earlier levels stay 8 of 8.
+- v1 (Draft) — 2026-12-19: GuestRV gains Zve64x integer multiply, divide and multiply-add (divide by shift and
+  subtract, since MicroC has none). A store that runs past the window's end now writes its bytes below the end
+  before it faults, as sail does; the frontier found that in code earlier seeds had passed. The eighth level,
+  `multiply-divide`, is 8 of 8 with its planted defect found 8 of 8 (iterations 5 and 6).

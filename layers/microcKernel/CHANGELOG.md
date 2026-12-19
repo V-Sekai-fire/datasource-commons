@@ -148,3 +148,96 @@ second opinion.
 - Success, per seed, and the rule: as in iteration 1.
 - Planted defect for `multiply-divide`: `remainder_sign_from_divisor`, vrem giving its remainder the divisor's sign
   instead of the dividend's.
+
+### Amendments before the run (2026-12-19)
+
+- Bring-up ran the judge on `multiply-divide` seeds 1, 2 and 3 (128 harts each): no differences, and the planted
+  defect refused on all three. Spike runs a masked instruction that reads v0 as a vector source, which the spec
+  reserves and sail traps; those harts are judged by sail alone, as on the earlier levels.
+
+### Result (2026-12-19, `FIRST_SEED=25 guestrv_frontier.sh`, 128 harts a seed)
+
+| level | success | regret | planted defect found | counts |
+|---|---|---|---|---|
+| config | 8/8 | 0 | `vl_off_by_one` 8/8 | yes |
+| load-store | 8/8 | 0 | `mask_ignored` 8/8 | yes |
+| arith | 8/8 | 0 | `swapped_subtract` 8/8 | yes |
+| shift | 8/8 | 0 | `shift_right_kinds_swapped` 8/8 | yes |
+| compare | 8/8 | 0 | `unsigned_less_than` 8/8 | yes |
+| reduce | 8/8 | 0 | `reduction_without_scalar` 8/8 | yes |
+| memory-modes | 7/8 | 0.125 | `stride_ignored` 8/8 | yes |
+| multiply-divide | 6/8 | 0.25 | `remainder_sign_from_divisor` 6/8 | no |
+
+- `memory-modes` seed 25 found a real defect, in code earlier iterations passed. A misaligned store that starts in
+  the window and runs past its end: sail splits it into naturally aligned pieces, lowest address first, writes the
+  pieces below the end and then faults; GuestRV checked the whole access first and wrote nothing. One hart of 128
+  (vsse64.v at e8, stride 6, its last element 6 bytes from the end). The same holds for scalar stores, which no
+  seed had caught.
+- `multiply-divide` seeds 28 and 32 (SEW 64) are generator failures: 761 and 824 instructions over 128 harts,
+  below the gold's floor, because a quarter of the generator's multiply draws are vmulh, vmulhu and vmulhsu, which
+  Zve64x leaves out at SEW 64 (102 of the 128 harts stopped on one). The other six seeds ran 3614 to 7310
+  instructions with no differences, and the planted defect was refused on all six.
+- Kept: multiply and divide, and the level. Next (iteration 5): the store fix and a generator that draws the high
+  multiplies rarely at SEW 64.
+
+## Iteration 5 — stores past the window's end, and SEW 64 multiplies (pre-registered 2026-12-19, before the changes)
+
+- A store that starts in the window and runs past its end writes its bytes below the end, then faults, for scalar
+  and vector stores alike (sail's split of a misaligned access, lowest address first). One that starts below the
+  window writes nothing.
+- The `multiply-divide` generator draws vmulh, vmulhu and vmulhsu at SEW 64 one time in 16 of what it otherwise
+  would, so they are still tried and refused.
+- Seeds 33 to 40 for all eight levels. Success, per seed, and the rule: as in iteration 1; the planted defects as in
+  iteration 4.
+
+### Result (2026-12-19, `FIRST_SEED=33 guestrv_frontier.sh`, 128 harts a seed)
+
+| level | success | regret | planted defect found | counts |
+|---|---|---|---|---|
+| config | 8/8 | 0 | `vl_off_by_one` 8/8 | yes |
+| load-store | 8/8 | 0 | `mask_ignored` 8/8 | yes |
+| arith | 8/8 | 0 | `swapped_subtract` 8/8 | yes |
+| shift | 8/8 | 0 | `shift_right_kinds_swapped` 8/8 | yes |
+| compare | 7/8 | 0.125 | `unsigned_less_than` 8/8 | yes |
+| reduce | 8/8 | 0 | `reduction_without_scalar` 8/8 | yes |
+| memory-modes | 8/8 | 0 | `stride_ignored` 8/8 | yes |
+| multiply-divide | 8/8 | 0 | `remainder_sign_from_divisor` 8/8 | yes |
+
+- `multiply-divide` is 8/8 with SEW 64 in two of its seeds, and memory-modes is 8/8 with the store fix.
+- `compare` seed 34 failed on a judge gap, not on GuestRV: sail and GuestRV agree, Spike differs. The hart ran
+  vmsleu.vx v1, v0, x1 at e16m2, a mask destination that overlaps the upper register of its source group, which
+  the spec reserves. Spike traps it; sail's compare checks (`vext_vm_insts.sail`, VXCMPTYPE) do not look at that
+  overlap and run it, and GuestRV follows sail. The generator meant never to draw it, but in the .vx and .vi forms
+  it compared vd with the scalar register or immediate field as if it were vs1.
+- A second reviewer, the local Qwen4-35B-A3B (QEngine, 1M context, the 3090 and the 4090), read GuestRV.lean
+  against the sail source twice. On multiply and divide it made three claims; all three were wrong (one was the
+  planted defect, one miscounted which register a .vv operand reads, one assumed an element write could reach a
+  later element). On loads and stores at the window's edges it found no discrepancy and listed 14 cases it checked,
+  which agree with the store fix.
+
+## Iteration 6 — reserved mask overlaps in the judge (pre-registered 2026-12-19, before the changes)
+
+- The judge: a hart whose Spike run stops with an illegal instruction on a compare (OPIVV, OPIVX or OPIVI funct6
+  0x18 to 0x1f) whose mask destination overlaps a source group past that group's first register, a form the spec
+  reserves and sail runs, is judged by sail alone and counted with the other reserved encodings.
+- The generator: the .vx and .vi compare forms no longer treat their scalar field as a vector source, so they
+  draw the reserved overlap only as often as the .vv form does.
+- Seeds 41 to 48 for all eight levels; success, the rule and the planted defects as in iteration 5.
+
+### Result (2026-12-19, `FIRST_SEED=41 guestrv_frontier.sh`, 128 harts a seed)
+
+| level | success | regret | planted defect found | counts |
+|---|---|---|---|---|
+| config | 8/8 | 0 | `vl_off_by_one` 8/8 | yes |
+| load-store | 8/8 | 0 | `mask_ignored` 8/8 | yes |
+| arith | 7/8 | 0.125 | `swapped_subtract` 8/8 | yes |
+| shift | 8/8 | 0 | `shift_right_kinds_swapped` 8/8 | yes |
+| compare | 8/8 | 0 | `unsigned_less_than` 8/8 | yes |
+| reduce | 8/8 | 0 | `reduction_without_scalar` 8/8 | yes |
+| memory-modes | 8/8 | 0 | `stride_ignored` 8/8 | yes |
+| multiply-divide | 8/8 | 0 | `remainder_sign_from_divisor` 8/8 | yes |
+
+- `arith` seed 46 failed on the next frontier, as reduce seed 14 did in iteration 2: a random 32-bit word drawn as
+  a reserved instruction was vwmaccsu.vx (OPMVX funct6 0x3f), a widening multiply-add Zve64x has. GuestRV refuses
+  it, sail runs it.
+- Kept: the judge's mask-overlap rule and the generator fix. The next frontier is widening and narrowing.

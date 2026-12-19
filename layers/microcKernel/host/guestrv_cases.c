@@ -167,11 +167,11 @@ enum {
 	LEVEL_SHIFT,
 	LEVEL_COMPARE,
 	LEVEL_REDUCE,
-	LEVEL_MEMORY_MODES
+	LEVEL_MEMORY_MODES,
+	LEVEL_MULTIPLY_DIVIDE
 };
-static const char* const levelNames[] = {
-	"config", "load-store", "arith", "shift", "compare", "reduce", "memory-modes"
-};
+static const char* const levelNames[] = { "config",  "load-store", "arith",        "shift",
+	                                      "compare", "reduce",     "memory-modes", "multiply-divide" };
 static int vectorLevel = LEVEL_NONE;
 static uint32_t situationSew, situationLmul;
 
@@ -409,7 +409,8 @@ static uint32_t integerInstruction(uint32_t funct6, int destinationIsMask) {
 	}
 	uint32_t vs1 = funct3 == 0 ? groupRegister(group) : funct3 == 4 ? randomRegister() : below(32);
 	uint32_t vd = destinationIsMask ? (below(2) ? vs2 : below(32)) : groupRegister(group);
-	if (destinationIsMask && vd != vs2 && vd != vs1 && ((vd ^ vs2) & ~(group - 1)) == 0) {
+	/* In the .vx and .vi forms vs1 is a scalar register or an immediate, not a vector source. */
+	if (destinationIsMask && vd != vs2 && (funct3 != 0 || vd != vs1) && ((vd ^ vs2) & ~(group - 1)) == 0) {
 		vd = vs2; /* a mask destination may overlap a source group only at its first register */
 	}
 	if (destinationIsMask && funct3 == 0 && vd != vs1 && vd != vs2 && ((vd ^ vs1) & ~(group - 1)) == 0) {
@@ -462,6 +463,68 @@ static uint32_t reduceInstruction(uint32_t rd) {
 	}
 }
 
+/* An element at the situation's SEW: 0, 1, -1 or the most negative one half the time, since those are the edges of
+ * division and of the high half of a product. */
+static uint64_t edgeElement(void) {
+	uint32_t sew = 8u << situationSew;
+	uint64_t mask = sew == 64 ? ~0ull : (1ull << sew) - 1;
+	static const uint64_t edges[] = { 0, 1, ~0ull, 0 };
+	if (below(2)) {
+		uint32_t pick = below(4);
+		return pick == 3 ? 1ull << (sew - 1) : edges[pick] & mask;
+	}
+	return nextRandom() & mask;
+}
+static uint64_t edgeWord(void) {
+	uint32_t sew = 8u << situationSew;
+	uint64_t word = 0;
+	for (uint32_t shift = 0; shift < 64; shift += sew) {
+		word |= edgeElement() << shift;
+	}
+	return word;
+}
+
+/* A multiply, divide or multiply-add, .vv or .vx; one in 64 is an OPMVV or OPMVX funct6 from 0x28 to 0x2f that Zve64x
+ * lacks. A .vx divisor is set just before one time in 2: 0, 1, -1 or the most
+ * negative element. */
+static uint32_t multiplyInstruction(void) {
+	static const uint32_t functions[] = { 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x29, 0x2b, 0x2d, 0x2f };
+	uint32_t group = situationGroup();
+	uint32_t funct6 = below(64) ? functions[below(12)] : 0x28 + below(8);
+	/* Zve64x has no high multiply at SEW 64; drawn as often as the rest, it would stop most harts early, so there it is
+	 * drawn one time in 16 as often. */
+	while (situationSew == 3 && (funct6 == 0x24 || funct6 == 0x26 || funct6 == 0x27) && below(16) != 0) {
+		funct6 = functions[below(12)];
+	}
+	uint32_t funct3 = below(2) ? 2u : 6u;
+	uint32_t vm = below(3) ? 1u : 0u;
+	uint32_t vd = groupRegister(group);
+	if (!vm && vd == 0 && below(8)) {
+		vd = group;
+	}
+	uint32_t vs1 = funct3 == 2 ? groupRegister(group) : randomRegister();
+	uint32_t instruction = encodeVector(funct6, vm, groupRegister(group), vs1, funct3, vd);
+	if (funct3 == 6 && vs1 != 0 && below(2)) {
+		uint32_t sew = 8u << situationSew;
+		switch (below(4)) {
+		case 0:
+			queue(instruction);
+			return encodeI(0, 0, 0, vs1, 0x13);
+		case 1:
+			queue(instruction);
+			return encodeI(1, 0, 0, vs1, 0x13);
+		case 2:
+			queue(instruction);
+			return encodeI(-1, 0, 0, vs1, 0x13);
+		default:
+			queue(encodeI((int32_t)(sew - 1), vs1, 1, vs1, 0x13)); /* slli */
+			queue(instruction);
+			return encodeI(1, 0, 0, vs1, 0x13);
+		}
+	}
+	return instruction;
+}
+
 static uint32_t vectorInstruction(uint32_t rd) {
 	if (below(10) == 0) {
 		return situationConfigure(below(4) ? rd : 0);
@@ -481,6 +544,8 @@ static uint32_t vectorInstruction(uint32_t rd) {
 		return compareInstruction();
 	case LEVEL_MEMORY_MODES:
 		return memoryModesInstruction();
+	case LEVEL_MULTIPLY_DIVIDE:
+		return multiplyInstruction();
 	default:
 		return reduceInstruction(rd);
 	}
@@ -622,6 +687,11 @@ int main(int argc, char** argv) {
 		record[GUESTRV_VXSAT] = below(2);
 		for (uint32_t word = 0; word < 64; word++) {
 			record[GUESTRV_VECTOR_OFFSET + word] = below(2) ? nextRandom() : interestingValue();
+		}
+		if (vectorLevel == LEVEL_MULTIPLY_DIVIDE) {
+			for (uint32_t word = 0; word < 64; word++) {
+				record[GUESTRV_VECTOR_OFFSET + word] = edgeWord();
+			}
 		}
 		if (vectorLevel == LEVEL_MEMORY_MODES) {
 			for (uint32_t word = 32; word < 64; word++) {

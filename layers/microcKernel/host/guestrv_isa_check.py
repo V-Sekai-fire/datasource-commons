@@ -16,7 +16,8 @@
 # Spike stops that way is judged by sail alone and counted. So is a hart where GuestRV, with sail, refuses a vector
 # instruction the spec reserves that Spike executes (a masked instruction reading v0 as a vector source: one register
 # at two EEWs), and one Spike refuses where sail runs it: a segment whose registers pass v31, which sail wraps to v0,
-# or an indexed segment load whose later fields overlap the index group, which sail checks only for the first field.
+# or an indexed segment load whose later fields overlap the index group, which sail checks only for the first field;
+# or a compare whose mask destination overlaps a source group past its first register, which sail does not check.
 # Prints ISA_PASS or ISA_FAIL.
 import os
 import struct
@@ -24,6 +25,32 @@ import subprocess
 import sys
 
 cases, goldDirectory, work, sail, spike, sailConfig = sys.argv[1:7]
+
+
+def reservedMaskOverlap(got, memWords, guestBase):
+    """Spike's illegal-instruction trap is at a compare whose mask destination overlaps a source group past its first
+    register, under Spike's vtype: the spec reserves that and sail runs it."""
+    mepc = got[memWords + 64] | got[memWords + 65] << 32
+    if got[memWords + 66] != 2 or not 0 <= mepc - guestBase < memWords * 4:
+        return False
+    instruction = got[(mepc - guestBase) // 4]
+    funct3, funct6 = (instruction >> 12) & 7, instruction >> 26
+    if (
+        instruction & 0x7F != 0x57
+        or funct3 not in (0, 3, 4)
+        or not 0x18 <= funct6 <= 0x1F
+    ):
+        return False
+    vlmul = got[memWords + 70] & 7
+    registers = 1 << vlmul if vlmul < 4 else 1
+    destination = (instruction >> 7) & 31
+    sources = [(instruction >> 20) & 31] + (
+        [(instruction >> 15) & 31] if funct3 == 0 else []
+    )
+    return any(
+        source < destination < source + registers and source % registers == 0
+        for source in sources
+    )
 
 
 def reservedSegment(got, memWords, guestBase):
@@ -271,7 +298,10 @@ for hart in range(harts):
             name == "spike"
             and got != expected
             and len(got) == len(expected)
-            and reservedSegment(got, memWords, record[36])
+            and (
+                reservedSegment(got, memWords, record[36])
+                or reservedMaskOverlap(got, memWords, record[36])
+            )
         ):
             spikeReserved += 1
             continue

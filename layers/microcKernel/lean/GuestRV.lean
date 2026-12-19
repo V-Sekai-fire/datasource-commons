@@ -129,6 +129,16 @@ def inArena (address : MicroCExpr) (width : Nat) : MicroCExpr :=
   both (negate (less address (var "guestBase")))
     (less (plus (minus address (var "guestBase")) (literal width)) (plus (var "memBytes") (literal 1)))
 
+/-- A store that starts in the window and runs past its end writes the bytes below the end before it faults. sail
+splits a misaligned access into naturally aligned pieces, lowest address first, and checks each piece alone; the
+window's end is 8-byte aligned, so every piece below it is written. One that starts below the window faults on its
+first piece and writes nothing. -/
+def storeBelowEnd (address : MicroCExpr) (width : Nat) : MicroCStmt :=
+  whenTrue (both (negate (less address (var "guestBase"))) (less (minus address (var "guestBase")) (var "memBytes")))
+    (seqs ([assign "offset" (minus address (var "guestBase"))] ++ (List.range width).map fun n =>
+      whenTrue (less (offsetPlus n) (var "memBytes"))
+        (storeByte (offsetPlus n) (if n == 0 then var "b" else shiftRight (var "b") (literal (8 * n))))))
+
 /-- A trap: the instruction does not retire, and `cause` is its mcause as a user-mode hart would raise it. ECALL
 stops with status 1, for the host to serve; every other trap stops with status 2. -/
 def trap (cause : Nat) : MicroCStmt :=
@@ -172,7 +182,9 @@ def loadInstruction : MicroCStmt :=
 
 def storeInstruction : MicroCStmt :=
   let address := plus a (var "immS")
-  let arm (width : Nat) := memoryAccess address width storeAccessFault (storeValue width)
+  let arm (width : Nat) := .ite (inArena address width)
+    (seqs [assign "offset" (minus address (var "guestBase")), storeValue width])
+    (seqs [storeBelowEnd address width, trap storeAccessFault])
   switchOn (var "f3") [(0, arm 1), (1, arm 2), (2, arm 4), (3, arm 8)] illegal
 
 def branchInstruction : MicroCStmt :=
@@ -249,6 +261,7 @@ inductive Defect where
   | unsignedLessThan
   | reductionWithoutScalar
   | strideIgnored
+  | remainderSignFromDivisor
   deriving BEq, Repr, Inhabited
 
 def Defect.name : Defect → String
@@ -260,10 +273,11 @@ def Defect.name : Defect → String
   | .unsignedLessThan => "unsigned_less_than"
   | .reductionWithoutScalar => "reduction_without_scalar"
   | .strideIgnored => "stride_ignored"
+  | .remainderSignFromDivisor => "remainder_sign_from_divisor"
 
 def allDefects : List Defect :=
   [.vlOffByOne, .maskIgnored, .swappedSubtract, .shiftRightKindsSwapped, .unsignedLessThan, .reductionWithoutScalar,
-    .strideIgnored]
+    .strideIgnored, .remainderSignFromDivisor]
 
 def vectorRegisterBytes : Nat := 16
 
@@ -484,6 +498,83 @@ def scalarToVector : MicroCStmt :=
     (whenTrue (less (literal 0) (var "vl")) (writeElement (var "rd") (literal 0) sew a))
     illegal
 
+/-- `quotient` and `remainder` of `dividend` by `divisor`, both below 2^SEW, by shift and subtract over SEW bits.
+A zero divisor leaves a quotient of all ones and the dividend as remainder, which is what the spec asks of vdivu
+and vremu. `carry` is the bit shifted out of `remainder`, set only when the divisor is above 2^63. -/
+def unsignedDivide : MicroCStmt := seqs [
+  assign "quotient" (literal 0), assign "remainder" (literal 0), assign "bitIndex" sew,
+  .while_ (less (literal 0) (var "bitIndex")) (seqs [
+    assign "bitIndex" (minus (var "bitIndex") (literal 1)),
+    assign "carry" (shiftRight (var "remainder") (literal 63)),
+    assign "remainder" (bitOr (shiftLeft (var "remainder") (literal 1))
+      (bitAnd (shiftRight (var "dividend") (var "bitIndex")) (literal 1))),
+    whenTrue (either (isOne (var "carry")) (negate (less (var "remainder") (var "divisor")))) (seqs [
+      assign "remainder" (minus (var "remainder") (var "divisor")),
+      assign "quotient" (bitOr (var "quotient") (shiftLeft (literal 1) (var "bitIndex")))])])]
+
+/-- Signed division on magnitudes, then signs: the quotient's from both operands, the remainder's from the
+dividend. The most negative element over -1 needs no case of its own: its magnitude 2^(SEW-1) divides to itself,
+which negated is the dividend, with remainder 0. -/
+def signedDivide (defect : Defect) : MicroCStmt :=
+  let negativeOf (e : MicroCExpr) := shiftRight e (minus sew (literal 1))
+  let magnitudeInto (name : String) (e : MicroCExpr) (negative : String) :=
+    .ite (isOne (var negative)) (assign name (bitAnd (minus (literal 0) e) (widthMask sew))) (assign name e)
+  seqs [
+    assign "negativeDividend" (negativeOf (var "left")),
+    assign "negativeDivisor" (negativeOf (var "right")),
+    magnitudeInto "dividend" (var "left") "negativeDividend",
+    magnitudeInto "divisor" (var "right") "negativeDivisor",
+    unsignedDivide,
+    whenTrue (negate (equal (var "negativeDividend") (var "negativeDivisor")))
+      (assign "quotient" (minus (literal 0) (var "quotient"))),
+    whenTrue (isOne (var (if defect == .remainderSignFromDivisor then "negativeDivisor" else "negativeDividend")))
+      (assign "remainder" (minus (literal 0) (var "remainder")))]
+
+/-- OPMVV and OPMVX funct6 0x20 and up that Zve64x has: multiply, multiply high, divide, remainder and multiply-add,
+as .vv (`right` is vs1[i]) and .vx (`right` is x[rs1] cut to SEW). Zve64x leaves out the high multiplies at SEW 64,
+so the high half of a product always fits in 64 bits. -/
+def multiplyVector (defect : Defect) : MicroCStmt :=
+  let left := var "left"
+  let right := var "right"
+  let old := var "old"
+  let highHalf (product : MicroCExpr) := writeDestination (shiftRightArithmetic product sew)
+  let divideThen (pick : MicroCStmt) := seqs [
+    assign "dividend" left, assign "divisor" right, unsignedDivide, pick]
+  let signedDivideThen (pick : MicroCStmt) :=
+    .ite (isZero right) (seqs [assign "quotient" (literal allOnes), assign "remainder" left, pick])
+      (seqs [signedDivide defect, pick])
+  let arms : List (Nat × MicroCStmt) := [
+    (0x20, divideThen (writeDestination (var "quotient"))),
+    (0x21, signedDivideThen (writeDestination (var "quotient"))),
+    (0x22, divideThen (writeDestination (var "remainder"))),
+    (0x23, signedDivideThen (writeDestination (var "remainder"))),
+    (0x24, writeDestination (shiftRight (times left right) sew)),
+    (0x25, writeDestination (times left right)),
+    (0x26, highHalf (times signedLeft right)),
+    (0x27, highHalf (times signedLeft signedRight)),
+    (0x29, writeDestination (plus (times right old) left)),
+    (0x2b, writeDestination (minus left (times right old))),
+    (0x2d, writeDestination (plus (times right left) old)),
+    (0x2f, writeDestination (minus old (times right left)))]
+  let body := seqs [
+    .ite (equal (var "f3") (literal 2)) (assign "right" (readElement (var "rs1") i sew))
+      (assign "right" (bitAnd a (widthMask sew))),
+    assign "old" (readElement (var "rd") i sew),
+    switchOn (var "funct6") arms .skip]
+  let loop := seqs [assign "i" (literal 0),
+    .while_ (less i (var "vl")) (seqs [
+      whenTrue (isOne (bitOr (var "vm") (maskBit i)))
+        (seqs [assign "left" (readElement (var "rs2") i sew), body]),
+      assign "i" (plus i (literal 1))])]
+  let known := arms.foldl (fun acc (funct6, _) => either acc (equal (var "funct6") (literal funct6))) (.litBool false)
+  let highAtSew64 := both (equal sew (literal 64))
+    (either (equal (var "funct6") (literal 0x24)) (either (equal (var "funct6") (literal 0x26))
+      (equal (var "funct6") (literal 0x27))))
+  let groupsAligned := both (aligned (var "rs2") "groupRegisters") (both (aligned (var "rd") "groupRegisters")
+    (either (negate (equal (var "f3") (literal 2))) (aligned (var "rs1") "groupRegisters")))
+  .ite (either (either (negate known) highAtSew64)
+      (either (negate groupsAligned) (both (isZero (var "vm")) (isZero (var "rd"))))) illegal loop
+
 /-- A masked instruction that also reads v0 as a vector source reads one register at two EEWs (the mask's is 1),
 which the spec reserves; sail traps it. -/
 def maskReadAsSource : MicroCExpr :=
@@ -497,7 +588,8 @@ def operateVector (defect : Defect) : MicroCStmt :=
     (seqs [vectorSetup,
       .ite (either (either (isOne (var "vill")) (negate (isZero (var "vstart")))) maskReadAsSource) illegal
         (switchOn (var "f3") [(0, integerVector defect), (3, integerVector defect), (4, integerVector defect),
-          (2, maskedVector defect), (6, scalarToVector)] illegal)])
+          (2, .ite (less (var "funct6") (literal 0x20)) (maskedVector defect) (multiplyVector defect)),
+          (6, .ite (less (var "funct6") (literal 0x20)) scalarToVector (multiplyVector defect))] illegal)])
 
 /-- Zve64x loads and stores as sail-riscv 0.12 decodes, checks and orders them. `kind` is 0 unit-stride, 1 whole
 register, 2 mask, 3 fault-only-first, 4 strided, 5 indexed, 9 reserved. Every kind runs one loop over elements and,
@@ -576,7 +668,7 @@ def vectorMemory (defect : Defect) (isStore : Bool) : MicroCStmt :=
       (seqs [assign "offset" (minus (var "address") (var "guestBase")),
         if isStore then storeValue bytes
         else seqs [loadValue bytes, writeElement (var "fieldRegister") i width (var "value")]])
-      (assign "faulted" (literal 1))
+      (seqs [if isStore then storeBelowEnd (var "address") bytes else .skip, assign "faulted" (literal 1)])
   let snapshotMask := bitAnd (shiftRight (.arrayAccess (var "scratch") (plus (literal 16) (bitAnd (shiftRight i (literal 6))
     (literal 1)))) (bitAnd i (literal 63))) (literal 1)
   let active := if defect == .maskIgnored then literal 1
