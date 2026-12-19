@@ -595,6 +595,12 @@
       netphysToolTargets = [
         "lease_differential"
         "rebac_differential"
+        # rebac_property is the property-based generalization of rebac_differential (witness-cpp over
+        # generated inputs); the two plant_* targets build the clock-guard mutants, run in CI as expected
+        # failures (the witness-cpp planted-build discipline) -- never on the green proof path.
+        "rebac_property"
+        "rebac_property_plant_noguard"
+        "rebac_property_plant_blind"
         "merge_differential"
         "route_differential"
         "proximity_differential"
@@ -616,6 +622,10 @@
       ];
       netphysToolsDrv = fdbTree.overrideAttrs (old: {
         pname = "foundationdb-vsekai-netphys-tools";
+        # The rebac_property planted mutants (rebac_property_plant_*) are gated OFF by default so an
+        # ordinary `ninja fdbserver` configure never runs their FATAL_ERROR pattern check; this is the
+        # one build that exercises them, so turn the gate on here.
+        cmakeFlags = old.cmakeFlags ++ [ "-DNETPHYS_PLANT_REBAC=ON" ];
         ninjaFlags = netphysToolTargets;
         installPhase = ''
           runHook preInstall

@@ -3,6 +3,58 @@
 The frontier-learning record of iterative work on this fork: what was tried, whether the pre-registered
 gate held, what was kept, and what was not measured.
 
+## 2026-12-18 — rebacApply rejects out-of-range actions; a property test and planted mutants
+
+### What was tried
+
+Two reviews of the landed-1021 fix below. An adversarial read of the shipped change found a reachable hole:
+`rebacApply` dispatched every action that is not GRAB/TAKE/STATE down the `else` → RELEASE branch, but
+`detail::rebacLanded` returns `false` for any code outside `{0..3}`. So an out-of-range action committed down
+the RELEASE path yet could never resolve its own landed 1021 — re-opening the exact double-apply this function
+exists to prevent — and even with no fault it diverged the authority rows from netphysd's sim-side switch. It is
+reachable from untrusted input: `netphysd_main.cpp:1895` decodes the action from a raw datagram byte and
+intercepts only `== 4`, and `NetphysServer.cpp:477` discards `decodeRequest`'s range-check bool. The fix rejects
+`action ∉ {GRAB..RELEASE}` with `OUT_DENIED` before any read or write — no new mode, and the `else` branch is now
+exactly RELEASE, so the dispatch and `rebacLanded` agree.
+
+Separately, the enumerated `rebac_differential` rows were generalized into a **property test** (the owner prefers
+property testing): `fdbserver/netphys/tools/rebac_property.cpp` drives the real `rebacApply` over `MemTxn` on the
+whole pre-state × action × player × commit-fault matrix drawn from the vendored (header-only) contract-witness-cpp
+ladder, and checks each draw against a model written from the authority spec: full-model equality (outcome + rows
++ fault-consumption), clock-bumped-at-most-once, refusal-writes-nothing, and fault-independence of the committed
+state, plus falsifiability lanes. The action draw spans `0..4`, so the out-of-range reject is a generated case.
+
+### Pre-registered success (defined before the run)
+
+`rebac_differential` row 11: an out-of-range action with a landed-1021 fault armed returns `OUT_DENIED`, writes
+nothing, and the fault never fires. `rebac_property`: all properties hold and every falsifiability lane is found.
+Two planted mutants of the 1021 resolve (drop the clock guard; disable the resolve) build only under
+`-DNETPHYS_PLANT_REBAC=ON` (the FATAL_ERROR pattern-match is gated off an ordinary `ninja fdbserver` configure)
+and **must fail** on a property, not a crash — asserted in `netphys.yml`.
+
+### Result (kept)
+
+All eleven `rebac_differential` rows pass and the planted control fires (exit 0). `rebac_property` passes 9/9
+(doctest SUCCESS). Both mutants exit non-zero on a property failure. The vendored witness/doctest headers are
+excluded from clang-format by a per-directory `.clang-format` (`DisableFormat: true`) under the netphys hidamaPath
+and from clang-tidy in `tidy.yml`, so **the three library drvPaths stay byte-identical to origin/main** (Cachix
+warm); verified. The earlier `.gitignore` path edit that had leaked into the library source is reverted, with the
+real `/.lake/` rule moved to a nested `.gitignore` under `layers/` (excluded from the library fileset).
+
+### Not measured / follow-ups (ranked, from the audit; out of scope here)
+
+- **`NetphysHold.h::releaseLapsedHold` is a *live* RELEASE-style false report.** On a landed 1021 (prod seam) the
+  caller re-invokes it next tick, re-reads the cleared hold and takes its `OUT_DENIED` branch, which — unlike the
+  committed branch — never updates `island.authority[gid-1]`; `cubeFrame` then broadcasts the lapsed player still
+  owning the cube at a stale clock until the next `rebacApply` overwrites it. Needs the same landed-resolve.
+- **`NetphysLease.h::leaseTransfer` false-negative → stranded island.** A landed-1021 replay re-reads the new
+  owner and returns `false`; the caller `continue`s and never brings the island up, so it is stranded until the
+  lease TTL expires. `leaseClaim` has a mitigated epoch double-bump on the same path.
+- **The host-stall "maybe-landed" hole** (`runToCompletion` abandoning a ≥5 s-stalled commit) is reachable with no
+  1031 at all and cannot be fixed inside a coroutine — the caller must re-verify. See the note below.
+- **Multi-fault retry sequences** (two successive 1021s; 1007 then 1021) have no gate; hand-traced correct under
+  single-writer. **STATE's tag-2 stand-in value** is asserted by no gate (consistency only).
+
 ## 2026-12-18 — rebacApply resolves a landed commit (idempotent replay)
 
 ### What was tried
@@ -50,8 +102,9 @@ unchanged; `clang-format-19` clean.
   be credited to this request on the clock alone. Only RELEASE is discriminated by its hold row (precondition
   `holds == player` is disjoint from its post-state holds-absent); a GRAB re-grab by the holder is not. The
   `rebac_differential` rows are all single-writer; concurrency is unmeasured.
-- **`NetphysHold.h::releaseLapsedHold` has the same single-shot `OUT_ERR` shape** rebacApply had, and would
-  need the same idempotent resolve if converted. Left as-is (out of scope); today it cannot throw a transient.
+- **`NetphysHold.h::releaseLapsedHold` has the same single-shot `OUT_ERR` shape** rebacApply had. A later audit
+  showed this is not benign but a *live* RELEASE-style false report (see the follow-ups in the section above);
+  it needs the same idempotent resolve. Out of scope for this iteration.
 - **The bug was live in simulation, and `NetphysServer` could not see it (grader flaw).** Seed 303 injects
   `commit_unknown_result` (~13 such events in the trace), and the `NetphysServer` `Unseed` shifted 13323 → 59452 when the
   fix took the resolve path instead of re-applying — i.e. a landed-1021 double-bump ran at 303 on the pre-fix
@@ -68,10 +121,13 @@ unchanged; `clang-format-19` clean.
   state" — strictly a *landed* test only for RELEASE; for GRAB/TAKE/STATE a never-landed commit can read as
   landed, which `rebac_differential` rows 8-9 and the clock guard (`clock == committedClock`) cover (a commit
   that did not land did not advance the clock).
-- **A landed 1031 still reopens the hole one level up.** 1031 is not retried here, so a *landed* timed-out
-  commit propagates to `OUT_ERR` at netphysd; if the client retries the request, a fresh `rebacApply` re-opens
-  the same false-DENY/double-bump at the request level. The lease avoids this with a `p_resend` resolve on the
-  next tick, so "matching the lease" is only partly true. Pre-existing shape, not a regression; unmeasured.
+- **The "maybe-landed, caller moved on" hole still exists one level up — via a host stall, not 1031.** An
+  earlier draft of this note blamed a landed 1031; that was wrong. netphysd sets no `FDB_TR_OPTION_TIMEOUT`,
+  so FDB code 1031 is never produced over the prod seam and the 1031 branches here are dead. The real path is
+  `runToCompletion` (`NetphysDrive.h:74,88`): it abandons an in-flight commit coroutine after a ~5 s
+  `epoll_wait` stall (or when the promise holds no value) and returns the caller's default **while the commit
+  may still land**. No in-function retry runs on that path, so it cannot be fixed inside `rebacApply`; the
+  caller must re-verify after a give-up. Pre-existing shape, not a regression; unmeasured.
 
 ## 2026-12-18 — rebacApply retries transients (fewer modes, no OUT_ERR)
 

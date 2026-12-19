@@ -166,6 +166,22 @@ jobs:
       - name: rebac_differential
         run: result-tools/bin/rebac_differential
 
+      - name: rebac_property
+        run: result-tools/bin/rebac_property
+
+      # The witness-cpp planted-build discipline: each mutant of rebacApply's 1021 resolve MUST be caught
+      # by a property, so each planted binary MUST exit non-zero. A bare run would turn their failure green;
+      # invert it, and fail the step if a mutant slips through undetected.
+      - name: rebac_property planted mutants are caught
+        run: |
+          for mutant in rebac_property_plant_noguard rebac_property_plant_blind; do
+            if result-tools/bin/$mutant; then
+              echo "::error::$mutant passed -- a rebacApply mutant went undetected by the properties"
+              exit 1
+            fi
+            echo "$mutant was caught (exited non-zero), as a planted build must"
+          done
+
       - name: merge_differential
         run: result-tools/bin/merge_differential
 

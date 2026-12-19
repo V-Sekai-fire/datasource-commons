@@ -125,6 +125,12 @@ jobs:
               tools/* ) continue ;;
               engine/* ) continue ;;
 
+              # Vendored witness-cpp + its bundled doctest (header-only), kept as upstream snapshots.
+              fdbserver/netphys/tools/third_party/* ) continue ;;
+              # rebac_property.cpp is a doctest TU: DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN expands the test
+              # registry and main() in-file, which is not clean as a standalone clang-tidy translation unit.
+              fdbserver/netphys/tools/rebac_property.cpp ) continue ;;
+
               # internal implementation header
               flow/include/flow/Coroutines.h     ) continue ;;
               flow/include/flow/CoroutinesImpl.h ) continue ;;
