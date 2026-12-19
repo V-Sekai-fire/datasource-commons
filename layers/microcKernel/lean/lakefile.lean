@@ -12,5 +12,10 @@ require TrustLean from git
 @[default_target]
 lean_lib «MicroCKernel» where
 
+lean_lib «GuestRV» where
+
 lean_exe «microc_kernel_emit» where
   root := `Emit
+
+lean_exe «guestrv_emit» where
+  root := `GuestRVEmit
