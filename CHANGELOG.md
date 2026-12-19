@@ -3,6 +3,63 @@
 The frontier-learning record of iterative work on this fork: what was tried, whether the pre-registered
 gate held, what was kept, and what was not measured.
 
+## 2026-12-18 — rebacApply resolves a landed commit (idempotent replay)
+
+### What was tried
+
+The retry loop added in the iteration below was **not idempotent**. `onError` retries `commit_unknown_result`
+(1021), and that commit may already have landed. The blind replay then re-applied the write: a landed RELEASE
+re-read the now-empty hold and returned **OUT_DENIED** (a committed release reported as failed — worse than the
+`OUT_ERR` it replaced), and a landed GRAB/STATE double-bumped the clock to c+2. Review (the advisor) caught
+this; the CHANGELOG line below claiming "the transient code no longer matters" was wrong precisely when that
+code was 1021.
+
+The fix mirrors the lease's `leaseCommitTick`: track `unknownResult` (set on 1021 only — 1021 is commit-only,
+so `committedClock` is always set when we resolve) and on replay resolve a landed commit instead of
+re-applying. The lease proves the landed commit is *ours* with its epoch fence; `rebacApply` has no fence, so
+it recognises a landed commit when the clock reached our target (`committedClock == prevClock + 1`) **and** the
+rows already match this action's post-state (`detail::rebacLanded`: GRAB holds and controls the player, TAKE
+controls, STATE keeps control, RELEASE cleared both). When both hold it returns `OUT_COMMITTED` without
+re-writing — no double-bump, no false DENY. 1031 (`timed_out`) is *not* in the set: no seam's `onError` retries
+it (`MemTxn` throws it; the prod and Flow seams delegate to FDB's `on_error`, which does not retry it), so a
+timed-out commit propagates rather than replaying here — matching the lease, which also makes 1031 terminal.
+
+### Pre-registered success (defined before the run)
+
+A new deterministic tool `fdbserver/netphys/tools/rebac_differential.cpp` drives the real `rebacApply` over
+`MemTxn` with a `MemFaults`-armed **landed** 1021 on GRAB, RELEASE and STATE, plus a not-landed 1007 and a
+1020. Success: GRAB/STATE landed-1021 commit with the clock at exactly c+1 (not c+2); RELEASE landed-1021
+returns COMMITTED (not DENIED); 1007 replays once to COMMITTED; 1020 is CONFLICT; and a planted control
+(asserting the wrong clock c+2) must fail in the same run. The tool exits non-zero on any miss and is wired
+into CI (`netphys.yml`).
+
+### Result (kept)
+
+Fail-first confirmed on the pre-fix code: rows GRAB/STATE returned clock c+2 and RELEASE returned OUT_DENIED
+(tool exit 1). With the fix all rows pass (clock c+1, RELEASE COMMITTED) and the planted control still fires
+(exit 0). `NetphysServer` 101/202/303 stay green (`OutcomesOk == 1`, bit-identical same-seed `Unseed`); the
+`lease_`/`route_`/`ghost_differential` tools and the IslandAuthority gate are unchanged; library drvPaths
+unchanged; `clang-format-19` clean.
+
+### Not measured / open
+
+- **One writer per cube is assumed, not enforced, and no row measures concurrency.** The resolve is correct
+  with one writer per cube (the island authority serialises rebacApply for a zone). Under genuine concurrency
+  the resolve is NOT fully discriminating: for STATE and TAKE, `rebacLanded` (`controller == player`) equals
+  the action's own precondition, so a *different* writer's clock bump that leaves `controller == player` would
+  be credited to this request on the clock alone. GRAB and RELEASE are discriminated by the hold rows. The
+  `rebac_differential` rows are all single-writer; concurrency is unmeasured.
+- **`NetphysHold.h::releaseLapsedHold` has the same single-shot `OUT_ERR` shape** rebacApply had, and would
+  need the same idempotent resolve if converted. Left as-is (out of scope); today it cannot throw a transient.
+- **The bug was live in simulation, and `NetphysServer` could not see it (grader flaw).** Seed 303 injects
+  `commit_unknown_result` (~38 BUGGIFY hits), and the `NetphysServer` `Unseed` shifted 13323 → 59452 when the
+  fix took the resolve path instead of re-applying — i.e. a landed-1021 double-bump ran at 303 on the pre-fix
+  code. `NetphysServer` still reported `OutcomesOk == 1` because its outcome check reads the Outcome, not the
+  clock, so it never saw the double-bump. The `rebac_differential` clock assertions are what catch it. Both
+  101/303 now run twice with bit-identical `Unseed` (51597, 59452).
+- **MicroC proof of `rebacLanded`.** The predicate is specified and (optionally) proved in Lean/Trust-Lean
+  MicroC; see that file if present. The C++ here mirrors the spec.
+
 ## 2026-12-18 — rebacApply retries transients (fewer modes, no OUT_ERR)
 
 ### What was tried
@@ -31,13 +88,12 @@ All green. `NetphysServer` 101/202/303: exit 0, `OutcomesOk == 1`, `FeedSeen == 
 
 ### Not measured / open
 
-- **No dedicated deterministic retry unit.** The retry is proven by `NetphysServer`'s before/after under churn,
-  not by a `MemFaults`-armed unit that forces a transient commit fault in isolation. A `MemTxn` rebac-retry
-  differential (with a planted control) would make it seed-independent; not added here.
+- **Deterministic retry unit** followed in the iteration above (`rebac_differential`, `MemFaults`-armed); the
+  retry here was first proven only by `NetphysServer`'s before/after under churn.
 - **conflict_probe not re-run.** It needs a live FDB cluster (CI-harness tool), so it was not run bare; the
   1020 terminal path it proves is untouched by this change.
-- **The transient code was not pinned by number.** It no longer matters: every non-1020/1101 code now routes
-  through `onError`, so naming the specific one is unnecessary.
+- **The transient code was not pinned by number** (and this bit back: see the idempotent-replay iteration
+  above — a blind replay of a landed 1021/1031 is itself a bug, now fixed and gated).
 
 ## 2026-12-18 — IslandAuthority as a recruited role (Level 1), and the Seam-A error-type fix it forced
 

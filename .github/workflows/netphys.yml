@@ -163,6 +163,9 @@ jobs:
       - name: lease_differential
         run: result-tools/bin/lease_differential
 
+      - name: rebac_differential
+        run: result-tools/bin/rebac_differential
+
       - name: merge_differential
         run: result-tools/bin/merge_differential
 

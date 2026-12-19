@@ -100,6 +100,17 @@ add_executable(lease_differential tools/lease_differential.cpp)
 target_include_directories(lease_differential PRIVATE ${CMAKE_SOURCE_DIR})
 set_target_properties(lease_differential PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
+# ---- rebac_differential: the rebacApply commit-retry idempotency gate (a test driver, NOT deployed) ----
+# Runs the REAL netphys::rebacApply (NetphysCore.h) over the in-memory Txn and asserts that a commit which
+# LANDED its writes but reported commit_unknown_result (1021) replays idempotently: a GRAB/STATE must not
+# double-bump the clock and a RELEASE must not report OUT_DENIED on the replay that re-reads its own cleared
+# hold. It links libnetphys because NetphysCore.h names fz (the same reason resident_proof does), unlike the
+# lease gate's header-only deps. Built explicitly, never in `all`.
+add_executable(rebac_differential tools/rebac_differential.cpp)
+target_include_directories(rebac_differential PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(rebac_differential PRIVATE netphys)
+set_target_properties(rebac_differential PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
 # ---- merge_differential / throw_across_proof: the Stage D merge/split checks (test drivers) ----------
 # merge_differential checks the C++ merge determinism against IslandLease.lean's merge_bit_identical
 # (#74). throw_across_proof drives NetphysMerge.h's 12-tick swept-AABB and shows a thrown body triggers

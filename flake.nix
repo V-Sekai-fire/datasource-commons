@@ -594,6 +594,7 @@
       # the determinism proofs). No FDB, no network; built with netphysd's cmake flags; CI runs each per PR.
       netphysToolTargets = [
         "lease_differential"
+        "rebac_differential"
         "merge_differential"
         "route_differential"
         "proximity_differential"

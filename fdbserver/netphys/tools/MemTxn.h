@@ -2,8 +2,9 @@
  * over: seam A's NetphysTxn concept with no FDB and no flow. One store and one serial history, so a commit
  * applies at once, as in the Lean's serialized fold.
  *
- * A test can arm commit faults that reproduce what the FDB client reports: a conflict (1020), a
- * commit_unknown_result (1021) after the writes applied or not, and a transaction timeout (1031). A commit
+ * A test can arm commit faults that reproduce what the FDB client reports: a conflict (1020), a stale read
+ * version (1007), a commit_unknown_result (1021) after the writes applied or not, and a transaction timeout
+ * (1031). A commit
  * that timed out may still land later, so its writes stay in flight until the test lands or loses them. A
  * late landing is serializable: it applies only if every key the attempt read still holds what it read.
  * onError retries what the FDB client retries and fails on a timeout, as fdb_transaction_on_error does.
@@ -67,6 +68,7 @@ T valueOr(Sync<T>&& p_task, T p_onFailure) {
 // What a commit does instead of applying at once.
 enum class CommitFault {
 	CONFLICT, // 1020, nothing applied
+	TRANSACTION_TOO_OLD, // 1007, nothing applied: a transient the retry loop replays from a fresh read version
 	UNKNOWN_APPLIED, // 1021 after the writes applied
 	UNKNOWN_LOST, // 1021, nothing applied
 	TIMEOUT_IN_FLIGHT, // 1031, nothing applied yet: the commit stays in flight and may land later
@@ -176,6 +178,8 @@ struct MemTxn {
 		switch (*fault) {
 		case CommitFault::CONFLICT:
 			throw netphys::TxnError{ netphys::TXN_NOT_COMMITTED };
+		case CommitFault::TRANSACTION_TOO_OLD:
+			throw netphys::TxnError{ netphys::TXN_TRANSACTION_TOO_OLD };
 		case CommitFault::UNKNOWN_APPLIED:
 			applyWrites(*store, writes);
 			throw netphys::TxnError{ netphys::TXN_COMMIT_UNKNOWN_RESULT };
