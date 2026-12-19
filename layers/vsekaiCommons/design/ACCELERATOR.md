@@ -1,272 +1,327 @@
-# Accelerators: StableHLO on the CPU and the GPU (v1)
+# Accelerators: GuestRV with SIMT on the CPU and the GPU (v1)
 
 **Status:** Draft · **Contributors:** K. S. Ernest (iFire) Lee; V-Sekai
 
-The cluster runs StableHLO modules as a role the cluster controller recruits, on a CPU or a GPU. Jobs, modules,
-tensors and results are FoundationDB keys, so a job is enqueued in a transaction and its result is read in one.
-The role has two variants, `cpu` and `gpu`, built from the same kernel source, and a deterministic job gets the
-same bytes from either. The role obeys the same determinism gate as everything else in this fork: bit-identical
-replay under the simulator ([CORE.md](CORE.md)). None of it is built yet. Each part it reuses is named with the
-repository and file it lives in, and the role's code is planned for `fdbserver/accelerator/`.
+GuestRV stays the one computational IR ([CORE.md](CORE.md)), and it learns to run on every processor in the
+machine. Its interpreter is written once, in Lean, and emitted through LeanSlang to Slang, then to C++ for the
+CPU and to SPIR-V for the GPU. The RISC-V machine gains a SIMT extension, so one guest program can occupy a GPU
+warp or a row of AVX2 lanes instead of a single hart. A guest run is cut at its ECALLs into Flow jobs, which
+are pure functions of their inputs, and a scheduler sends each job to the device that serves it best.
+Latency-bound work goes to the CPU, because a CPU job starts in microseconds, and throughput-bound work goes to
+the GPUs, because a GPU dispatch is slow to start and fast once running. StableHLO becomes one more front-end
+that lowers to this IR. None of it is built yet.
 
-The role stays out of the transaction path. No accelerator work runs in a commit proxy, resolver, transaction
-log, storage server, GRV proxy or the cluster controller. With the knob off, the cluster recruits nothing and
-behaves as before. With it on, a hung or crashed device affects accelerator jobs only.
+Integer arithmetic is the same on a CPU and a GPU, so the base machine, `rv64imac`, gives the same bytes on
+every device, and the determinism gate covers the GPU as well as the CPU. Floating point is where speed lives
+on a GPU, and it is brought in without giving that up: f32 runs on the hardware's FP32 units only for
+operations the hardware rounds exactly, f64 runs as three f32s because these cards run native FP64 at a small
+fraction of FP32's rate, and sums and dot products run as integer limbs, three int16s per f32, whose
+accumulation is exact in any order. Floating point at full speed, below, sets out the rules. This avoids
+auditing native GPU kernels one at a time for float contraction, denormal modes, driver builtins and reduction
+order.
 
 ---
 
-## What already exists
+## The interpreter as the single source
 
-The executor is already written, outside this repository, in `V-Sekai-fire/contract-ggml-rd-guest` (checked at
-`c40199b85b`). `guest/pjrt-rd` is a PJRT C API plugin (OpenXLA's `pjrt_c_api.h`, API 0.117, unchanged) whose
-only device is ggml-rd. It is linked into its program, so `GetPjrtApi()` is a plain function call, not a
-`dlopen`. `stablehlo.cpp` lowers 33 StableHLO ops and `call` to a ggml graph. Valid StableHLO outside that set
-is refused with `UNIMPLEMENTED`, and malformed text with `INVALID_ARGUMENT`.
+The GuestRV step function (fetch, decode, execute, and the SIMT state below) is written in Lean and emitted
+through LeanSlang, the way `contract-ggml-rd-guest` emits its kernels: one Lean source, a C++ target and a
+SPIR-V target, both generated. Three rules keep the two targets equal.
 
-`guest/ggml-rd` is a ggml backend whose kernels are emitted from Lean (`lean/Ggml`) to Slang, then by `slangc`
-to two targets: SPIR-V for the GPU, and C++ for the CPU (`rd_cpu.cpp`), which walks a kernel's grid one thread
-after another. It reaches a device through one interface, `rdc::Device` (`rd_compute.h`). That interface has
-two hosts today, Godot's RenderingDevice and WebGPU (`web/rd_compute_web.cpp`).
+- No undefined behaviour reaches either target. RISC-V defines the results C++ and SPIR-V leave open: shift
+  amounts are masked to the low six bits, signed arithmetic wraps, division by zero gives −1 and the remainder
+  gives the dividend, and `INT64_MIN / −1` gives `INT64_MIN`. The Lean model spells each one out, and the
+  emitter writes code with no undefined case left.
+- The code has a shader's shape: one `switch` over opcodes, no recursion, no function pointers, fixed-size
+  state.
+- 64-bit integers use `Int64` where the device has it, which both cards and every desktop Vulkan driver here
+  do. WebGPU has no 64-bit integers, so a browser target lowers to 32-bit pairs in the emitter; the IR allows
+  it, and it is later work.
 
-The plugin's bar is bit equality with XLA's CPU backend, and on the RTX 4090 it holds for 66 of 74 StableHLO
-cases. The other 8 are listed, each with its measured cause (XLA CPU's summation and dot trees), in
-`guest/pjrt-rd/STABLEHLO.md`, and that list may only shrink. The workspace's StableHLO rules apply here too: we
-emit the StableHLO ourselves, executors are PJRT, IREE is allowed, and a numeric gap is reported with its op
-and cause, never hidden behind a tolerance. The repository's pinned nixpkgs (`e713fda5ec`) carries
-`jax-cuda12-pjrt` 0.12.0.1, the JAX that produced the plugin's reference cases.
+`FlowRVStore.cpp`'s interpreter remains the reference until the emitted one matches it instruction for
+instruction under `flowrv_differential`, and the `feat/flowrv-rv64imac` decoder work moves into the Lean source
+rather than landing twice.
 
-## The role
+## The SIMT extension
 
-The role is `AcceleratorRole`. Its interface, `AcceleratorInterface` (wait-failure, halt, status), is published
-in `ServerDBInfo.accelerator`. It is recruited as a singleton through `SingletonRoles.h`, the way
-`IslandAuthoritySingleton` is, and gated by the knob `ENABLE_ACCELERATOR`, which defaults to false and is not
-buggified.
+The extension adds SIMT to the RISC-V machine in the opcode space RISC-V reserves for custom extensions, so the
+base ISA stays standard. Its shape follows Vortex, Georgia Tech's open RISC-V GPGPU.
 
-A process takes the role only when its operator declares a variant in its locality:
+| Part                                   | Meaning                                                                                                     |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Lane and warp CSRs                     | The lane index, warp index, workgroup index and the grid's size, read-only.                                 |
+| `tmc`                                  | Set the active-lane mask.                                                                                   |
+| `split` / `join`                       | Diverge on a per-lane predicate and reconverge at a named point; the warp's PC stays uniform.               |
+| `bar`                                  | A workgroup barrier.                                                                                        |
+| Group-shared memory                    | A workgroup-scoped address window, up to 48 KiB (the Vulkan limit on both cards).                           |
+| Warp shuffle and vote                  | Read another lane's register, or reduce a predicate across the warp, in a fixed lane order.                 |
 
-- `--locality-accelerator=cpu` runs the kernels on the process's own CPU threads.
-- `--locality-accelerator=gpu:GPU-<uuid>` opens that one card and no other (for Vulkan, the physical device
-  whose UUID matches).
+The warp is 32 lanes architecturally, which is the subgroup size of both cards. A host with narrower hardware
+runs a warp in pieces: AVX2 as four rows of eight lanes, llvmpipe as four subgroups of eight. Fixing the width
+keeps shuffles and votes meaningful and makes no result depend on the hardware's width.
 
-Placement uses a locality, not a process class, because `ProcessClass` is serialized to clients;
-`IslandAuthority` made the same choice (`ProcessClassRecruitment.cpp`). The fitness is `NeverAssign` without
-the locality, `BestFit` for `gpu:` and `GoodFit` for `cpu`. The singleton therefore goes to a declared GPU.
-When that process is gone, it falls back to a declared CPU process, and jobs keep their answers.
+Four rules make every kernel deterministic. Between two barriers a lane may not read group memory another lane
+wrote; a static check rejects such a kernel. Atomics (the `A` extension) are limited in kernels to commutative
+operations whose return value is unused. Shuffles and votes are defined in lane order. A kernel carries a fuel
+limit, so it always terminates. With those rules, the CPU target runs a workgroup by stepping its lanes in a
+fixed order up to each barrier and produces the bytes the GPU produces.
 
-An accelerator process should hold no other role (class `stateless`, or a dedicated host). A crash in a GPU
-driver kills the whole process, and the CPU variant saturates the cores it is given. Neither should take
-anything else down with it.
+The extension changes the machine CORE.md names, so CORE.md and PROTOCOL.md gain an append-only entry for it,
+and for the `DISPATCH` ECALL below, when Level 1 lands.
 
-## Executors
+## Floating point at full speed
 
-The role sees one `const PJRT_Api*`. Behind it is one of two families, chosen per job.
+Soft-float on integers is exact and slow, tens of integer operations per floating-point one. Three
+representations put the floating-point work on the units built for it and keep every result the same on every
+device.
 
-The `ggml-rd` family is the default and is deterministic. It is pjrt-rd linked into fdbserver, and
-`pjrt_rd::attach()` gives it a ggml-rd backend over the variant's `rdc::Device` host:
+f32 runs on the hardware for the operations it rounds exactly. Both cards guarantee round-to-nearest-even for
+FP32 (`shaderRoundingModeRTEFloat32`) and preserve signed zeros, infinities and NaNs
+(`shaderSignedZeroInfNanPreserveFloat32`), and `VK_KHR_shader_float_controls2` turns contraction off per
+operation. Add, subtract, multiply and fused multiply-add are therefore correctly rounded IEEE operations on
+the hardware, as they are on the 3800X's AVX2 and FMA3 units with the MXCSR left at its defaults. Neither card
+guarantees denormal behaviour for FP32: both report `shaderDenormPreserveFloat32` and
+`shaderDenormFlushToZeroFloat32` as false. So the emitted interpreter checks the exponent bits, and an
+operation with a subnormal operand or result takes the soft-float path. Divide and square root use
+`ExactDivSqrt`, and transcendentals use the Lean polynomials, never a builtin. This needs the guest machine to
+gain the F extension with the rounding mode fixed to nearest-even, which the physics guest, AVBD (`rv64gc`),
+already wants.
 
-- The CPU variant runs `rd_cpu.cpp`, the `slangc -target cpp` copy of every kernel; a kernel that uses group
-  memory runs its serial sibling. Under the simulator it walks each grid one thread after another. In a cluster
-  it spreads workgroups over `ACCELERATOR_CPU_THREADS` workers. That is the same arithmetic, with each
-  workgroup writing disjoint output, so the bytes equal the serial walk. The probe checks this.
-- The GPU variant runs a third `rdc::Device` host, after RenderingDevice and WebGPU, written against Vulkan
-  compute (volk and the SPIR-V table `kernels/ggml/gen.sh` embeds). It belongs in `contract-ggml-rd-guest`, so
-  every host stays one interface. The sine and cosine kernels need Vulkan `Float64` and `Int64`, and the role
-  refuses a device without them at startup, not at the first job.
+f64 runs as three f32s. GeForce cards run native FP64 at a small fraction of their FP32 rate, so a double on
+the GPU, as `ExactSinCos` uses today, leaves most of the card idle. Three f32 significands hold 72 bits, more
+than f64's 53, and with an integer exponent alongside them they cover f64's exponent range, which f32's own
+exponent does not. Sums and products come from the error-free transformations (TwoSum, and TwoProd by fused
+multiply-add), which are exact given correctly rounded f32 operations, and the final rounding to 53 bits is
+integer arithmetic on the limbs, so each D-extension operation gives the correctly rounded IEEE result at FP32
+speed. Keeping the limbs normal is the scaling's job, since the low limb is the one that would reach the
+subnormal range.
 
-The `xla` family is opt-in. It is XLA's own PJRT plugins, loaded with `dlopen`, and it never runs under the
-simulator. Its CPU variant, `xla-cpu`, is the PJRT runtime inside `jaxlib`. Find the shared object that exports
-`GetPjrtApi`; it is not named `*pjrt*`. That runtime is the reference pjrt-rd's bit equality is measured
-against, so running it in the cluster makes the comparison a job like any other. Its GPU variant, `xla-cuda`,
-comes from `jax-cuda12-pjrt`. cuBLAS and autotuning choose their own order, so its results are keyed with the
-device and never stand in for another executor's. The family exists for ops pjrt-rd does not lower yet, for
-throughput, and as a cross-check.
+Sums and dot products run as integer limbs, three int16s per f32. Each element's 24-bit significand, aligned to
+the largest exponent in its block, is cut into three 8-bit limbs held in int16s. Limb products are exact, and
+accumulation in int32 or int64 is exact and associative, so the reduction can run in any order: any tree, any
+warp shuffle, any split between workgroups and between the two cards, with one rounding at the end. Within the
+block's window the result is the correctly rounded exact sum, better than any sequential f32 sum. A term far
+below the block's largest is cut at a fixed bit position, which is a defined result on every device rather than
+an exact one. Integer multiply-add runs on the cards' INT32 units, and an int8-limb variant would reach their
+accelerated 4×int8 dot product (`integerDotProduct4x8BitPackedSignedAccelerated`), which int16 does not.
 
-A module compiles once per result identity, and the loaded executable is kept in an LRU bounded by
-`ACCELERATOR_EXECUTABLE_CACHE`. Lowering can take milliseconds on a large module, so it runs on the executor
-thread, never on the network thread.
+The limb reduction removes the summation-order problem from our own jobs, but its bits are not XLA CPU's, whose
+sums follow shape-dependent trees. So a StableHLO `reduce` or `dot_general` carries a mode: `exact`, the limb
+reduction, which is the default for our jobs, or `xla`, a pinned tree that matches the reference cases in
+`gen_stablehlo_cases.py`.
 
-## Threading and the simulator
+## Flow jobs
 
-pjrt-rd's device is not documented as thread-safe, so each device has one executor thread that owns its PJRT
-client. The CPU variant's kernel workers are a separate pool beneath it. No PJRT call runs on the Flow network
-thread, and a `SlowTask` over 1 ms traced to the role is a bug.
+A GPU cannot serve an ECALL, since it has no FoundationDB and no Flow, so a guest run is cut at its ECALLs. A
+job is a pure function of the ELF digest, the hart or warp state, the memory pages the job declares, and the
+reply to the previous ECALL. It returns the new state, the dirty pages, and the next ECALL request, `EXIT`, or
+out-of-fuel. Flow owns everything between jobs: it serves `BYTE_GET` and range reads from FoundationDB, stages
+`BYTE_SET`, commits under the lease, and schedules the next job. This is GuestRV's stateless re-step one level
+down. Because state lives outside the executor between jobs, a job can run on any device, be retried, move to
+another node, or be memoized by its inputs.
 
-The pools follow the RocksDB storage engine (`KeyValueStoreRocksDB.cpp`): `createGenericThreadPool()` in a
-cluster, and `CoroThreadPool::createThreadPool()` under the simulator. There the work runs as a coroutine in
-simulated time with a buggified latency, so timing varies across seeds and the bytes do not. Results return
-through `ThreadReturnPromise`. Cancelling a job's actor marks the job cancelled but cannot stop a dispatch in
-flight, since pjrt-rd implements no cancellation, so the result of a cancelled job is dropped before commit.
+A guest starts a SIMT kernel with one new ECALL, `DISPATCH(kernel digest, grid, bindings)`. The kernel is a
+pure function with no ECALLs of its own and no world access, the way `BYTE_GET` is pure, so the guest keeps
+every decision and every commit, and there is still only one behaviour VM.
 
-## The keyspace
+## Routing: latency to the CPU, throughput to the GPU
 
-The role's keys live under one tuple-encoded prefix, `\x02accel`, set by a knob. Tensors and modules are
-content-addressed and chunked at 64 KiB, the layout `seed` uses for the guest ELF.
+A GPU job pays one submit and fence round trip before its first instruction, and a CPU job starts at once. The
+routing rule follows from that cost.
 
-| Key                                                 | Value                                                                                                                         |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `module/<sha256>/<chunk>`                           | StableHLO text.                                                                                                               |
-| `tensor/<sha256>/<chunk>`                           | Raw little-endian tensor bytes.                                                                                               |
-| `job/<versionstamp>`                                | The module digest, input digests and shapes, the family (`ggml-rd` or `xla`), and an optional variant preference.             |
-| `claim/<versionstamp>`                              | The claiming role's epoch and the claim version.                                                                              |
-| `result/<module>/<inputs-digest>/<result-identity>` | Output digests and shapes, or an error (`UNIMPLEMENTED`, `INVALID_ARGUMENT`), with the device record.                         |
-| `done/<versionstamp>`                               | The result key, written in the transaction that clears `job/` and `claim/`.                                                   |
+| Work                                                                                                      | Device | Why                                                                                                |
+| --------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------------------- |
+| The tick's guest step inside the 15.6 ms budget: one hart, an ECALL every few hundred instructions        | CPU    | Every ECALL would cost a GPU round trip.                                                           |
+| Anything whose result is needed this tick                                                                 | CPU    | Unless it is on the t+1 schedule ([LOCKSTEP.md](LOCKSTEP.md)), which hides GPU latency as it hides the commit. |
+| SIMT kernels: StableHLO lowered to RISC-V, tensor maths, wide physics                                     | GPU    | Wide and long, with almost no ECALLs.                                                              |
+| Batches of independent jobs: many islands, re-step validation, replay and audit of history, resume checks | GPU    | The round trip is paid once per batch.                                                             |
 
-A result identity names what produced the bytes. For the `ggml-rd` family it is the family, the pjrt-rd commit
-and the kernel table digest, and it leaves out the variant on purpose: both variants give the same bytes, so
-either can serve the result. For the `xla` family it adds the plugin build and the device, because XLA's CPU
-and GPU kernels differ. A variant preference on a `ggml-rd` job is about speed, never correctness. The device
-record (variant, device name, driver, UUID) is stored with the result as metadata, not as part of the key.
+A job is worth a GPU when its instructions per ECALL, times the number of jobs batched with it, cover one round
+trip. That threshold is measured on the desk and kept in a knob, not chosen. Under the simulator the route is
+chosen at random by BUGGIFY, and `Unseed` must not change; that proves routing never leaks into state.
 
-A client enqueues a job and touches a watch key in one transaction. The role watches that key and claims the
-oldest unclaimed job in a transaction that checks its epoch. The epoch comes from recruitment and is fenced the
-way `NetphysLease.h` fences island leases, so a stale role cannot commit after its successor claims. Before
-running a job the role reads `result/` for its key, and a hit is reused whichever variant wrote it. That memo
-is what makes re-running a job after a crash or a `commit_unknown_result` harmless. The role then writes the
-outputs, `result/` and `done/`, and clears `job/` and `claim/`, all in one transaction. A conflict means
-another epoch finished the job first, and the role drops its copy. An error result is final, because a
-deterministic executor fails the same way twice. A device failure is not final: the claim is released and
-retried after `ACCELERATOR_RETRY_DELAY`.
+## Using the hardware to the full
 
-Every read is key-ordered and every container iterated is a `std::vector`, as the fork's determinism rules
-require. Until large tensors move to a blob path, a job's inputs and outputs together are capped at
-`ACCELERATOR_MAX_JOB_BYTES` (8 MiB, under the 10 MB transaction limit), and a larger job is refused at enqueue,
-not truncated.
+The reference desk is one Ryzen 7 3800X (Zen 2, 8 cores, 16 threads, AVX2 and FMA3, no AVX-512, 125 GB), one
+RTX 4090 (Ada, 128 SMs) and one RTX 3090 (Ampere, 82 SMs), both with 24 GB, 32-wide subgroups, `shaderInt64`,
+48 KiB of shared memory and 1024 invocations per workgroup, subgroup size control, the uniform datapath NVIDIA
+has had since Turing, round-to-nearest-even FP32 with no denormal guarantee, and accelerated 4×int8 dot
+products. Their FP64 rate is a small fraction of FP32's, which is why f64 runs as three f32s. Vulkan lists the
+4090 as device 0 while `nvidia-smi` lists the 3090 as 0, so the role binds devices by UUID
+(`VkPhysicalDeviceIDProperties`), never by index.
 
-## Failure
+- Both GPUs run at once. Each has its own queue and executor thread, and a batch is split between them in
+  proportion to their measured throughput, so neither card idles while the other works.
+- A warp decodes once. The PC is warp-uniform, so fetch and decode run on the uniform datapath and only the
+  execute step is per-lane.
+- Registers stay in registers. An interpreter that indexes its register file by `rs1` forces that file into
+  local memory on a GPU, and each lane's 32 registers of 64 bits are 256 bytes of it. The interpreter is
+  therefore the fallback, and the throughput path is a translator: each kernel ELF, content-addressed, is
+  translated once into SPIR-V whose register indices are fixed, so the GPU's compiler can keep them on chip.
+  Both are checked against each other bit for bit.
+- Several batches are in flight per card. Upload, dispatch and download of successive batches overlap, so the
+  round trip is paid once per pipeline, not once per batch.
+- The CPU target runs a warp across AVX2 lanes. Its lane loop is written for the compiler to vectorize over
+  eight 32-bit lanes, and its threads are pinned to cores. The Flow network thread and FoundationDB keep the
+  cores they need, and the rest belong to jobs.
+- llvmpipe can run the same SPIR-V on the CPU with 8-wide subgroups. It is a third check on the emitted SPIR-V,
+  not a production path.
 
-A lost device (Vulkan `VK_ERROR_DEVICE_LOST`, or a plugin error) is reported in status, its claim is released,
-and the role halts. The cluster controller recruits again, on the same GPU once it reopens the device or on a
-declared CPU process, and the `ggml-rd` answers are the same either way. A crashed process is replaced the same
-way, and the claim's epoch fences the dead one. A dispatch that runs past `ACCELERATOR_DISPATCH_TIMEOUT` is
-reported and the role halts. Flow cannot interrupt a GPU queue, so the process may need a restart, which is one
-more reason it should hold nothing else.
+Every throughput figure in this section is still to be measured. The spike reports instructions per second per
+device, occupancy, the GPU round trip, and how the batch split between the cards balances.
 
-## A bit-exact GPU
+## StableHLO as a front-end
 
-This is the open problem the design rests on. Two bars are involved, and the role needs only the first. Bar A
-is that the GPU variant gives the same bytes as the CPU variant. Both come from one Lean source, so every
-difference is ours to remove and nothing in principle prevents it. Until it holds, results cannot be shared
-across variants, and the simulator, which runs only the CPU variant, does not speak for the GPU. Bar B is that
-both equal XLA CPU, the reference `contract-ggml-rd-guest` holds at 66 of 74. Its misses come from XLA CPU's
-shape-dependent summation trees, and they do not block the role as long as bar A holds.
+StableHLO lowers to this IR like any other front-end. `contract-ggml-rd-guest`'s pjrt-rd already turns a
+StableHLO module into a graph of ggml-rd kernels, which are Lean-emitted Slang with a C++ emit. Compiled with
+`clang --target=riscv64 -march=rv64imac` and the SIMT extension's lane intrinsics, each kernel becomes a kernel
+ELF, and a module becomes a sequence of `DISPATCH` calls. Kernels that use group memory run as they are, with
+their barriers, rather than as the serial siblings ggml-rd's CPU path uses today, so the CPU computes the GPU's
+summation tree by construction. Their floating point follows the rules in Floating point at full speed: f32 on
+the FP32 units where they round exactly, f64 as three f32s, and each `reduce` and `dot_general` in `exact` or
+`xla` mode.
 
-| Source of difference                                                                  | Status       | How it closes                                                                                                                                                                                                                                                                  |
-| ------------------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Transcendentals (the driver's `exp`, `log`, `sin`, `cos`, `rsqrt`)                    | Solved       | No driver builtin is called. The Lean polynomials (`ExactExpLog`, `ExactSinCos`, `ExactRsqrt`) are each swept over all 2^32 inputs, and a new op (`tanh`, `erf`, `power`) joins the same way.                                                                                  |
-| Divide and square root (Vulkan allows 2.5 ulp, and a square root through its inverse) | Solved       | `ExactDivSqrt.lean` corrects the device's approximation to the correctly rounded value; `tests/exact_div_sqrt` proves it over all 2^32 patterns.                                                                                                                               |
-| Fused multiply-add (the driver's compiler may fuse `a*b+c`, and so may the C++ one)   | Partial      | Every float op is `precise` (SPIR-V `NoContraction`, already in `Binary`, `UnaryMath`, `ExactDivSqrt` and `ExactExpLog`), a wanted fusion is an explicit `fma`, and the C++ copy builds with `-ffp-contract=off`. An audit of every emitted kernel is still owed.               |
-| Reduction order (workgroup trees, subgroup ops, float atomics)                        | Open         | Each sum's tree is fixed in the Lean kernel (ggml-rd's 256 interleaved lanes), and the serial sibling computes that tree rather than a left-to-right loop. Subgroup arithmetic, float atomics and splits chosen at run time are excluded. The same holds for `mul_mat`'s K loop. |
-| Denormals (flush-to-zero is per driver; the RTX 4090 flushes denormal products)       | Partial      | The kernel decides from the exponent bits, as `xla_compare` does, rather than trusting the device mode, and the role requests `VK_KHR_shader_float_controls` modes where offered and records them.                                                                              |
-| NaN payloads and signed zeros                                                         | Partial      | Each kernel canonicalises NaN on output; signed zeros follow the `sign` composite.                                                                                                                                                                                             |
-| Conversions (f32 to bf16, f32 to i32)                                                 | Open         | Rounding is integer arithmetic on the bit pattern (round to nearest even), never the driver's conversion.                                                                                                                                                                      |
-| Matrix hardware (cooperative matrix, tensor cores, bf16 dot instructions)             | Excluded     | Not used by the `ggml-rd` family. A kernel that needs it belongs to the `xla` family or carries its own result identity.                                                                                                                                                        |
-| A new driver or device (the SPIR-V is compiled again)                                 | Open         | The startup self-test below.                                                                                                                                                                                                                                                   |
+Two faster paths stay available outside the deterministic one. ggml-rd's native SPIR-V kernels use the
+hardware's floats and are bit-equal to XLA CPU on 66 of 74 StableHLO cases on the RTX 4090, but making them
+equal across devices is an audit of every kernel, and it is not done. XLA's own PJRT plugins (`xla-cpu` from
+`jaxlib`, `xla-cuda` from `jax-cuda12-pjrt` 0.12.0.1 in the pinned nixpkgs) cover all of StableHLO and choose
+their own orders. Results from either carry an identity naming the device, and never stand in for a
+deterministic result.
 
-No argument about SPIR-V survives a driver that compiles it differently, so a GPU role tests its device when it
-starts. It runs every kernel in the table on fixed inputs, plus the stress cases (special values, subnormals,
-both clamp edges), and compares each digest with the CPU variant's digest baked into the build. It serves
-`ggml-rd` results only when all of them match. On a mismatch it reports the kernel and the device record and
-serves nothing, unless `ACCELERATOR_ALLOW_INEXACT_GPU` is set, in which case it serves under an identity that
-names the variant. Bar A thereby becomes a fact checked on each device and driver rather than a property
-assumed of them.
+## The role and the keyspace
 
-A kernel is shown equal the way `exp`, `log`, `sin`, `cos` and `rsqrt` were. Write a host model of its
-arithmetic from the Lean source. Sweep all 2^32 inputs for a unary op, or a special-value grid and random
-inputs for a binary one. Run its stress case on the GPU. Keep a planted wrong kernel that must fail. For bar A
-the comparison is the CPU variant's emitted C++ of the same kernel, and for bar B it is XLA. A kernel enters
-the `ggml-rd` family only after it passes.
+The GPU side runs as a recruited role, `AcceleratorRole`, a singleton behind the knob `ENABLE_ACCELERATOR`
+(default false, not buggified), recruited through `SingletonRoles.h` as `IslandAuthority` is and published in
+`ServerDBInfo.accelerator`. A process takes it only when its operator declares the hardware in its locality,
+`--locality-accelerator=gpu:<UUID>[,<UUID>]` or `cpu`, since `ProcessClass` is serialized to clients and stays
+unchanged. The fitness is `NeverAssign` without that locality. The process should hold no other role: a GPU
+driver crash takes the whole process with it. CPU jobs on the tick's critical path run in the process that owns
+the guest, not through the role.
+
+Jobs that cross processes go through the keyspace, under one tuple-encoded prefix set by a knob, with modules,
+ELFs, tensors and pages content-addressed and chunked at 64 KiB as `seed` chunks the guest ELF.
+
+| Key                                         | Value                                                                                       |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `blob/<sha256>/<chunk>`                     | A kernel ELF, a StableHLO module, a tensor or a memory page.                                |
+| `job/<versionstamp>`                        | The job's inputs by digest, and a route preference that never affects its result.           |
+| `claim/<versionstamp>`                      | The claiming role's epoch and the claim version.                                            |
+| `result/<inputs-digest>/<identity>`         | The job's outputs by digest, or its error, with the device record as metadata.              |
+| `done/<versionstamp>`                       | The result key, written in the transaction that clears `job/` and `claim/`.                 |
+
+A claim is checked against the role's epoch, fenced the way `NetphysLease.h` fences island leases, so a stale
+role cannot commit after its successor. A result is memoized by its inputs' digest and the interpreter's
+identity (the Lean source commit and the extension version), which leaves out the device, because every device
+gives the same bytes. Re-running a job after a crash or a `commit_unknown_result` is therefore harmless.
+Outputs, `result/` and `done/` are written, and `job/` and `claim/` cleared, in one transaction. Every read is
+key-ordered and every container iterated is a `std::vector`. No PJRT or Vulkan call runs on the Flow network
+thread: real clusters use `createGenericThreadPool()` and the simulator uses
+`CoroThreadPool::createThreadPool()`, as the RocksDB engine does.
 
 ## Gates
 
-The simulator gate, `AcceleratorGate`, enqueues jobs drawn from `gen_stablehlo_cases.py` with their expected
-output digests baked in, and runs them with attrition and BUGGIFY across seeds. It passes when three things
-hold: every job has exactly one `done/` entry, every result digest is the expected one, and the same seed run
-twice prints the same `Unseed`. Its planted control, `AcceleratorGate-control.toml`, runs the same jobs with
-the maximum and minimum kernels swapped (the control pjrt-rd already uses) and must fail on digests.
+Every gate here is one of four kinds, and each carries a reverse control: a known-broken case that must turn it
+red, run on the path the gate claims to check.
 
-A failover gate runs the same jobs with one GPU process and one CPU process and kills the GPU process partway
-through. Under the simulator both run the CPU kernels, so it tests the protocol: recruitment onto the CPU
-process, the epoch fence, and memoized results reused. The bytes are left to the probe.
-
-The probe, `accelerator_probe`, is wired in the three places a netphys tool is. It runs the StableHLO case
-suite on four executors: the CPU variant serial, the CPU variant parallel, the GPU variant on the RTX 4090, and
-`xla-cpu`. The first three must be bit-equal pairwise, and each must equal `xla-cpu` except on the `XFAIL`
-list. Its controls are a case pointed at the wrong kernel, which must fail, and an `XFAIL` case that has become
-bit-equal, which must also fail so the list only shrinks. Unit tests in `fdbserver_core_test` cover the
-keyspace codec (chunking, digests, versionstamp order) and the epoch fence refusing a stale commit.
-
-## Observability
-
-The role emits an `AcceleratorMetrics` trace event every `ACCELERATOR_METRICS_INTERVAL`: jobs claimed, done,
-failed and memoized; executable cache hits; upload, compute and download time per job (ggml-rd already splits
-these under `GGML_RD_TIMESTAMPS`); device memory; and the result identity and device record. Each detail stays
-under 495 bytes, and the identity is chunked if it grows. The role's status JSON carries the variant, device
-name, driver, UUID, kernel table digest, queue depth and the age of the oldest job. A job's error is data in
-`result/`, not a `SevError`; only a broken invariant, such as a second `done/` for one job or a violated epoch
-fence, is `SevError`.
+- Control. A guest that only exits gives the same final state on the C++ emit, the SPIR-V emit and
+  `FlowRVStore`, and an empty batch dispatches and returns nothing. The reverse controls are an emit that does
+  not mask shift amounts, `SRA` emitted as `SRL`, division by zero returning 0, a job cut one instruction past
+  its ECALL, a kernel with a group-memory race, which the static check must reject, an f32 path with its
+  subnormal fallback removed, and a three-f32 multiply that drops TwoProd's error term.
+- Invariant. On every run, fuzzed ones included, the C++ emit, the SPIR-V emit (interpreted and translated),
+  and `FlowRVStore` give the same trace (pc, registers, memory writes) at every instruction. A guest run as one
+  job, cut at every ECALL, or cut at random fuel points ends in the same state. Under the simulator with
+  routing chosen by BUGGIFY, `Unseed` is the same on every route, and a planted bit flip on the GPU route must
+  change it. `x0` stays zero, the pc stays aligned, fuel only falls, a job writes only pages it declared, and
+  the same seed run twice gives the same bytes.
+- Gold. Outputs come from sources that are not ours: the RISC-V architecture test signatures for `rv64i`, `m`,
+  `a` and `c`, with sail-riscv 0.12, the formal model of the specification, as the oracle and Spike as a second
+  opinion (both in the pinned nixpkgs); the `Unseed` of every `FlowRVStore*.toml`, recorded before the
+  interpreter changes; the cube guest's state digest after N ticks; for StableHLO kernels in `xla` mode, XLA
+  CPU's outputs from `gen_stablehlo_cases.py`; for the hardware f32 operations and the three-f32 f64
+  operations, Berkeley SoftFloat's correctly rounded results; and for the limb reduction, the exact sum
+  computed in rational arithmetic in Lean, rounded once. A deliberately wrong golden value in each file must
+  fail.
+- Fuzz. Random valid encodings across I, M, A, C, F, D and the SIMT extension, operands biased to subnormals
+  and to the edges of the three-f32 range, blocks whose exponents span the limb window, illegal encodings for
+  traps, register and memory state biased to edge values (`INT64_MIN`, −1, 0, shift amounts 63 and 64), random
+  cut points and random routes, compared step by step across the emits, `FlowRVStore` and sail-riscv. It is
+  seeded, so a failure replays, and every defect it finds is minimized into gold for good. With the
+  unmasked-shift emit planted, it must find the defect within a fixed iteration budget.
 
 ## Rollout
 
-The knob defaults to off and `ProcessClass` is unchanged. `ServerDBInfo` gains one
-`Optional<AcceleratorInterface>` appended at the end, as `islandAuthority` was, and that struct is internal to
-the server and protocol-versioned. The keyspace is ordinary user space under one prefix, so turning the role
-off leaves the data in place and clearing the prefix removes it. `contract-ggml-rd-guest` is fetched in
-`flake.nix` at a pinned commit, as `.#godot-engine-source` is, and its path is passed to CMake. A re-pin is
-then one hash, and the kernel table digest in each result identity follows it.
+The work lands in levels, each done when its gates are green.
 
-The work lands in three levels:
+- Level 1 is the Lean interpreter for `rv64i`, emitted to C++ and SPIR-V and run on both cards and the CPU,
+  with the four gates and a measured GPU round trip and throughput. Then `m`, `a` and `c`.
+- Level 1b is F and D: hardware f32 with the subnormal fallback, f64 as three f32s, each swept against
+  SoftFloat on both cards and the CPU.
+- Level 2 is the SIMT extension in the interpreter and in both targets, `DISPATCH`, and the translator. Its
+  first kernel is ggml-rd's group-memory `mul_mat`, compiled to RISC-V and bit-identical on every device, first
+  with its pinned tree and then with the limb reduction across both cards.
+- Level 3 is the Flow jobs and the routing, with the recruited role and its keyspace, both cards working
+  together, and the BUGGIFY routing gate. CORE.md and PROTOCOL.md gain the extension and `DISPATCH`.
+- Level 4 is StableHLO through pjrt-rd's lowering, then the optional native-kernel and XLA paths, and later a
+  set of roles across hosts, which needs recruitment of role sets the fork does not have yet.
 
-- Level 1 is the CPU variant, in a cluster and under the simulator, with the role and the keyspace. It is done
-  when the simulator gate is green across seeds and the probe passes serial against parallel.
-- Level 2 is the GPU variant with the Vulkan `rdc::Device`. It is done when the probe passes on the RTX 4090,
-  the self-test holds, and the failover gate is green.
-- Level 3 is a set of roles, CPU and GPU at once, with disjoint claims, plus the opt-in `xla-cpu` and
-  `xla-cuda` plugins. The fork does not yet recruit a set of roles (no process class, no cluster-controller
-  support), so that work belongs here.
+The knob defaults to off, `ProcessClass` is unchanged, and `ServerDBInfo` gains one optional interface appended
+at its end, as `islandAuthority` did. `contract-ggml-rd-guest` is fetched in `flake.nix` at a pinned commit, as
+`.#godot-engine-source` is.
 
 ## Alternatives
 
-Four other shapes were weighed.
-
-- XLA's plugins as the default would be quickest to stand up and complete in coverage. But XLA's CPU and GPU
-  kernels differ from each other, its GPU kernels autotune by timing, and neither runs under the simulator, so
-  neither variant could vouch for the other. They stay as the opt-in `xla` family.
-- IREE compiled ahead of time gives a fixed `.vmfb` artifact, which is attractive. But it brings its own
-  kernels for each target with no shared source between them, so the simulator would need a second
-  implementation to agree with. That is the parallel path the determinism gate exists to prevent. It can return
-  as a plugin if a PJRT surface for it is wanted.
-- pjrt-rd inside a FlowRV guest is closest to this fork's logic-in-the-guest model. But ggml-rd speaks the
-  godot-sandbox syscall ABI (`api.hpp`, `::RID`), not FlowRV's ECALLs. Bridging the two is a project of its
-  own, and a sandbox buys little when the GPU driver runs in the host either way. It is the right follow-on if
-  untrusted modules are ever accepted.
-- Running inside storage servers, near the data, puts device faults and stalls into durability and read
-  latency, for tensors small enough to fit in a transaction anyway. It breaks the rule that the role stays out
-  of the transaction path.
+- Native GPU kernels as the deterministic path. ggml-rd's Slang kernels run at the hardware's float speed, but
+  equality across devices needs every kernel audited for contraction, denormals, builtins and summation order,
+  and the serial siblings the CPU runs do not yet compute the GPU's trees. They remain the optional fast path.
+- Many scalar RISC-V harts, one per GPU thread. Each lane fetches and decodes on its own and the lanes drift
+  apart at every branch. SIMT in the ISA keeps the warp on one PC.
+- The RISC-V vector extension instead of SIMT. RVV would need soft-float rewritten in vector integer operations
+  and the grid loop vectorized by the compiler. Slang kernels are already written per thread, which is SIMT,
+  and soft-float runs per lane unchanged.
+- XLA as the default. It covers all of StableHLO, but its CPU and GPU kernels differ and neither runs under the
+  simulator.
+- IREE compiled ahead of time. Its kernels for each target share no source, so the simulator would need a
+  second implementation to agree with.
+- Work inside storage servers. That puts device faults and stalls into durability and read latency.
 
 ## Risks and open questions
 
-The design is not a measured result, and the first item decides whether it stands.
+The design is not a measured result.
 
-- Bar A is unproven for reductions. The serial siblings (`mul_mat`, the row kernels) are compared with ggml-cpu
-  in `tests/ggml_rd_kernels`, not with the GPU, and nobody has yet checked that they compute the GPU's tree. If
-  one does not, that kernel's results carry the variant in their identity until it is fixed. This is the first
-  thing to measure.
-- The parallel CPU walk is assumed equal to the serial walk because workgroups write disjoint output. A kernel
-  that reads another workgroup's output within one dispatch would break that. The probe's
-  serial-against-parallel pass is the check.
-- pjrt-rd's PJRT client is assumed to live on one thread for its whole life. If it is already safe from several
-  threads, the executor thread can become a pool.
-- The `XFAIL` list comes from XLA CPU's reduction order. Requiring jobs to pin their sums (`tree_sum` in
-  `gen_stablehlo_cases.py`) would make bar B bit-equal with no exceptions, at the cost of constraining the
-  modules accepted.
-- Coverage is 33 ops. Kimodo, qwen, dit and sconv still need `tanh`, `erf`, `gather`, `convolution` and
-  run-time i32 arithmetic before they run on the `ggml-rd` family. Until then they need the `xla` family, which
-  gives up bar A.
+- The GPU round trip and the throughput of an interpreted and a translated warp are unmeasured, and they decide
+  where the routing threshold sits and whether the GPU path pays at all.
+- The hardware f32 path assumes that add, multiply and fused multiply-add are correctly rounded whenever no
+  operand or result is subnormal, on both cards and the CPU. Vulkan's precision rules and the RTE guarantee say
+  so, but the gold sweeps against SoftFloat are the evidence. A device that fails them runs that operation in
+  soft-float.
+- Three f32s are an f64 only while the low limb stays normal and the integer exponent carries the range. The
+  rounding to 53 bits must be checked against SoftFloat over f64's special values, and the fuzz gate aims at
+  that range's edges.
+- The limb reduction is exact only within its window, and three limbs fix that window's width. Whether the
+  cut-off below it is acceptable for physics and for inference is a question for the workloads, and more limbs
+  cost more passes.
+- Adding F and D with a fixed rounding mode to the machine changes CORE.md's `rv64imac`. AVBD already needs it,
+  but the amendment is the operator's call.
+- 64-bit registers cost two 32-bit ones on the GPU, and the subnormal fallback is soft-float. The translator
+  recovers interpretation overhead, not those.
+- A RISC-V register file is 256 bytes per lane. Occupancy on the 4090 and the 3090 depends on how much of it
+  the translator keeps on chip, and an `rv32` kernel profile would halve it, at the price of amending CORE.md's
+  `rv64imac`. Measure first.
+- The emitter has to leave no undefined behaviour in C++ or SPIR-V. The fuzz gate's edge values exist for that,
+  and sail-riscv is the judge.
+- The static race check for group memory has to be sound, or the CPU and the GPU can disagree on a racy kernel.
+  A runtime check in the CPU target is its backstop.
+- WebGPU's lack of 64-bit integers keeps the browser on the CPU target until the emitter lowers to 32-bit
+  pairs.
 
 ---
 
 ## Changelog
 
-- v1 (Draft) — 2026-12-19: initial draft. A recruited accelerator role with CPU and GPU variants of one kernel
-  source (pjrt-rd over ggml-rd), the keyspace and its epoch fence, the bit-exact GPU as the open problem, and
-  the opt-in XLA plugins.
+- v1 (Draft) — 2026-12-19: initial draft. GuestRV emitted from Lean to the CPU and the GPU, a SIMT extension to
+  the RISC-V machine, f32 on the FP32 units where they round exactly, f64 as three f32s, sums and dot products
+  as three int16 limbs, guest runs cut into Flow jobs at their ECALLs, latency-bound jobs on the CPU and
+  throughput-bound jobs on both GPUs, StableHLO as a front-end, and gates of four kinds: control, invariant,
+  gold and fuzz.
+
