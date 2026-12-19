@@ -122,6 +122,6 @@ temp/
 *.fdq
 .claude/
 
-/layers/morton/lean/.lake/
+/layers/vsekaiCommons/morton/lean/.lake/
 
 erl_crash.dump

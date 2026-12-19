@@ -57,8 +57,13 @@ unchanged; `clang-format-19` clean.
   code. `NetphysServer` still reported `OutcomesOk == 1` because its outcome check reads the Outcome, not the
   clock, so it never saw the double-bump. The `rebac_differential` clock assertions are what catch it. Both
   101/303 now run twice with bit-identical `Unseed` (51597, 59452).
-- **MicroC proof of `rebacLanded`.** The predicate is specified and (optionally) proved in Lean/Trust-Lean
-  MicroC; see that file if present. The C++ here mirrors the spec.
+- **MicroC proof of `rebacLanded`.** Proved in `layers/vsekaiCommons/morton/lean/RebacLanded.lean`
+  (Trust-Lean MicroC): `rebac_landed_spec` is a full ∀ over all inputs, with round-trip and per-action
+  lemmas and only the standard Lean axioms; the emitted C mirrors `detail::rebacLanded`. Faithfulness caveat
+  (proved, not hand-waved): the predicate reads "landed OR already in that state" — strictly a *landed* test
+  only for RELEASE; for GRAB/TAKE/STATE a never-landed commit can read as landed. The clock guard
+  (`clock == committedClock`) covers that case (a commit that did not land did not advance the clock), so the
+  resolve is correct; the residual concurrent-writer window is the one noted above.
 
 ## 2026-12-18 — rebacApply retries transients (fewer modes, no OUT_ERR)
 
