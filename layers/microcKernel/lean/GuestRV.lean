@@ -248,6 +248,7 @@ inductive Defect where
   | shiftRightKindsSwapped
   | unsignedLessThan
   | reductionWithoutScalar
+  | strideIgnored
   deriving BEq, Repr, Inhabited
 
 def Defect.name : Defect → String
@@ -258,9 +259,11 @@ def Defect.name : Defect → String
   | .shiftRightKindsSwapped => "shift_right_kinds_swapped"
   | .unsignedLessThan => "unsigned_less_than"
   | .reductionWithoutScalar => "reduction_without_scalar"
+  | .strideIgnored => "stride_ignored"
 
 def allDefects : List Defect :=
-  [.vlOffByOne, .maskIgnored, .swappedSubtract, .shiftRightKindsSwapped, .unsignedLessThan, .reductionWithoutScalar]
+  [.vlOffByOne, .maskIgnored, .swappedSubtract, .shiftRightKindsSwapped, .unsignedLessThan, .reductionWithoutScalar,
+    .strideIgnored]
 
 def vectorRegisterBytes : Nat := 16
 
@@ -496,43 +499,128 @@ def operateVector (defect : Defect) : MicroCStmt :=
         (switchOn (var "f3") [(0, integerVector defect), (3, integerVector defect), (4, integerVector defect),
           (2, maskedVector defect), (6, scalarToVector)] illegal)])
 
-/-- Unit-stride vle and vse (LOAD-FP and STORE-FP with a vector width). A fault at element i leaves the elements
-before it done, sets vstart to i and traps, as the spec's precise vector traps require. -/
+/-- Zve64x loads and stores as sail-riscv 0.12 decodes, checks and orders them. `kind` is 0 unit-stride, 1 whole
+register, 2 mask, 3 fault-only-first, 4 strided, 5 indexed, 9 reserved. Every kind runs one loop over elements and,
+within an element, over its segment's fields; a fault stops it with vstart at the element, except that
+fault-only-first past element 0 trims vl instead, and still tries that element's later fields as sail does. -/
 def vectorMemory (defect : Defect) (isStore : Bool) : MicroCStmt :=
+  let kindOf := assign "kind" (literal 9)
+  let decodeKind := .ite (isZero (field 28 1))
+    (switchOn (field 26 2) [
+      (0, switchOn (var "rs2") [(0, assign "kind" (literal 0)), (8, assign "kind" (literal 1)),
+        (0xb, assign "kind" (literal 2)), (0x10, assign "kind" (literal (if isStore then 9 else 3)))] kindOf),
+      (2, assign "kind" (literal 4))]
+      (assign "kind" (literal 5)))
+    kindOf
   let eewCode := switchOn (var "f3") [(0, assign "eewCode" (literal 0)), (5, assign "eewCode" (literal 1)),
     (6, assign "eewCode" (literal 2)), (7, assign "eewCode" (literal 3))] (assign "eewCode" (literal 9))
-  let eew := shiftLeft (literal 8) (bitAnd (var "eewCode") (literal 3))
-  let active := if defect == .maskIgnored then literal 1 else bitOr (var "vm") (maskBit i)
-  let address := plus a (times i (shiftRight eew (literal 3)))
-  let perWidth (width : Nat) : MicroCStmt :=
-    memoryAccess address width (if isStore then storeAccessFault else loadAccessFault)
-      (if isStore then storeValue width else loadValue width)
-  let element := seqs [
-    if isStore then assign "b" (readElement (var "rd") i eew) else .skip,
-    switchOn (var "eewCode") [(0, perWidth 1), (1, perWidth 2), (2, perWidth 4)] (perWidth 8),
-    .ite (equal (var "status") (literal 0))
-      (if isStore then .skip else writeElement (var "rd") i eew (var "value"))
-      (seqs [assign "vstart" i, .break_])]
-  seqs [vectorSetup, eewCode,
-    -- EMUL = EEW / SEW * LMUL, kept biased like LMUL; it must lie in [1/8, 8].
+  let groupOf (biased registers : String) : MicroCStmt :=
+    .ite (less (var biased) (literal 3)) (assign registers (literal 1))
+      (assign registers (shiftLeft (literal 1) (bitAnd (minus (var biased) (literal 3)) (literal 7))))
+  let flag (condition : MicroCExpr) : MicroCStmt := whenTrue condition (assign "bad" (literal 1))
+  let maskedDestinationIsMask := both (isZero (var "vm")) (isZero (var "rd"))
+  let beyondVlmax := negate (less (var "vstart") (var "vlmax"))
+  let disjoint := either (less (plus (var "rs2") (var "indexRegisters")) (plus (var "rd") (literal 1)))
+    (less (plus (var "rd") (var "groupRegisters")) (plus (var "rs2") (literal 1)))
+  -- Unit-stride, fault-only-first and strided: EMUL = EEW / SEW * LMUL, kept biased like LMUL.
+  let sequential := seqs [
     assign "emulBiased" (minus (plus (var "lmulBiased") (var "eewCode")) (var "vsew")),
-    .ite (either (isOne (var "vill"))
-        (either (equal (var "eewCode") (literal 9))
-          (either (negate (isZero (shiftRight (var "ins") (literal 26)))) (negate (isZero (var "rs2"))))))
-      illegal
-      (.ite (less (literal 6) (plus (var "emulBiased") (literal 0))) illegal
-        (seqs [
-          .ite (less (var "emulBiased") (literal 3)) (assign "emulRegisters" (literal 1))
-            (assign "emulRegisters" (shiftLeft (literal 1) (bitAnd (minus (var "emulBiased") (literal 3)) (literal 7)))),
-          -- Masked, v0 cannot be a load's destination; as a store's data sail allows it.
-          .ite (either (negate (aligned (var "rd") "emulRegisters"))
-              (if isStore then .litBool false else both (isZero (var "vm")) (isZero (var "rd"))))
-            illegal
-            (seqs [assign "i" (var "vstart"),
-              .while_ (less i (var "vl")) (seqs [
-                whenTrue (isOne active) element,
-                assign "i" (plus i (literal 1))]),
-              whenTrue (equal (var "status") (literal 0)) (assign "vstart" (literal 0))])]))]
+    groupOf "emulBiased" "fieldRegisters",
+    assign "dataCode" (var "eewCode"), assign "loopFields" (var "fields"), assign "evl" (var "vl"),
+    flag (either (isOne (var "vill")) (less (literal 6) (var "emulBiased"))),
+    flag (either (negate (aligned (var "rd") "fieldRegisters"))
+      (less (literal 8) (times (var "fields") (var "fieldRegisters")))),
+    flag beyondVlmax,
+    if isStore then flag (both (equal (var "kind") (literal 4)) maskedDestinationIsMask)
+    else flag maskedDestinationIsMask]
+  let wholeRegister := seqs [
+    assign "dataCode" (var "eewCode"), assign "loopFields" (literal 1), assign "fieldRegisters" (literal 0),
+    assign "evl" (times (var "fields") (shiftRight (literal 16) (bitAnd (var "eewCode") (literal 3)))),
+    flag (either (isZero (var "vm")) (negate (isZero (bitAnd (var "fields") (minus (var "fields") (literal 1)))))),
+    flag (negate (isZero (bitAnd (var "rd") (minus (var "fields") (literal 1))))),
+    if isStore then flag (negate (isZero (var "f3"))) else .skip,
+    flag (negate (less (var "vstart") (var "evl")))]
+  let maskMemory := seqs [
+    assign "dataCode" (literal 0), assign "loopFields" (literal 1), assign "fieldRegisters" (literal 0),
+    assign "evl" (shiftRight (plus (var "vl") (literal 7)) (literal 3)),
+    flag (either (negate (isOne (var "fields"))) (either (isZero (var "vm")) (negate (isZero (var "f3"))))),
+    flag (either (isOne (var "vill")) (negate (less (var "vstart") (literal 16))))]
+  -- Indexed: data EEW = SEW at LMUL, index EEW from the width at EMUL = EEW / SEW * LMUL.
+  let indexed := seqs [
+    assign "indexBiased" (minus (plus (var "lmulBiased") (var "eewCode")) (var "vsew")),
+    groupOf "indexBiased" "indexRegisters",
+    assign "dataCode" (var "vsew"), assign "loopFields" (var "fields"), assign "evl" (var "vl"),
+    assign "fieldRegisters" (var "groupRegisters"),
+    flag (either (isOne (var "vill")) (less (literal 6) (var "indexBiased"))),
+    flag (less (literal 8) (times (var "fields") (var "groupRegisters"))),
+    flag beyondVlmax,
+    flag (either (negate (aligned (var "rs2") "indexRegisters")) (negate (aligned (var "rd") "groupRegisters"))),
+    flag (both (isZero (var "vm")) (either (isZero (var "rs2")) (isZero (var "rd")))),
+    if isStore then flag (both (negate (equal (var "eewCode") (var "vsew"))) (negate disjoint))
+    else flag (negate disjoint)]
+  let width := shiftLeft (literal 8) (var "dataCode")
+  let unitAddress := plus a (shiftLeft (plus (times i (var "loopFields")) (var "j")) (var "dataCode"))
+  let fieldOffset := shiftLeft (var "j") (var "dataCode")
+  let indexWidth := shiftLeft (literal 8) (bitAnd (var "eewCode") (literal 3))
+  let index := bitAnd
+    (shiftRight (.arrayAccess (var "scratch") (bitAnd (shiftRight (times i indexWidth) (literal 6)) (literal 15)))
+      (bitAnd (times i indexWidth) (literal 63)))
+    (widthMask indexWidth)
+  let address := switchOn (var "kind") [
+      (4, assign "address" (if defect == .strideIgnored then unitAddress
+        else plus (plus a (times i (var "stride"))) fieldOffset)),
+      (5, assign "address" (plus (plus a index) fieldOffset))]
+    (assign "address" unitAddress)
+  let access (bytes : Nat) : MicroCStmt :=
+    .ite (inArena (var "address") bytes)
+      (seqs [assign "offset" (minus (var "address") (var "guestBase")),
+        if isStore then storeValue bytes
+        else seqs [loadValue bytes, writeElement (var "fieldRegister") i width (var "value")]])
+      (assign "faulted" (literal 1))
+  let snapshotMask := bitAnd (shiftRight (.arrayAccess (var "scratch") (plus (literal 16) (bitAnd (shiftRight i (literal 6))
+    (literal 1)))) (bitAnd i (literal 63))) (literal 1)
+  let active := if defect == .maskIgnored then literal 1
+    else either (isOne (var "vm")) (isOne snapshotMask)
+  let activeFor := either (both (less (var "kind") (literal 3)) (less (literal 0) (var "kind"))) active
+  let segmentField := seqs [
+    address,
+    assign "fieldRegister" (bitAnd (plus (var "rd") (times (var "j") (var "fieldRegisters"))) (literal 31)),
+    if isStore then assign "b" (readElement (var "fieldRegister") i width) else .skip,
+    assign "faulted" (literal 0),
+    switchOn (var "dataCode") [(0, access 1), (1, access 2), (2, access 4)] (access 8),
+    whenTrue (isOne (var "faulted"))
+      (.ite (both (equal (var "kind") (literal 3)) (less (literal 0) i))
+        (seqs [assign "vl" i, assign "trimmed" (literal 1)])
+        (seqs [trap (if isStore then storeAccessFault else loadAccessFault), assign "vstart" i])),
+    assign "j" (plus (var "j") (literal 1))]
+  let body := seqs [
+    assign "stride" b,
+    -- sail reads the mask and the whole index group before the first access; a segment's later fields, which wrap
+    -- past v31, may overwrite either.
+    .store (var "scratch") (literal 16) (.arrayAccess (var "v") (literal 0)),
+    .store (var "scratch") (literal 17) (.arrayAccess (var "v") (literal 1)),
+    whenTrue (equal (var "kind") (literal 5)) (seqs [
+      assign "k" (literal 0),
+      .while_ (less (var "k") (times (var "indexRegisters") (literal 2))) (seqs [
+        .store (var "scratch") (var "k")
+          (.arrayAccess (var "v") (bitAnd (plus (times (var "rs2") (literal 2)) (var "k")) (literal 63))),
+        assign "k" (plus (var "k") (literal 1))])]),
+    assign "trimmed" (literal 0),
+    assign "i" (var "vstart"),
+    .while_ (both (less i (var "evl")) (both (equal (var "status") (literal 0)) (isZero (var "trimmed"))))
+      (seqs [
+        whenTrue activeFor (seqs [
+          assign "j" (literal 0),
+          .while_ (both (less (var "j") (var "loopFields")) (equal (var "status") (literal 0))) segmentField]),
+        assign "i" (plus i (literal 1))]),
+    whenTrue (equal (var "status") (literal 0)) (assign "vstart" (literal 0))]
+  seqs [vectorSetup, eewCode, decodeKind,
+    assign "fields" (plus (field 29 3) (literal 1)),
+    assign "vlmax" (shiftLeft (literal 1) (bitAnd (minus (plus (var "lmulBiased") (literal 1)) (var "vsew")) (literal 63))),
+    assign "bad" (literal 0),
+    flag (either (equal (var "eewCode") (literal 9)) (equal (var "kind") (literal 9))),
+    switchOn (var "kind") [(1, wholeRegister), (2, maskMemory), (5, indexed)] sequential,
+    .ite (isOne (var "bad")) illegal body]
 
 /-- Zicsr for the vector CSRs, the only ones a user-mode hart here has; every other CSR is an illegal instruction. -/
 def vectorCsr : MicroCStmt :=
@@ -716,7 +804,7 @@ def generatedHeader : String :=
 
 /-- The body shared by both prints: copy one hart in, run, copy it out. `hart` and `state` are bound by the caller. -/
 def hartBody (target : Target) : String := Id.run do
-  let mut out := "uint64_t x[32];\nuint64_t v[64];\n"
+  let mut out := "uint64_t x[32];\nuint64_t v[64];\nuint64_t scratch[18];\n"
   out := out ++ s!"for (uint r = 0; r < 32; r++) \{ x[r] = state[hart * {stateWords} + r]; }\n"
   out := out ++ s!"for (uint r = 0; r < 64; r++) \{ v[r] = state[hart * {stateWords} + {vectorStateOffset} + r]; }\n"
   for (name, index) in stateFields do

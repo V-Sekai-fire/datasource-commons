@@ -84,3 +84,52 @@ second opinion.
 - `guestrv_proof.sh` passes with the vector machine (the rv64i `spec` seeds now run under the Zve64x judge). The
   speed program on the RTX 4090 went from 940 us to 1260 us median: each hart now carries 32 vector registers.
 - Kept: everything.
+
+## Iteration 3 — the rest of Zve64x memory (pre-registered 2026-12-19, before the changes)
+
+- The frontier from iteration 2: Zve64x memory encodings GuestRV refuses and sail runs. GuestRV gains them as sail
+  0.12 decodes, checks and orders them (`model/extensions/V/vext_mem_insts.sail`): unit-stride, strided and
+  indexed (ordered and unordered) with 1 to 8 fields a segment; whole-register loads and stores; vlm.v and vsm.v;
+  fault-only-first loads, which trim vl at a fault past element 0. Where sail's checks are stricter than the
+  spec's (an indexed load's index group must not overlap its first data group at all) or looser (segment register
+  numbers wrap past v31), GuestRV follows sail; Spike refuses some of those, and such harts are judged by sail alone
+  and counted.
+- New level `memory-modes`: those instructions, with base, stride and index registers set just before each so most
+  accesses land in the window and some run off its end. The memory-modes level keeps v16 to v31 as small,
+  8-byte-aligned words, so that they make sound indices at every index EEW.
+- Seeds 17 to 24 for `memory-modes`, the same eight situations; and seeds 17 to 24 for the six earlier levels,
+  which must stay 8/8 with the larger decoder (a regression check, not a frontier).
+- Success, per seed, and the rule: as in iteration 1.
+- Planted defect for `memory-modes`: `stride_ignored`, strided accesses addressed as unit-stride. The earlier
+  levels keep theirs.
+
+### Amendments before the run (2026-12-19)
+
+- Bring-up ran the judge on `memory-modes` seeds 1, 2 and 5 (128 harts each) and fixed what it found, so those
+  seeds are not fresh draws. sail reads the mask once, before the first access; a segment load whose fields wrap
+  past v31 can overwrite v0 part way, and GuestRV read the live v0. GuestRV now reads a copy taken at the start, as
+  it already did for the index group.
+- Spike refuses two reserved segment forms that sail runs: registers past v31, and an indexed segment load whose
+  later fields overlap the index group (sail checks only the first field against it). Harts that Spike stops on one
+  of those are judged by sail alone and counted with the other reserved encodings.
+- The generator's random memory words (reserved nf, mew, mop, lumop and sumop) went from one memory instruction in
+  8 to one in 64: at one in 8 most harts stopped on an illegal instruction within ten instructions.
+
+### Result (2026-12-19, `FIRST_SEED=17 guestrv_frontier.sh`, 128 harts a seed)
+
+| level | success | regret | planted defect found | counts |
+|---|---|---|---|---|
+| config | 8/8 | 0 | `vl_off_by_one` 8/8 | yes |
+| load-store | 8/8 | 0 | `mask_ignored` 8/8 | yes |
+| arith | 8/8 | 0 | `swapped_subtract` 8/8 | yes |
+| shift | 8/8 | 0 | `shift_right_kinds_swapped` 8/8 | yes |
+| compare | 8/8 | 0 | `unsigned_less_than` 8/8 | yes |
+| reduce | 8/8 | 0 | `reduction_without_scalar` 8/8 | yes |
+| memory-modes | 8/8 | 0 | `stride_ignored` 8/8 | yes |
+
+- `memory-modes` ran 2853 to 5099 instructions a seed. Spike is the weaker second opinion on this level: it traps
+  misaligned data, which odd harts and unaligned strides and indices produce, so 53 to 85 harts a seed were judged
+  by sail alone for that reason, and 0 to 6 for a reserved segment form.
+- The earlier levels stayed 8/8 with the full memory decoder.
+- Kept: everything. Zve64x memory is complete; the next frontier is the integer arithmetic not yet implemented
+  (multiply, divide, widening and narrowing, carry, fixed-point and saturating, permutes and mask logic).

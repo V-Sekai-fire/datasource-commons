@@ -88,11 +88,9 @@ def stepOnce (cases : Cases) (store : Store) : Except String Store := do
     if number (after "op") == 0x23 then
       let first := number (after "offset") / 4
       reached := [first, first + 1, first + 2]
-    -- A vector store reaches at most vl elements of 8 bytes from x[rs1].
+    -- A strided, indexed or segment vector store can reach any word of the window.
     if number (after "op") == 0x27 then
-      let base := (number (after "a") - number (after "guestBase")) % 2 ^ 64
-      if base < cases.memWords * 4 then
-        reached := (List.range (number (after "vl") * 2 + 3)).map (base / 4 + ·)
+      reached := List.range cases.memWords
     for index in reached do
       if index < cases.memWords then
         store := store.insert (memoryKey (memBase + index)) (after (memoryKey (memBase + index)))

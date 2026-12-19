@@ -15,13 +15,51 @@
 # it, as sail is configured to; this Spike build traps (mcause 4 or 6) with no option to do otherwise, so a hart that
 # Spike stops that way is judged by sail alone and counted. So is a hart where GuestRV, with sail, refuses a vector
 # instruction the spec reserves that Spike executes (a masked instruction reading v0 as a vector source: one register
-# at two EEWs). Prints ISA_PASS or ISA_FAIL.
+# at two EEWs), and one Spike refuses where sail runs it: a segment whose registers pass v31, which sail wraps to v0,
+# or an indexed segment load whose later fields overlap the index group, which sail checks only for the first field.
+# Prints ISA_PASS or ISA_FAIL.
 import os
 import struct
 import subprocess
 import sys
 
 cases, goldDirectory, work, sail, spike, sailConfig = sys.argv[1:7]
+
+
+def reservedSegment(got, memWords, guestBase):
+    """Spike's illegal-instruction trap is at a segment access the spec reserves and sail runs, under Spike's vtype:
+    its registers pass v31, or it is an indexed load whose fields overlap the index group."""
+    mepc = got[memWords + 64] | got[memWords + 65] << 32
+    if got[memWords + 66] != 2 or not 0 <= mepc - guestBase < memWords * 4:
+        return False
+    instruction = got[(mepc - guestBase) // 4]
+    if instruction & 0x7F not in (0x07, 0x27) or (instruction >> 12) & 7 not in (
+        0,
+        5,
+        6,
+        7,
+    ):
+        return False
+    fields, mop = (instruction >> 29) + 1, (instruction >> 26) & 3
+    if fields == 1 or (mop == 0 and (instruction >> 20) & 31 == 8):
+        return False
+    vtype = got[memWords + 70]
+    vsew, vlmul = (vtype >> 3) & 7, vtype & 7
+    lmulBiased = vlmul + 3 if vlmul < 4 else vlmul - 5
+    eewCode = {0: 0, 5: 1, 6: 2, 7: 3}[(instruction >> 12) & 7]
+    biased = lmulBiased if mop in (1, 3) else lmulBiased + eewCode - vsew
+    registers = 1 << (biased - 3) if 3 < biased <= 6 else 1
+    first = (instruction >> 7) & 31
+    if first + fields * registers > 32:
+        return True
+    if instruction & 0x7F != 0x07 or mop not in (1, 3):
+        return False
+    indexBiased = lmulBiased + eewCode - vsew
+    indexRegisters = 1 << (indexBiased - 3) if 3 < indexBiased <= 6 else 1
+    index = (instruction >> 20) & 31
+    return index < first + fields * registers and first < index + indexRegisters
+
+
 quiet = len(sys.argv) > 7 and sys.argv[7] == "quiet"
 data = open(cases, "rb").read()
 magic, harts, memWords = struct.unpack_from("<3Q", data)
@@ -229,6 +267,14 @@ for hart in range(harts):
         ):
             spikeMisaligned += 1
             continue
+        if (
+            name == "spike"
+            and got != expected
+            and len(got) == len(expected)
+            and reservedSegment(got, memWords, record[36])
+        ):
+            spikeReserved += 1
+            continue
         if name == "spike" and got != expected and record[39] == 2:
             offset = record[38] + (record[32] - record[36]) // 4
             instruction = struct.unpack_from(
@@ -261,7 +307,7 @@ for hart in range(harts):
 print(
     f"{harts} harts against sail-riscv and Spike: {failures} differences; GuestRV traps by mcause "
     f"{dict(sorted(causes.items()))}; judged by sail alone: {spikeMisaligned} (Spike traps misaligned data), "
-    f"{spikeReserved} (Spike executes a reserved vector encoding)"
+    f"{spikeReserved} (Spike and sail differ on a reserved vector encoding)"
 )
 print("ISA_PASS" if failures == 0 else "ISA_FAIL")
 sys.exit(0 if failures == 0 else 1)

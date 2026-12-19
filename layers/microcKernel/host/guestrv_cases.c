@@ -29,9 +29,10 @@
  * reserved encodings, misaligned jump targets, accesses outside the window, EBREAK and random words. `loops` is legal
  * code with backward branches that runs to its budget, for long runs on the GPUs and for FlowRV. `program=` puts the
  * same raw code in every hart, with random registers and data. `vector=` is `spec` for one Zve64x level of the
- * frontier (config, load-store, arith, shift, compare, reduce): the seed picks the SEW and LMUL situation, (seed - 1)
- * mod 8 into e8 m1, e16 m2, e32 m4, e64 m8, e8 mf8, e16 mf4, e32 mf2, e64 m1, and draws the program. No program writes
- * a nonzero vstart: sail traps vector arithmetic on one, as the spec permits, where Spike resumes.
+ * frontier (config, load-store, arith, shift, compare, reduce, memory-modes): the seed picks the SEW and LMUL
+ * situation, (seed - 1) mod 8 into e8 m1, e16 m2, e32 m4, e64 m8, e8 mf8, e16 mf4, e32 mf2, e64 m1, and draws the
+ * program. No program writes a nonzero vstart: sail traps vector arithmetic on one, as the spec permits, where Spike
+ * resumes.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -158,8 +159,19 @@ static uint32_t reservedInstruction(uint32_t rd, uint32_t rs1, uint32_t rs2) {
 
 /* The Zve64x levels. A level's programs are mostly its own instructions, with vsetvli in the situation and scalar
  * rv64i around them. */
-enum { LEVEL_NONE = -1, LEVEL_CONFIG, LEVEL_LOAD_STORE, LEVEL_ARITH, LEVEL_SHIFT, LEVEL_COMPARE, LEVEL_REDUCE };
-static const char* const levelNames[] = { "config", "load-store", "arith", "shift", "compare", "reduce" };
+enum {
+	LEVEL_NONE = -1,
+	LEVEL_CONFIG,
+	LEVEL_LOAD_STORE,
+	LEVEL_ARITH,
+	LEVEL_SHIFT,
+	LEVEL_COMPARE,
+	LEVEL_REDUCE,
+	LEVEL_MEMORY_MODES
+};
+static const char* const levelNames[] = {
+	"config", "load-store", "arith", "shift", "compare", "reduce", "memory-modes"
+};
 static int vectorLevel = LEVEL_NONE;
 static uint32_t situationSew, situationLmul;
 
@@ -212,8 +224,15 @@ static uint32_t randomVtype(void) {
 	}
 }
 
-/* `pending` holds a second instruction to emit after the first: vsetvl's vtype is set by an ADDI before it. */
-static uint32_t pending;
+/* Instructions to emit after the one returned, in order: vsetvl's vtype is set by an ADDI before it, and a memory
+ * instruction's base, stride and index registers just before it. */
+static uint32_t pendingQueue[4];
+static uint32_t pendingCount, pendingNext;
+static void queue(uint32_t instruction) {
+	if (pendingCount < sizeof pendingQueue / sizeof pendingQueue[0]) {
+		pendingQueue[pendingCount++] = instruction;
+	}
+}
 
 static uint32_t configInstruction(uint32_t rd) {
 	static const uint32_t readable[] = { 0x008, 0x009, 0x00a, 0x00f, 0xc20, 0xc21, 0xc22 };
@@ -228,7 +247,7 @@ static uint32_t configInstruction(uint32_t rd) {
 	case 2:
 		return 3u << 30 | (randomVtype() & 0x3ff) << 20 | below(32) << 15 | 7u << 12 | rd << 7 | 0x57;
 	case 3:
-		pending = 0x40u << 25 | 29u << 20 | (below(4) == 0 ? 0 : randomRegister()) << 15 | 7u << 12 | rd << 7 | 0x57;
+		queue(0x40u << 25 | 29u << 20 | (below(4) == 0 ? 0 : randomRegister()) << 15 | 7u << 12 | rd << 7 | 0x57);
 		return encodeI((int32_t)randomVtype(), 0, 0, 29, 0x13);
 	case 4:
 		return encodeCsr(readable[below(7)], 0, 2, rd); /* csrr */
@@ -254,8 +273,104 @@ static uint32_t memoryInstruction(void) {
 	}
 	/* x29 = x31 + an 8-byte-aligned offset; one in 16 lands near the window's end so the access faults part way. */
 	int32_t offset = below(16) == 0 ? 4088 - 8 * (int32_t)below(16) : ((int32_t)below(3072) - 2048) & ~7;
-	pending = (below(2) ? 0x27u : 0x07u) | vd << 7 | widths[eewCode] << 12 | 29u << 15 | vm << 25;
+	queue((below(2) ? 0x27u : 0x07u) | vd << 7 | widths[eewCode] << 12 | 29u << 15 | vm << 25);
 	return encodeI(offset - (offset >= 2048 ? 2048 : 0), offset >= 2048 ? 28 : 31, 0, 29, 0x13);
+}
+
+/* x29 = x31 + an 8-byte-aligned offset, near the window's end one time in `nearEnd`. */
+static uint32_t baseSetup(uint32_t nearEnd) {
+	int32_t offset = below(nearEnd) == 0 ? 4088 - 8 * (int32_t)below(16) : ((int32_t)below(3072) - 2048) & ~7;
+	return encodeI(offset - (offset >= 2048 ? 2048 : 0), offset >= 2048 ? 28 : 31, 0, 29, 0x13);
+}
+static uint32_t
+encodeMemory(uint32_t isStore, uint32_t nf, uint32_t mop, uint32_t vm, uint32_t rs2, uint32_t width, uint32_t vd) {
+	return nf << 29 | mop << 26 | vm << 25 | rs2 << 20 | 29u << 15 | width << 12 | vd << 7 | (isStore ? 0x27u : 0x07u);
+}
+/* A group base aligned to `group` whose `span` registers end by `limit`; misaligned or overflowing one time in 64. */
+static uint32_t placedGroup(uint32_t group, uint32_t span, uint32_t limit) {
+	if (below(64) == 0) {
+		return below(32);
+	}
+	return below((limit - span) / group + 1) * group;
+}
+static uint32_t biasedEmul(uint32_t eewCode) {
+	return lmulBiased(situationLmul) + eewCode - situationSew;
+}
+static uint32_t groupOfBiased(uint32_t biased) {
+	return biased > 3 && biased <= 6 ? 1u << (biased - 3) : 1u;
+}
+/* Fields for a segment of `group`-register fields: one, or up to the eight registers a segment may span. */
+static uint32_t segmentFields(uint32_t group) {
+	return below(3) == 0 ? 1u : 1u + below(8 / group);
+}
+
+/* The memory-modes level: segments, strided, indexed, whole-register, mask and fault-only-first accesses. Loads go
+ * below v16 three times in four, so v16 to v31 mostly keep the small words that make sound indices. */
+static uint32_t memoryModesInstruction(void) {
+	static const uint32_t widths[] = { 0, 5, 6, 7 };
+	uint32_t isStore = below(2);
+	uint32_t vm = below(3) ? 1u : 0u;
+	uint32_t eewCode = below(4);
+	uint32_t limit = isStore || below(4) == 0 ? 32u : 16u;
+	switch (below(64) == 0 ? 7 : below(7)) {
+	case 0:
+	case 1: { /* unit-stride and strided, with segments */
+		uint32_t group = groupOfBiased(biasedEmul(eewCode));
+		uint32_t fields = segmentFields(group);
+		uint32_t vd = placedGroup(group, fields * group, limit);
+		if (!vm && vd == 0 && below(8)) {
+			vd = group * (1 + below((limit - fields * group) / group));
+		}
+		uint32_t strided = below(2);
+		uint32_t base = baseSetup(16);
+		if (strided) {
+			int32_t stride = below(4) == 0 ? 0 : ((int32_t)below(81) - 40) & (below(2) ? ~((1 << eewCode) - 1) : ~0);
+			queue(encodeI(stride, 0, 0, 27, 0x13));
+		}
+		queue(encodeMemory(isStore, fields - 1, strided ? 2u : 0u, vm, strided ? 27u : 0u, widths[eewCode], vd));
+		return base;
+	}
+	case 2:
+	case 3: { /* indexed, ordered and unordered, with segments; the index group is in v16 to v31 */
+		uint32_t indexGroup = groupOfBiased(biasedEmul(eewCode));
+		uint32_t group = situationGroup();
+		uint32_t fields = segmentFields(group);
+		uint32_t vs2 = 16 + (below(16) & ~(indexGroup - 1));
+		uint32_t vd = placedGroup(group, fields * group, isStore ? 32u : 16u);
+		for (int attempt = 0; attempt < 16 && vd < vs2 + indexGroup && vs2 < vd + fields * group; attempt++) {
+			vd = placedGroup(group, fields * group, isStore ? 32u : 16u);
+		}
+		if (!vm && vd == 0 && !isStore && below(8)) {
+			vd = group * (1 + below((16 - fields * group) / group));
+		}
+		queue(encodeMemory(isStore, fields - 1, below(2) ? 1u : 3u, vm, vs2, widths[eewCode], vd));
+		return baseSetup(32);
+	}
+	case 4: { /* whole register */
+		static const uint32_t counts[] = { 1, 2, 4, 8 };
+		uint32_t count = below(32) ? counts[below(4)] : 1 + below(8);
+		uint32_t vd = placedGroup(count, count, limit);
+		queue(encodeMemory(isStore, count - 1, 0, below(32) ? 1u : 0u, 8, isStore ? 0u : widths[eewCode], vd));
+		return baseSetup(16);
+	}
+	case 5: /* vlm.v and vsm.v */
+		queue(encodeMemory(isStore, 0, 0, 1, 0xb, 0, below(32)));
+		return baseSetup(16);
+	case 6: { /* fault-only-first, near the window's end one time in two */
+		uint32_t group = groupOfBiased(biasedEmul(eewCode));
+		uint32_t fields = segmentFields(group);
+		uint32_t vd = placedGroup(group, fields * group, limit);
+		if (!vm && vd == 0 && below(8)) {
+			vd = group * (1 + below((limit - fields * group) / group));
+		}
+		queue(encodeMemory(0, fields - 1, 0, vm, 0x10, widths[eewCode], vd));
+		return baseSetup(2);
+	}
+	default: /* any memory encoding with a vector width: reserved fields, mew, lumop and sumop */
+		queue((uint32_t)(nextRandom() & 0xfff00000u) | widths[eewCode] << 12 | 29u << 15 | below(32) << 7 |
+		      (isStore ? 0x27u : 0x07u));
+		return baseSetup(16);
+	}
 }
 
 static const uint32_t integerFunctions[] = { 0x00, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x09, 0x0a, 0x0b };
@@ -364,6 +479,8 @@ static uint32_t vectorInstruction(uint32_t rd) {
 		return integerInstruction(shiftFunctions[below(3)], 0);
 	case LEVEL_COMPARE:
 		return compareInstruction();
+	case LEVEL_MEMORY_MODES:
+		return memoryModesInstruction();
 	default:
 		return reduceInstruction(rd);
 	}
@@ -506,6 +623,11 @@ int main(int argc, char** argv) {
 		for (uint32_t word = 0; word < 64; word++) {
 			record[GUESTRV_VECTOR_OFFSET + word] = below(2) ? nextRandom() : interestingValue();
 		}
+		if (vectorLevel == LEVEL_MEMORY_MODES) {
+			for (uint32_t word = 32; word < 64; word++) {
+				record[GUESTRV_VECTOR_OFFSET + word] = below(256) * 8;
+			}
+		}
 		if (vectorLevel != LEVEL_NONE) {
 			record[GUESTRV_VTYPE] = situationVtype();
 			record[GUESTRV_VL] = below(2) ? situationVlmax() : below(situationVlmax() + 1);
@@ -519,14 +641,14 @@ int main(int argc, char** argv) {
 			memcpy(window, program, sizeof program);
 		} else {
 			for (uint32_t index = 0; index < CODE_INSTRUCTIONS - 1; index++) {
-				if (pending) {
-					window[index] = pending;
-					pending = 0;
+				if (pendingNext < pendingCount) {
+					window[index] = pendingQueue[pendingNext++];
 				} else {
+					pendingCount = pendingNext = 0;
 					window[index] = randomInstruction(index);
 				}
 			}
-			pending = 0;
+			pendingCount = pendingNext = 0;
 			window[CODE_INSTRUCTIONS - 1] = 0x00000073u;
 		}
 		for (uint32_t index = 2048; index < MEM_WORDS; index++) {

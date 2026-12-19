@@ -6,7 +6,7 @@
 # refused by the judge on every one, or the level's result does not count: a check that cannot see a broken vl, mask,
 # subtract, shift, compare or reduction cannot vouch for a correct one.
 #
-#   guestrv_frontier.sh <out-dir> [level...]     levels: config load-store arith shift compare reduce
+#   guestrv_frontier.sh <out-dir> [level...]     levels: config load-store arith shift compare reduce memory-modes
 #
 # FIRST_SEED (default 1) starts the 8 seeds elsewhere: seeds 9 to 16 are the same situations with new programs.
 #
@@ -15,7 +15,7 @@
 set -euo pipefail
 out=$(mkdir -p "${1:?out dir}" && cd "$1" && pwd); shift
 levels=("$@")
-[ ${#levels[@]} -gt 0 ] || levels=(config load-store arith shift compare reduce)
+[ ${#levels[@]} -gt 0 ] || levels=(config load-store arith shift compare reduce memory-modes)
 here=$(cd "$(dirname "$0")" && pwd)
 : "${SAIL:?}" "${SPIKE:?}" "${DTC:?}"
 export PATH="$DTC:$PATH" SAIL SPIKE
@@ -41,6 +41,7 @@ defectOf() {
 	case $1 in
 	config) echo vl_off_by_one ;; load-store) echo mask_ignored ;; arith) echo swapped_subtract ;;
 	shift) echo shift_right_kinds_swapped ;; compare) echo unsigned_less_than ;; reduce) echo reduction_without_scalar ;;
+	memory-modes) echo stride_ignored ;;
 	esac
 }
 
