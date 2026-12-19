@@ -45,9 +45,10 @@ kernel's phases are MicroC statements, and `laneIndex` is a variable each lane's
 The Slang printer writes a kernel as a Slang compute shader: `[numthreads(N, 1, 1)]`, the lane index from
 `SV_GroupThreadID`, buffers as `RWStructuredBuffer<uint>`, shared arrays as `groupshared`, and
 `GroupMemoryBarrierWithGroupSync()` at each barrier. MicroC is a structured subset of C, so the printing is
-close to syntax, and `slangc` takes it to SPIR-V. The printer leaves nothing undefined in SPIR-V: shift amounts
-are masked to the operand's width as MicroC's evaluators define them, and `UInt128` becomes pairs of 64-bit
-values. The GPU then runs the kernel as real SIMT, its lanes as warp lanes, with no interpreter.
+close to syntax, and `slangc` takes it to SPIR-V. Nothing undefined reaches SPIR-V. MicroC's `UInt32` semantics
+make a shift of 32 or more an evaluation error, so a kernel that `evalKernel` accepts contains none, and
+`UInt128` becomes pairs of 64-bit values. The GPU then runs the kernel as real SIMT, its lanes as warp lanes,
+with no interpreter.
 
 The work-item-loop printer writes the same kernel as C for one workgroup. Each barrier phase becomes `for (lane
 = 0; lane < N; lane++)` around that phase's statements, and each variable that lives across a barrier becomes
@@ -152,6 +153,16 @@ throughput on each card, and the CPU loop's throughput.
 
 ## StableHLO as a front-end
 
+The contract is one version, StableHLO 1.22.0. It is the version `jaxlib` 0.12.0.1 in the pinned nixpkgs
+reports as current (`get_current_version`, API version 9), the version JAX writes when it exports a module, and
+the JAX that produced pjrt-rd's reference cases and serves as the XLA CPU oracle. A module arrives as a
+portable artifact serialized at target 1.22.0 and is content-addressed by those bytes. An artifact at any other
+version is refused when it is enqueued, including versions the same `jaxlib` can read (its floor is 0.9.0, and
+its four-week and twelve-week compatibility targets are 1.18.0 and 1.16.3), because two versions would mean two
+meanings for one digest. The artifact is turned into StableHLO text for lowering by the same pinned `jaxlib`.
+Moving to a later version is an append-only change: a new entry here and in the changelog, the gold cases
+generated again, and modules at the old version kept as they are.
+
 StableHLO lowers to MicroC kernels like any other front-end. `contract-ggml-rd-guest`'s pjrt-rd already turns a
 StableHLO module into a graph of ggml-rd kernels, so the lowering keeps that graph and replaces each ggml-rd
 kernel with a MicroC kernel, written in Lean beside the morton layer's functions and proved where it can be. A
@@ -200,11 +211,14 @@ RocksDB engine does.
 Every gate here is one of four kinds, and each carries a reverse control: a known-broken case that must turn it
 red, run on the path the gate claims to check.
 
-- Control. A kernel that writes its lane index gives the same buffer from `evalKernel`, the Slang print on each
-  card, and the work-item-loop print under GuestRV and natively, and an empty dispatch returns nothing. The
-  reverse controls are a Slang print that does not mask shift amounts, a work-item-loop print that drops a
-  variable's per-lane array, a barrier printed as nothing, and a kernel with a race, which `evalKernel` must
-  reject.
+- Control. A kernel gives the same buffers from `evalKernel`, the Slang print on each card, and the
+  work-item-loop print under GuestRV and natively. The reverse controls are a Slang print with `^` printed as
+  `|`, whose bytes must differ, a kernel that shifts by 32, a kernel whose lanes read a neighbour's cell in the
+  phase it is written, and a tree whose lane test is off by one, each of which `evalKernel` must refuse. A
+  control must change the meaning: `<` printed as `<=` in the tree changes no bytes under lockstep, because
+  every extra lane writes a cell its own phase reads before the write, so it is a race for `evalKernel` to
+  refuse, not a byte-level control. The race check also refuses to run on all-zero inputs, where it cannot see
+  a race.
 - Invariant. On every run, fuzzed ones included, the buffers from `evalKernel`, both GPUs, GuestRV and the
   native CPU loop are bit-identical. A guest run as one job, cut at every ECALL, or cut at random fuel points
   ends in the same state. Under the simulator with routing chosen by BUGGIFY, `Unseed` is the same on every
@@ -221,6 +235,29 @@ red, run on the path the gate claims to check.
   GuestRV and the native loop. It is seeded, so a failure replays, and every defect it finds is minimized into
   gold for good. With the unmasked-shift print planted, it must find the defect within a fixed iteration
   budget.
+
+## The first proof
+
+`layers/microcKernel/run_proof.sh` is Level 1's first part. It ran on 2026-12-19 on the reference desk and
+printed `PROOF_PASS`. Its two kernels are a vector add over 4 groups of 64 lanes, and a tree over 256 lanes
+with a barrier per level and a combine that is not associative (`p * 31 + q`), so its value depends on the
+tree's shape. Each was written once in MicroC and gave identical bytes on every path.
+
+| Path                                                      | Result | Submit-to-fence round trip, median (p99) |
+| --------------------------------------------------------- | ------ | ---------------------------------------- |
+| `evalKernel` in Lean (the gold)                           | gold   | —                                        |
+| Slang print, SPIR-V on the RTX 4090                       | match  | 29.4 µs (38.7)                           |
+| Slang print, SPIR-V on the RTX 3090                       | match  | 43.1 µs (48.3)                           |
+| Slang print, SPIR-V on llvmpipe (the CPU)                 | match  | 47.2 µs (78.7)                           |
+| Work-item-loop C print, native x86                        | match  | —                                        |
+| Work-item-loop C print, `rv64imac` under qemu-user 11.1.2 | match  | —                                        |
+
+All four planted defects were refused. Two lessons from the run are now rules. The off-by-one tree passed the
+race check at first, because the check ran it on all-zero inputs, so the check now refuses inputs that are all
+zero. And the `<=` print changed no bytes, so it became a race control rather than a printer control. The round
+trips are for tiny kernels and bound the routing threshold from below; throughput on full-size kernels is still
+to measure. The `rv64imac` path ran under qemu, not yet under GuestRV, whose decoder still lands `rv64imac` on
+`feat/flowrv-rv64imac`.
 
 ## Rollout
 
@@ -260,8 +297,9 @@ at its end, as `islandAuthority` did.
 
 The design is not a measured result.
 
-- The GPU round trip and kernel throughput are unmeasured, and they decide where the routing threshold sits and
-  whether the GPU pays for a given job.
+- The GPU round trip is measured for tiny kernels (about 30 µs on the 4090 and 43 µs on the 3090), but
+  throughput on full-size kernels is not, and together they decide where the routing threshold sits and whether
+  the GPU pays for a given job.
 - The CORE.md amendment lets SPIR-V run beside RISC-V for pure kernels. It is the operator's call.
 - `evalKernel`'s race rule must be decidable for the kernels people write. A static check that rejects too much
   is a nuisance, and the dynamic check in `evalKernel` is the backstop for testing, not for production.
@@ -282,5 +320,7 @@ The design is not a measured result.
 - v1 (Draft) — 2026-12-19: initial draft. Kernels written once in Lean MicroC, printed to Slang and SPIR-V for
   both GPUs and to work-item-loop C for GuestRV, guest runs cut into Flow jobs at their ECALLs, latency-bound
   jobs on the CPU and throughput-bound jobs on the GPUs, sums as three `int16` limbs, f32 and f64 as later
-  steps, and gates of four kinds: control, invariant, gold and fuzz.
+  steps, and gates of four kinds: control, invariant, gold and fuzz. StableHLO pinned to 1.22.0. The first
+  proof: two kernels bit-identical across Lean, both GPUs, llvmpipe, native x86 and `rv64imac`, with all four
+  planted defects refused.
 
