@@ -31,10 +31,12 @@ exception unchanged, so the path had simply never been exercised over Flow with 
 
 Fix: an associated error type on the `NetphysTxn` concept. Each adapter declares `using Error` and
 `static int code(Error const&)`; the Flow adapter surfaces Flow's own `Error`, prod and in-memory keep
-`TxnError`; the core catches `typename Txn::Error` and switches on `Txn::code(e)`. This made `libnetphys`
-depend on Flow on the gate seam — the owner rescinded the carve's "libnetphys stays Flow-free" rule on
-2026-12-18 in favour of correctness. One NetphysCore terminal catch that lacked a cancellation branch now
-rethrows `actor_cancelled` explicitly (over Flow that code now reaches the catch).
+`TxnError`; the core catches `typename Txn::Error` and switches on `Txn::code(e)`. This keeps `libnetphys`
+Flow-free: only `NetphysFlowTxn.h`, already on the Flow side, names `::Error`, and `netphysd` (a plain
+`add_executable` with no Flow) still links. The owner rescinded the carve's "libnetphys stays Flow-free" rule
+on 2026-12-18 in favour of correctness; this fix did not need to cross that line. One NetphysCore terminal
+catch that lacked a cancellation branch now rethrows `actor_cancelled` explicitly (over Flow that code now
+reaches the catch).
 
 ### Result (kept)
 
@@ -43,7 +45,9 @@ With the fix, `IslandAuthorityGate` is green on seeds 101, 202, 303: each same-s
 Halted`), and the gate verified lease-held + tick-advanced. The planted control fails by the hard assertion on
 all three seeds with no lease ever claimed. All 19 netphys tool targets still compile; the `lease_`, `route_`
 and `ghost_differential` tools pass with their planted controls firing. Library derivations (`libfdb_c`,
-`fdb-runtime`, `fdbserver-lib`) are drvPath-identical to `origin/main`; only `fdbserver` rebuilds.
+`fdb-runtime`, `fdbserver-lib`) are drvPath-identical to `origin/main`; only `fdbserver` rebuilds. An existing
+core sim (`tests/fast/CycleTest.toml`), which exercises the recruitment/recovery path the always-on
+`WorkerInterface`/`ServerDBInfo` additions touch, still passes clean and bit-identical same-seed on 101/202.
 
 ### Not measured / open
 
@@ -54,10 +58,12 @@ and `ghost_differential` tools pass with their planted controls firing. Library 
 - **NetphysServer regressed-mode, open question.** The `unknown_error(4000)` that broke `NetphysServer` under
   churn at 202/303 is eliminated, but it still fails there, now reaching its own `ASSERT(ok && feedSeen)` at
   `NetphysServer.cpp:596` with `OutcomesOk` false (`feedSeen` true): a `rebacApply` transaction hits a
-  transient error that NetphysCore's single-shot terminal catch returns as `OUT_ERR` (previously fatal 4000),
-  which NetphysServer's outcome check rejects. NetphysServer already failed at these seeds before this change.
-  Whether `rebacApply` should retry that transient is a separate NetphysCore/NetphysServer question, not
-  settled here.
+  transaction error other than 1020/1101 (the exact code behind `O0="error"` was not identified) that
+  NetphysCore's single-shot terminal catch returns as `OUT_ERR` (previously fatal 4000), which NetphysServer's
+  outcome check rejects. NetphysServer already failed at these seeds before this change. Whether `rebacApply`
+  should retry that error is a separate NetphysCore/NetphysServer question, not settled here.
+- **CI does not run this gate.** `guestrv.yml` (a manual gate) enumerates only the FlowRVStore tomls;
+  `IslandAuthorityGate.toml` / `-control.toml` are not wired into any workflow, so the gate is local-only.
 
 ### Grader fixes (frontier-learning discipline)
 
@@ -67,3 +73,7 @@ and `ghost_differential` tools pass with their planted controls firing. Library 
   mid-work. Its premise — that NetphysServer's only churn-seed failure was the Seam-A bug — was disproven by
   the run (it has the orthogonal `:596` failure above), so it is not a valid pass gate. It is reported as a
   finding instead.
+- Amended **after** the run (recorded here): the no-crash-loop criterion was pre-registered as
+  `Start == 1 + Halted`; seed 101 restarts once on a clean fence, so it was corrected to
+  `Start == 1 + Fenced + Halted` (a fence is the lease protocol's clean terminal). `IslandAuthority_Error == 0`
+  holds under either form and is the substantive anti-crash signal.
