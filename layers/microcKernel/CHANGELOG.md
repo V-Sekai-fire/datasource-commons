@@ -133,3 +133,18 @@ second opinion.
 - The earlier levels stayed 8/8 with the full memory decoder.
 - Kept: everything. Zve64x memory is complete; the next frontier is the integer arithmetic not yet implemented
   (multiply, divide, widening and narrowing, carry, fixed-point and saturating, permutes and mask logic).
+
+## Iteration 4 — integer multiply and divide (pre-registered 2026-12-19, before the changes)
+
+- The frontier from iteration 3: Zve64x's integer multiply, divide and multiply-add, which GuestRV refuses and sail
+  runs. GuestRV gains them as sail 0.12 computes them (`model/extensions/V/vext_arith_insts.sail`, MVVTYPE,
+  MVVMATYPE, MVXTYPE, MVXMATYPE): vmul, vmulh, vmulhu, vmulhsu, vdivu, vdiv, vremu, vrem, vmacc, vnmsac, vmadd and
+  vnmsub, each as .vv and .vx. Zve64x leaves out vmulh, vmulhu and vmulhsu at SEW 64, and sail traps them there.
+  MicroC has no divide, so GuestRV divides by shift and subtract over SEW bits; a zero divisor gives a quotient of
+  all ones and a remainder equal to the dividend, and signed overflow gives the dividend and 0, as the spec says.
+- New level `multiply-divide`: those instructions over random operands, with divisors of 0, 1, -1 and the most
+  negative element drawn often enough to happen in every seed.
+- Seeds 25 to 32 for `multiply-divide` and for the seven earlier levels (the earlier ones as a regression check).
+- Success, per seed, and the rule: as in iteration 1.
+- Planted defect for `multiply-divide`: `remainder_sign_from_divisor`, vrem giving its remainder the divisor's sign
+  instead of the dividend's.
