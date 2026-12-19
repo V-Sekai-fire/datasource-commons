@@ -940,6 +940,49 @@ EOF
         exec ${pkgs.llvmPackages_19.clang-tools}/bin/clang-format "$@"
       '';
 
+      # ONNX to StableHLO 1.22.0, the front door for tensor work (layers/vsekaiCommons/design/ACCELERATOR.md):
+      # jaxonnxruntime turns an ONNX graph into a JAX function and the pinned jax 0.12.0.1 lowers it; onnxruntime
+      # 1.27.1 is the reference its outputs must match. nixpkgs has no jaxonnxruntime, so it is pinned here at main
+      # on 2026-11-07 (its last tag, v0.3.0, predates the jax this nixpkgs carries).
+      jaxonnxruntime = pkgs.python3Packages.buildPythonPackage {
+        pname = "jaxonnxruntime";
+        version = "0.3.0-unstable-2026-11-07";
+        pyproject = true;
+        src = pkgs.fetchFromGitHub {
+          owner = "google";
+          repo = "jaxonnxruntime";
+          rev = "631a949abeb6e11d82e4a020e1df1f7fd6302339";
+          hash = "sha256-sKODe7FxQLS3J9jojRhgUl4ooWY5gMr/3yCVQFo1j/s=";
+        };
+        env.SETUPTOOLS_SCM_PRETEND_VERSION = "0.3.0";
+        build-system = with pkgs.python3Packages; [
+          setuptools
+          setuptools-scm
+        ];
+        dependencies = with pkgs.python3Packages; [
+          numpy
+          jax
+          jaxlib
+          absl-py
+          jaxtyping
+          chex
+          onnx
+        ];
+        pythonImportsCheck = [ "jaxonnxruntime.core.call_onnx" ];
+      };
+      onnxToStablehloPython = pkgs.python3.withPackages (ps: [
+        jaxonnxruntime
+        ps.onnxruntime
+      ]);
+      # nix run .#onnx-to-stablehlo -- <model.onnx> <out-prefix>   (or --self-test <dir>)
+      onnxToStablehlo = pkgs.writeShellApplication {
+        name = "onnx-to-stablehlo";
+        text = ''
+          JAX_PLATFORMS=cpu exec ${onnxToStablehloPython}/bin/python3 \
+            ${./layers/microcKernel/frontend/onnx_to_stablehlo.py} "$@"
+        '';
+      };
+
       # The prek hooks of .pre-commit-config.yaml with their system tools, for CI and the desk alike:
       #   nix develop .#format --command prek run --all-files
       formatShell = pkgs.mkShell {
@@ -1193,6 +1236,8 @@ EOF
         netphys-loadclient = netphysLoadclientDrv;
         netphys-tools = netphysToolsDrv;
         netphys-gate = netphysGateDrv;
+        jaxonnxruntime = jaxonnxruntime;
+        onnx-to-stablehlo = onnxToStablehlo;
 
         # Plan C/D Windows cross outputs (llvm-mingw). The toolchain + its cross deps are exposed too
         # so each can be validated on its own (the hard dep is boost-windows).
@@ -1210,6 +1255,10 @@ EOF
       # machine-checked proof that the sidecar never links fdbserver internals.
       # TODO enable once the carve builds: each check fails the flake if the seal is broken.
       checks.${system} = {
+        # The converter's self-test: small models against onnxruntime, then its controls, which must be refused.
+        onnxToStablehlo = pkgs.runCommand "onnx-to-stablehlo-self-test" { } ''
+          HOME=$TMPDIR ${onnxToStablehlo}/bin/onnx-to-stablehlo --self-test "$out"
+        '';
         # `nix why-depends .#netphysd .#fdbserver` must be EMPTY: the sidecar shares no store path with
         # the fdbserver primitive.
         sealNetphysd = pkgs.runCommand "seal-netphysd" { } ''

@@ -363,8 +363,9 @@ The design is not a measured result.
   the measurement will show it.
 - The barrier inside the GPU interpreter must be reached by every lane of the workgroup in uniform control
   flow, or a warp can hang on the GPU while the CPU passes.
-- There is no ONNX-to-StableHLO converter in the pinned nixpkgs. Packaging jaxonnxruntime or onnx-mlir is work,
-  and the choice between them is open.
+- The ONNX-to-StableHLO converter is jaxonnxruntime, pinned in the flake (`nix run .#onnx-to-stablehlo`), with
+  its self-test as a flake check. Its operator coverage is jaxonnxruntime's, so a model with an operator it
+  lacks stops at conversion; each such operator is a handler to add.
 - The CORE.md amendment adds the SIMT extension and `DISPATCH` to the machine. It is the operator's call.
 - The three-limb window, the f32 subnormal fallback and the three-f32 rounding all need sweeps against
   SoftFloat before they are trusted.
@@ -385,3 +386,6 @@ The design is not a measured result.
   checked on legal programs only and is to be deleted. Added the GuestRV proof: GuestRV's `rv64i` step in
   MicroC matches its gold on both cards, llvmpipe, native x86 and `rv64imac`, with zero differences from
   sail-riscv and Spike, at 72 to 102 times below the direct kernel on the cards.
+- v1 (Draft) — 2026-12-19: ONNX enters through jaxonnxruntime in the flake: `onnx-to-stablehlo` refuses any
+  version but jax 0.12.0.1 with StableHLO 1.22.0 (API 9), checks its outputs against onnxruntime 1.27.1, and
+  writes StableHLO text and a 1.22.0 portable artifact.
