@@ -65,9 +65,15 @@ branch apart, the warp runs the lanes whose program counter is lowest, which bri
 end of every `if` and loop of structured code without any extra instruction.
 
 GuestRV is integer-only, so its two prints agree bit for bit, and it is MicroC, so its semantics are Lean's and
-its prints are checked against that. The interpreter in `FlowRVStore.cpp` stays the reference until the MicroC
-GuestRV matches it instruction by instruction under `flowrv_differential`, and the `feat/flowrv-rv64imac`
-decoder work moves into the MicroC source rather than landing twice.
+its prints are checked against that. The RISC-V specification judges what those semantics must be, through
+sail-riscv 0.12, the specification's formal model, with Spike as a second opinion. A hart is a user-mode hart:
+every reserved encoding raises illegal-instruction, a trap leaves the state as it was and records its mcause,
+and an ECALL stops the hart for the host. GuestRV replaces the interpreter in `FlowRV.h` and `FlowRVStore.cpp`.
+FlowRV is checked on legal programs only, since it tolerates encodings the specification reserves (an unused
+funct3 in OP-32 and OP-IMM-32, any funct7 for add and the right shifts, a load with funct3 7); where the two
+differ, FlowRV is wrong. FlowRV is deleted once GuestRV runs everything it runs (`m`, `a`, `c`, F and D, the
+F/D status registers, the Linux system-call bridge and the tick hypercall) and netphysd steps its islands on
+GuestRV; the `feat/flowrv-rv64imac` decoder work moves into the MicroC source rather than landing twice.
 
 An interpreter on a GPU costs speed. A RISC-V register file indexed by `rs1` lives in the GPU's local memory,
 256 bytes per hart, and each instruction pays for its decode. The first proof measured the ceiling, the same
@@ -221,14 +227,14 @@ Every gate here is one of four kinds, and each carries a reverse control: a know
 red, run on the path the gate claims to check.
 
 - Control. A kernel ELF gives the same buffers from `evalKernel`, from GuestRV's C print on the CPU, from
-  GuestRV's Slang print on each card, and from `FlowRVStore`. The reverse controls are a print with an operator
+  GuestRV's Slang print on each card, and from sail-riscv. The reverse controls are a print with an operator
   changed (`^` printed as `|`), whose bytes must differ, a kernel that shifts by 32, a kernel whose lanes read
   a neighbour's cell in the phase it is written, and a tree whose lane test is off by one, each of which
   `evalKernel` must refuse. A control must change the meaning: `<` printed as `<=` in the tree changes no bytes
   under lockstep, because every extra lane writes a cell its own phase reads before the write, so it is a race
   for `evalKernel` to refuse, not a byte-level control.
-- Invariant. On every run, fuzzed ones included, GuestRV's two prints and `FlowRVStore` give the same trace
-  (pc, registers, memory writes) at every instruction. A guest run as one job, cut at every ECALL, or cut at
+- Invariant. On every run, fuzzed ones included, GuestRV's two prints give the same state (pc, registers,
+  memory, cause) for every hart, and x0 stays zero. A guest run as one job, cut at every ECALL, or cut at
   random fuel points ends in the same state. Under the simulator with routing chosen by BUGGIFY, `Unseed` is
   the same on every route, and a planted bit flip on the GPU route must change it. A race-free kernel gives the
   same result for any lane order.
@@ -242,7 +248,7 @@ red, run on the path the gate claims to check.
 - Fuzz. Random valid encodings across I, M, A, C and the SIMT extension, illegal encodings for traps, register
   and memory state biased to edge values (0, −1, `INT64_MIN`, shift amounts 63 and 64), random race-free
   kernels, random workgroup sizes, lane orders, cut points and routes, compared across GuestRV's prints,
-  `FlowRVStore` and sail-riscv. It is seeded, so a failure replays, and every defect it finds is minimized into
+  sail-riscv and Spike. It is seeded, so a failure replays, and every defect it finds is minimized into
   gold for good. With a defect planted in the printer, it must find it within a fixed iteration budget.
 
 ## The first proof
@@ -269,12 +275,51 @@ run the kernels' own SPIR-V ran on the cards directly. That is not the design, s
 the speed ceiling GuestRV on the GPU is measured against, and the round trips bound the routing threshold from
 below.
 
+## The GuestRV proof
+
+`layers/microcKernel/guestrv_proof.sh` ran on 2026-12-19 on the reference desk and printed
+`GUESTRV_PROOF_PASS`. GuestRV's step for `rv64i` (`lean/GuestRV.lean`) has its meaning from Trust-Lean's
+`evalMicroC_uint64`, which gives the gold for every hart of a case file; the harness that runs it a step at a
+time is first checked against one evaluation of the whole loop. Seeded random programs ran in two mixes:
+`spec`, whose control flow only goes forward so that every hart ends in a trap, with reserved encodings,
+misaligned jump targets, accesses outside the hart's memory, EBREAK and random words; and `loops`, legal code
+with backward branches that runs to its budget.
+
+| Cases                  | Harts | Instructions | Gold, C native, C as `rv64imac`, RTX 4090, RTX 3090, llvmpipe | Judge                               |
+| ---------------------- | ----- | ------------ | ------------------------------------------------------------- | ----------------------------------- |
+| `spec`, seeds 1 to 4   | 512   | 21,778       | all match                                                     | sail-riscv and Spike: 0 differences |
+| `loops`, seeds 1 and 2 | 256   | 685,320      | all match                                                     | FlowRV matches                      |
+| Speed program          | 4,096 | 13,647,872   | C native, both cards and llvmpipe match FlowRV                | —                                   |
+
+The `spec` harts ended in every trap a user-mode `rv64i` hart can raise: misaligned target, fetch access fault,
+illegal instruction, breakpoint, load and store access fault, and ECALL. sail-riscv judged every hart,
+configured to `rv64i` with Zicsr and Zifencei and to perform misaligned loads and stores, as GuestRV does; the
+specification leaves that choice to the execution environment. Spike, which traps misaligned accesses and has
+no option to do otherwise, judged the harts that made none, about half. All three controls failed as they must:
+the print with arithmetic right shifts printed as logical ones differed from the gold and the judge refused it
+(18 differences), and cases in which nothing runs were refused.
+
+The speed program computes `c[i] = (a[i] + 3 b[i]) ^ (a[i] >> 5)`, the vector add of the first proof, in 13
+instructions per element over 256 elements per hart. The ceiling is that kernel's own SPIR-V over the same
+1,048,576 elements. Times are the dispatch between GPU timestamps, buffers in device memory.
+
+| Device   | GuestRV, median | Guest instructions per second | Direct kernel, median | GuestRV against the ceiling |
+| -------- | --------------- | ----------------------------- | --------------------- | --------------------------- |
+| RTX 4090 | 939.6 µs        | 14.5 billion                  | 9.2 µs                | 102 times slower            |
+| RTX 3090 | 1,184.3 µs      | 11.5 billion                  | 16.4 µs               | 72 times slower             |
+| llvmpipe | 29,127.5 µs     | 0.47 billion                  | 879.1 µs              | 33 times slower             |
+
+The C print runs the same 13.6 million instructions natively in about 0.14 s on one core, about 100 million a
+second, so a card is 115 to 145 times one core of the desk for this work. Before buffers moved to device
+memory, the RTX 3090, which has no resizable BAR here, read them from system memory and ran the direct kernel
+70 times slower; times taken across the bus measure the bus.
+
 ## Rollout
 
 The work lands in levels, each done when its gates are green.
 
-- Level 1 is GuestRV in MicroC for `rv64i`, then `m`, `a` and `c`, printed to C and Slang, matching
-  `FlowRVStore` and sail-riscv on the CPU and on both cards, with the SIMT extension's lane CSRs and `bar`. Its
+- Level 1 is GuestRV in MicroC for `rv64i`, then `m`, `a` and `c`, printed to C and Slang, judged by sail-riscv
+  and Spike on the CPU and on both cards, with the SIMT extension's lane CSRs and `bar`. Its
   first kernels are the first proof's two, compiled to ELFs and run by GuestRV on every device against
   `evalKernel`, with GuestRV's speed on the GPU measured against the ceiling.
 - Level 2 is the limb reduction and `mul_mat` as kernel ELFs across both cards at once, and the Lean proof that
@@ -309,8 +354,10 @@ at its end, as `islandAuthority` did.
 
 The design is not a measured result.
 
-- GuestRV on a GPU is an interpreter, and its speed against the ceiling the first proof measured is unknown. If
-  the gap is wide, only very parallel work pays for the GPU.
+- GuestRV on a GPU is an interpreter, measured at 72 to 102 times slower on the cards than the same function as
+  a direct kernel (the GuestRV proof). Only very parallel work pays for the GPU until that gap closes:
+  registers in shared memory or GPU registers, decode cached per workgroup, and superinstructions are the
+  levers.
 - The lowest-program-counter rule reconverges structured code; code that `clang` lays out with backward
   branches into the middle of a loop could keep a warp split longer. MicroC's structure makes this rare, and
   the measurement will show it.
@@ -334,4 +381,7 @@ The design is not a measured result.
   throughput-bound jobs on the GPUs; tensor work enters as ONNX, then StableHLO 1.22.0, then MicroC kernels;
   sums as three `int16` limbs; gates of four kinds; and the first proof, the MicroC printers bit-identical
   across Lean, both GPUs, llvmpipe, native x86 and `rv64imac`.
-
+- v1 (Draft) — 2026-12-19: the RISC-V specification, through sail-riscv and Spike, judges GuestRV; FlowRV is
+  checked on legal programs only and is to be deleted. Added the GuestRV proof: GuestRV's `rv64i` step in
+  MicroC matches its gold on both cards, llvmpipe, native x86 and `rv64imac`, with zero differences from
+  sail-riscv and Spike, at 72 to 102 times below the direct kernel on the cards.
