@@ -77,23 +77,6 @@ uint64_t nowMilliseconds() {
 	return static_cast<uint64_t>(g_network->now() * 1000.0);
 }
 
-// Run a libnetphys lease call (which catches netphys::TxnError in its own retry loop) and relabel any
-// TxnError that still escapes — from its trailing onError handshake on a non-retryable code — back to a
-// real Flow Error, so the integer code reaches the trace instead of surfacing as unknown_error(4000) ==
-// SevError, which would fail the determinism gate. It does NOT retry; the lease call already did.
-template <class ResultType, class Operation>
-Future<ResultType> guardTxnError(Operation operation) {
-	try {
-		ResultType value = co_await operation();
-		co_return value;
-	} catch (netphys::TxnError& txnError) {
-		if (txnError.code == netphys::TXN_OPERATION_CANCELLED) {
-			throw; // 1101 == actor_cancelled: never swallowed
-		}
-		throw Error::fromCode(txnError.code);
-	}
-}
-
 // The island loop: claim the lease, then stage an empty attempt and commit it under the epoch fence each
 // cadence, advancing the durable tick, until we are fenced out. The entry actor owns lease release (it must
 // survive this frame's cancellation on a halt), so this loop never releases.
@@ -112,8 +95,7 @@ Future<Void> islandAuthorityCore(Database database,
 	// fence token) and reads back the durable committed tick (claim preserves it -> a bit-identical resume).
 	netphys::ClaimResult claim;
 	for (;;) {
-		claim = co_await guardTxnError<netphys::ClaimResult>(
-		    [&adapter, zone, me]() { return netphys::leaseClaim(adapter, zone, me, nowMilliseconds(), LEASE_TTL_MS); });
+		claim = co_await netphys::leaseClaim(adapter, zone, me, nowMilliseconds(), LEASE_TTL_MS);
 		if (claim.claimed) {
 			break;
 		}
@@ -139,9 +121,7 @@ Future<Void> islandAuthorityCore(Database database,
 			chain.stage(std::vector<std::pair<netphys::ByteString, std::optional<netphys::ByteString>>>{});
 		}
 
-		int outcome = co_await guardTxnError<int>([&adapter, zone, me, &chain]() {
-			return netphys::leaseCommitStaged(adapter, zone, me, chain, nowMilliseconds(), LEASE_TTL_MS);
-		});
+		int outcome = co_await netphys::leaseCommitStaged(adapter, zone, me, chain, nowMilliseconds(), LEASE_TTL_MS);
 		chain.resolve(outcome);
 
 		if (outcome == netphys::LEASE_FENCED) {
@@ -157,13 +137,12 @@ Future<Void> islandAuthorityCore(Database database,
 }
 
 // Release the lease we still hold, in a fresh transaction, outside the cancelled core's frame. leaseRelease
-// catches TxnError internally; the guard only relabels a straggler.
+// handles its own transaction errors and returns an outcome; a cancellation (actor_cancelled) or a genuinely
+// non-retryable error propagates as a Flow Error to the entry actor's handler.
 Future<Void> releaseIslandLease(Database database, Reference<IslandAuthorityState> state) {
 	Transaction transaction(database);
 	netphys::gate::FlowTxnAdapter adapter{ &transaction };
-	co_await guardTxnError<bool>([&adapter, state]() {
-		return netphys::leaseRelease(adapter, ISLAND_AUTHORITY_ZONE, state->owner, state->epoch);
-	});
+	co_await netphys::leaseRelease(adapter, ISLAND_AUTHORITY_ZONE, state->owner, state->epoch);
 	state->held = false;
 }
 

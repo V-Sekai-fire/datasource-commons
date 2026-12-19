@@ -127,6 +127,11 @@ struct MemTxn {
 	template <class T>
 	using Result = Sync<T>;
 
+	// The seam's associated error type. The in-memory driver keeps `TxnError`: Sync's await_resume rethrows the
+	// stored exception unchanged, so the core's `catch (typename Txn::Error&)` receives it intact.
+	using Error = netphys::TxnError;
+	static int code(netphys::TxnError const& p_error) { return p_error.code; }
+
 	Sync<std::optional<netphys::ByteString>> get(netphys::ByteView p_key) {
 		std::string key(p_key);
 		auto own = buffered.find(key);

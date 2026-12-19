@@ -275,6 +275,11 @@ struct FdbCTxn {
 	template <class T>
 	using Result = CTask<T>;
 
+	// The seam's associated error type. The prod driver keeps `TxnError`: CTask's promise rethrows the stored
+	// exception unchanged, so the core's `catch (typename Txn::Error&)` receives it intact.
+	using Error = netphys::TxnError;
+	static int code(netphys::TxnError const& p_error) { return p_error.code; }
+
 	CTask<std::optional<netphys::ByteString>> get(netphys::ByteView key) {
 		FDBFuture* future = fdb_transaction_get(transaction, (const uint8_t*)key.data(), (int)key.size(), 0);
 		co_await FutureAwaiter{ future };

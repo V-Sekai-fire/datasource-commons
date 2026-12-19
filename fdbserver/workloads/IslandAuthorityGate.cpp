@@ -88,8 +88,8 @@ struct IslandAuthorityGateWorkload : TestWorkload {
 	// same accessor the role uses when it claims and commits, so the two can never drift.
 
 	// Read the lease record and the durable tick for one zone in a single transaction, so owner and tick
-	// come from one consistent snapshot. The adapter surfaces a failed read as netphys::TxnError, so the
-	// retry loop branches on .code (actor_cancelled stays a Flow Error and propagates).
+	// come from one consistent snapshot. Over the Flow adapter a failed read propagates Flow's own Error,
+	// so the retry loop branches on .code() (actor_cancelled is rethrown, never swallowed).
 	static Future<Observation> observe(Database cx, uint32_t zone) {
 		Transaction transaction(cx);
 		netphys::gate::FlowTxnAdapter adapter{ &transaction };
@@ -104,12 +104,12 @@ struct IslandAuthorityGateWorkload : TestWorkload {
 				observation.owner = leaseRecord.has_value() ? leaseRecord->owner : 0;
 				observation.tick = stateRaw.has_value() ? netphys::keys::parseU64(*stateRaw) : 0;
 				co_return observation;
-			} catch (netphys::TxnError& error) {
+			} catch (Error& error) {
 				// co_await is not allowed in a catch handler: capture the code, replay below.
-				if (error.code == netphys::TXN_OPERATION_CANCELLED) {
+				if (error.code() == error_code_actor_cancelled) {
 					throw;
 				}
-				transientCode = error.code;
+				transientCode = error.code();
 			}
 			co_await adapter.onError(transientCode);
 		}
@@ -132,6 +132,7 @@ struct IslandAuthorityGateWorkload : TestWorkload {
 			    .detail("Zone", self->zone)
 			    .detail("WaitedSeconds", self->presenceTimeoutSeconds);
 			self->verified = false; // the planted control lands here: FAIL, not skip
+			ASSERT(self->verified); // hard FDB-verdict failure: a run that recruits no role is not a pass
 			co_return;
 		}
 
@@ -176,6 +177,9 @@ struct IslandAuthorityGateWorkload : TestWorkload {
 		    .detail("StartTick", startTick)
 		    .detail("EndTick", lastObservation.tick)
 		    .detail("TickAdvanced", tickAdvanced);
+		// Fail by FDB's own verdict (non-zero exit) unless the recruited role held the lease and advanced the
+		// tick. check() returning false does not fail the run on its own, so the planted control needs this.
+		ASSERT(self->verified);
 		co_return;
 	}
 };

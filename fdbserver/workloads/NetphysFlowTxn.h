@@ -37,22 +37,24 @@ struct BasicFlowTxnAdapter {
 	template <class T>
 	using Result = Future<T>;
 
-	// Non-snapshot, conflict-tracked point read. A failed read surfaces the raw FDB code as TxnError so the
-	// carved guarded commit and rebacApply can branch on 1020; cancellation propagates.
+	// The seam's associated error type. On the Flow driver a failed awaitable is delivered as Flow's own
+	// `Error` (preserved across the coroutine's SAV); the carved core catches `typename Txn::Error` and reads
+	// the raw code through `code()`. A plain `TxnError` cannot be used here: Flow's promise maps any non-`Error`
+	// exception to unknown_error(4000) at the Future boundary, so a `TxnError` thrown by an adapter method would
+	// never reach the core's `catch`. The prod and in-memory drivers keep `TxnError`; both of their task promises
+	// rethrow the stored exception unchanged, so it survives there.
+	using Error = ::Error;
+	static int code(::Error const& p_error) { return p_error.code(); }
+
+	// Non-snapshot, conflict-tracked point read. A failed read propagates Flow's `Error` so the carved guarded
+	// commit and rebacApply can branch on 1020; cancellation (actor_cancelled) propagates the same way.
 	Future<std::optional<ByteString>> get(ByteView p_key) {
 		Key copied = Key(toStringRef(p_key));
-		try {
-			Optional<Value> value = co_await transaction->get(copied);
-			if (value.present()) {
-				co_return std::optional<ByteString>(toByteString(value.get()));
-			}
-			co_return std::optional<ByteString>();
-		} catch (Error& error) {
-			if (error.code() == error_code_actor_cancelled) {
-				throw;
-			}
-			throw TxnError{ error.code() };
+		Optional<Value> value = co_await transaction->get(copied);
+		if (value.present()) {
+			co_return std::optional<ByteString>(toByteString(value.get()));
 		}
+		co_return std::optional<ByteString>();
 	}
 
 	// Forward, key-ordered range [begin, end); `limit` caps rows. Only RelEngine's read fold uses it, and it
@@ -77,27 +79,13 @@ struct BasicFlowTxnAdapter {
 	void clear(ByteView p_key) { transaction->clear(Key(toStringRef(p_key))); }
 
 	Future<Unit> commit() {
-		try {
-			co_await transaction->commit();
-			co_return Unit{};
-		} catch (Error& error) {
-			if (error.code() == error_code_actor_cancelled) {
-				throw;
-			}
-			throw TxnError{ error.code() }; // 1020 (not_committed) -> the caller's terminal CONFLICT
-		}
+		co_await transaction->commit(); // a conflict throws Error(not_committed) -> the caller's terminal CONFLICT
+		co_return Unit{};
 	}
 
 	Future<Unit> onError(int p_code) {
-		try {
-			co_await transaction->onError(Error::fromCode(p_code));
-			co_return Unit{};
-		} catch (Error& error) {
-			if (error.code() == error_code_actor_cancelled) {
-				throw;
-			}
-			throw TxnError{ error.code() };
-		}
+		co_await transaction->onError(Error::fromCode(p_code));
+		co_return Unit{};
 	}
 
 	void reset() { transaction->reset(); }

@@ -271,8 +271,13 @@ typename Txn::template Result<int> rebacApply(Txn& p_txn,
 			*r_committed = CubeAuthority{ controller, clockValue + 1 };
 		}
 		co_return OUT_COMMITTED;
-	} catch (TxnError& error) {
-		if (error.code == TXN_NOT_COMMITTED) {
+	} catch (typename Txn::Error& error) {
+		const int errorCode = Txn::code(error);
+		if (errorCode == TXN_OPERATION_CANCELLED) {
+			throw; // 1101: never swallowed. Over the Flow seam actor_cancelled now reaches this catch, so an
+			       // explicit rethrow is required here or a cancelled txn would leak as OUT_ERR (a zombie actor).
+		}
+		if (errorCode == TXN_NOT_COMMITTED) {
 			co_return OUT_CONFLICT; // 1020: the observed conflict, terminal (never onError)
 		}
 		co_return OUT_ERR;
@@ -361,15 +366,16 @@ public:
 				p_txn.reset();
 				pending.clear();
 				co_return OUT_COMMITTED;
-			} catch (TxnError& error) {
-				if (error.code == TXN_OPERATION_CANCELLED)
+			} catch (typename Txn::Error& error) {
+				const int errorCode = Txn::code(error);
+				if (errorCode == TXN_OPERATION_CANCELLED)
 					throw; // 1101: never swallowed
-				if (error.code == TXN_NOT_COMMITTED) {
+				if (errorCode == TXN_NOT_COMMITTED) {
 					p_txn.reset();
 					pending.clear();
 					co_return OUT_CONFLICT; // 1020: terminal, the observed conflict (fork-count==0 proof)
 				}
-				transient = error.code; // co_await is forbidden in a catch handler: onError after
+				transient = errorCode; // co_await is forbidden in a catch handler: onError after
 			}
 			co_await p_txn.onError(transient); // 1007/1009/1021: transient -> replay the attempt
 		}
@@ -538,14 +544,15 @@ public:
 				co_await p_txn.commit();
 				p_txn.reset();
 				co_return Unit{};
-			} catch (TxnError& error) {
-				if (error.code == TXN_OPERATION_CANCELLED)
+			} catch (typename Txn::Error& error) {
+				const int errorCode = Txn::code(error);
+				if (errorCode == TXN_OPERATION_CANCELLED)
 					throw;
-				if (error.code == TXN_NOT_COMMITTED) {
+				if (errorCode == TXN_NOT_COMMITTED) {
 					p_txn.reset();
 					co_return Unit{};
 				}
-				transient = error.code;
+				transient = errorCode;
 			}
 			co_await p_txn.onError(transient);
 		}
