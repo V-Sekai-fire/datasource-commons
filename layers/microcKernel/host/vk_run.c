@@ -24,13 +24,16 @@
  *
  *   vk_run <kernel.spv> <device> <groups> <iterations> <name:size:key> ...
  *
- * Buffers bind in the listed order, which is the kernel's order. key is the generator key, or -1 for zero.
- * Prints "<kernel> <buffer> <fnv1a>" per buffer after one dispatch, then the submit-to-fence round trip.
+ * Buffers bind in the listed order, which is the kernel's order. key is the generator key, -1 for zero, or
+ * @<file>+<byte offset> for the file's bytes from there. size counts 32-bit words. VK_RUN_PUSH=<n> passes n as a
+ * 32-bit push constant; VK_RUN_DUMP=<dir> writes each buffer to <dir>/<name>.bin after the first dispatch.
+ * Buffers live in device-local memory, filled from and read back to host staging buffers. Prints "<kernel> <buffer>
+ * <fnv1a>" per buffer after one dispatch, then the dispatch time from GPU timestamps, without the copies; every
+ * timed dispatch starts from the initial contents, so a kernel that changes its input times the same work.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <vulkan/vulkan.h>
 
 #include "common.h"
@@ -48,8 +51,14 @@ typedef struct {
 	char name[64];
 	uint32_t size;
 	int key;
+	char path[256];
+	long offset;
 	VkBuffer buffer;
 	VkDeviceMemory memory;
+	VkBuffer upload;
+	VkDeviceMemory uploadMemory;
+	VkBuffer download;
+	VkDeviceMemory downloadMemory;
 	uint32_t* words;
 } Buffer;
 
@@ -67,10 +76,37 @@ static void formatUuid(const uint8_t* uuid, char* out) {
 	*cursor = 0;
 }
 
-static double nowMicroseconds(void) {
-	struct timespec time;
-	clock_gettime(CLOCK_MONOTONIC, &time);
-	return time.tv_sec * 1e6 + time.tv_nsec / 1e3;
+#define HOST_MEMORY (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
+
+static void createBuffer(VkDevice device,
+                         const VkPhysicalDeviceMemoryProperties* properties,
+                         VkDeviceSize bytes,
+                         VkBufferUsageFlags usage,
+                         VkMemoryPropertyFlags wanted,
+                         VkBuffer* buffer,
+                         VkDeviceMemory* memory) {
+	VkBufferCreateInfo bufferInfo = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+	bufferInfo.size = bytes;
+	bufferInfo.usage = usage;
+	CHECK(vkCreateBuffer(device, &bufferInfo, NULL, buffer));
+	VkMemoryRequirements requirements;
+	vkGetBufferMemoryRequirements(device, *buffer, &requirements);
+	uint32_t type = UINT32_MAX;
+	for (uint32_t candidate = 0; candidate < properties->memoryTypeCount && type == UINT32_MAX; candidate++) {
+		if ((requirements.memoryTypeBits & (1u << candidate)) &&
+		    (properties->memoryTypes[candidate].propertyFlags & wanted) == wanted) {
+			type = candidate;
+		}
+	}
+	if (type == UINT32_MAX) {
+		fprintf(stderr, "no memory type with flags %#x\n", (unsigned)wanted);
+		exit(2);
+	}
+	VkMemoryAllocateInfo allocateInfo = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+	allocateInfo.allocationSize = requirements.size;
+	allocateInfo.memoryTypeIndex = type;
+	CHECK(vkAllocateMemory(device, &allocateInfo, NULL, memory));
+	CHECK(vkBindBufferMemory(device, *buffer, *memory, 0));
 }
 
 static int compareDouble(const void* a, const void* b) {
@@ -90,8 +126,17 @@ int main(int argc, char** argv) {
 	int bufferCount = argc - 5;
 	Buffer* buffers = calloc(bufferCount, sizeof(Buffer));
 	for (int index = 0; index < bufferCount; index++) {
-		if (sscanf(argv[5 + index], "%63[^:]:%u:%d", buffers[index].name, &buffers[index].size, &buffers[index].key) !=
-		    3) {
+		Buffer* buffer = &buffers[index];
+		if (sscanf(argv[5 + index],
+		           "%63[^:]:%u:@%255[^+]+%ld",
+		           buffer->name,
+		           &buffer->size,
+		           buffer->path,
+		           &buffer->offset) == 4) {
+			buffer->key = -2;
+			continue;
+		}
+		if (sscanf(argv[5 + index], "%63[^:]:%u:%d", buffer->name, &buffer->size, &buffer->key) != 3) {
 			fprintf(stderr, "bad buffer spec %s\n", argv[5 + index]);
 			return 2;
 		}
@@ -152,32 +197,50 @@ int main(int argc, char** argv) {
 
 	VkPhysicalDeviceMemoryProperties memoryProperties;
 	vkGetPhysicalDeviceMemoryProperties(physical, &memoryProperties);
-	VkMemoryPropertyFlags wanted = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 	for (int index = 0; index < bufferCount; index++) {
 		Buffer* buffer = &buffers[index];
-		VkBufferCreateInfo bufferInfo = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
-		bufferInfo.size = (VkDeviceSize)buffer->size * 4;
-		bufferInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-		CHECK(vkCreateBuffer(device, &bufferInfo, NULL, &buffer->buffer));
-		VkMemoryRequirements requirements;
-		vkGetBufferMemoryRequirements(device, buffer->buffer, &requirements);
-		uint32_t type = UINT32_MAX;
-		for (uint32_t candidate = 0; candidate < memoryProperties.memoryTypeCount && type == UINT32_MAX; candidate++) {
-			if ((requirements.memoryTypeBits & (1u << candidate)) &&
-			    (memoryProperties.memoryTypes[candidate].propertyFlags & wanted) == wanted) {
-				type = candidate;
-			}
-		}
-		VkMemoryAllocateInfo allocateInfo = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
-		allocateInfo.allocationSize = requirements.size;
-		allocateInfo.memoryTypeIndex = type;
-		CHECK(vkAllocateMemory(device, &allocateInfo, NULL, &buffer->memory));
-		CHECK(vkBindBufferMemory(device, buffer->buffer, buffer->memory, 0));
-		CHECK(vkMapMemory(device, buffer->memory, 0, bufferInfo.size, 0, (void**)&buffer->words));
+		VkDeviceSize bytes = (VkDeviceSize)buffer->size * 4;
+		createBuffer(device,
+		             &memoryProperties,
+		             bytes,
+		             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+		                 VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+		             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+		             &buffer->buffer,
+		             &buffer->memory);
+		createBuffer(device,
+		             &memoryProperties,
+		             bytes,
+		             VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+		             HOST_MEMORY,
+		             &buffer->upload,
+		             &buffer->uploadMemory);
+		createBuffer(device,
+		             &memoryProperties,
+		             bytes,
+		             VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+		             HOST_MEMORY,
+		             &buffer->download,
+		             &buffer->downloadMemory);
+		uint32_t* initial;
+		CHECK(vkMapMemory(device, buffer->uploadMemory, 0, bytes, 0, (void**)&initial));
 		for (uint32_t word = 0; word < buffer->size; word++) {
-			buffer->words[word] = buffer->key < 0 ? 0u : generateWord((uint32_t)buffer->key, word);
+			initial[word] = buffer->key < 0 ? 0u : generateWord((uint32_t)buffer->key, word);
 		}
+		if (buffer->key == -2) {
+			FILE* input = fopen(buffer->path, "rb");
+			if (!input || fseek(input, buffer->offset, SEEK_SET) != 0 ||
+			    fread(initial, 4, buffer->size, input) != buffer->size) {
+				fprintf(stderr, "cannot read %u words of %s at %ld\n", buffer->size, buffer->path, buffer->offset);
+				return 2;
+			}
+			fclose(input);
+		}
+		CHECK(vkMapMemory(device, buffer->downloadMemory, 0, bytes, 0, (void**)&buffer->words));
 	}
+	const char* pushText = getenv("VK_RUN_PUSH");
+	uint32_t pushValue = pushText ? (uint32_t)strtoul(pushText, NULL, 0) : 0;
+	VkPushConstantRange pushRange = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 4 };
 
 	VkDescriptorSetLayoutBinding* bindings = calloc(bufferCount, sizeof(VkDescriptorSetLayoutBinding));
 	for (int index = 0; index < bufferCount; index++) {
@@ -194,6 +257,8 @@ int main(int argc, char** argv) {
 	VkPipelineLayoutCreateInfo pipelineLayoutInfo = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
 	pipelineLayoutInfo.setLayoutCount = 1;
 	pipelineLayoutInfo.pSetLayouts = &setLayout;
+	pipelineLayoutInfo.pushConstantRangeCount = pushText ? 1 : 0;
+	pipelineLayoutInfo.pPushConstantRanges = &pushRange;
 	VkPipelineLayout pipelineLayout;
 	CHECK(vkCreatePipelineLayout(device, &pipelineLayoutInfo, NULL, &pipelineLayout));
 
@@ -263,15 +328,60 @@ int main(int argc, char** argv) {
 	VkCommandBuffer commands;
 	CHECK(vkAllocateCommandBuffers(device, &commandInfo, &commands));
 	VkCommandBufferBeginInfo beginInfo = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+	VkQueryPoolCreateInfo queryInfo = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
+	queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
+	queryInfo.queryCount = 2;
+	VkQueryPool queries;
+	CHECK(vkCreateQueryPool(device, &queryInfo, NULL, &queries));
 	CHECK(vkBeginCommandBuffer(commands, &beginInfo));
+	vkCmdResetQueryPool(commands, queries, 0, 2);
+	for (int index = 0; index < bufferCount; index++) {
+		VkBufferCopy region = { 0, 0, (VkDeviceSize)buffers[index].size * 4 };
+		vkCmdCopyBuffer(commands, buffers[index].upload, buffers[index].buffer, 1, &region);
+	}
+	VkMemoryBarrier uploaded = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+	uploaded.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+	uploaded.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+	vkCmdPipelineBarrier(commands,
+	                     VK_PIPELINE_STAGE_TRANSFER_BIT,
+	                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+	                     0,
+	                     1,
+	                     &uploaded,
+	                     0,
+	                     NULL,
+	                     0,
+	                     NULL);
+	vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queries, 0);
 	vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
 	vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, 1, &set, 0, NULL);
+	if (pushText) {
+		vkCmdPushConstants(commands, pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 4, &pushValue);
+	}
 	vkCmdDispatch(commands, groups, 1, 1);
+	vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries, 1);
+	VkMemoryBarrier computed = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+	computed.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+	computed.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+	vkCmdPipelineBarrier(commands,
+	                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+	                     VK_PIPELINE_STAGE_TRANSFER_BIT,
+	                     0,
+	                     1,
+	                     &computed,
+	                     0,
+	                     NULL,
+	                     0,
+	                     NULL);
+	for (int index = 0; index < bufferCount; index++) {
+		VkBufferCopy region = { 0, 0, (VkDeviceSize)buffers[index].size * 4 };
+		vkCmdCopyBuffer(commands, buffers[index].buffer, buffers[index].download, 1, &region);
+	}
 	VkMemoryBarrier toHost = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
-	toHost.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+	toHost.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 	toHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
 	vkCmdPipelineBarrier(
-	    commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &toHost, 0, NULL, 0, NULL);
+	    commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &toHost, 0, NULL, 0, NULL);
 	CHECK(vkEndCommandBuffer(commands));
 	VkFenceCreateInfo fenceInfo = { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
 	VkFence fence;
@@ -292,18 +402,35 @@ int main(int argc, char** argv) {
 		       (unsigned long long)fnv1a(buffers[index].words, buffers[index].size));
 	}
 
+	VkPhysicalDeviceProperties deviceProperties;
+	vkGetPhysicalDeviceProperties(physical, &deviceProperties);
+	double timestampPeriod = deviceProperties.limits.timestampPeriod;
+	const char* dumpDirectory = getenv("VK_RUN_DUMP");
+	for (int index = 0; dumpDirectory && index < bufferCount; index++) {
+		char dumpPath[512];
+		snprintf(dumpPath, sizeof(dumpPath), "%s/%s.bin", dumpDirectory, buffers[index].name);
+		FILE* output = fopen(dumpPath, "wb");
+		if (!output || fwrite(buffers[index].words, 4, buffers[index].size, output) != buffers[index].size) {
+			fprintf(stderr, "cannot write %s\n", dumpPath);
+			return 2;
+		}
+		fclose(output);
+	}
+
 	if (iterations > 0) {
 		double* samples = calloc((size_t)iterations, sizeof(double));
 		for (int iteration = 0; iteration < iterations; iteration++) {
 			CHECK(vkResetFences(device, 1, &fence));
-			double start = nowMicroseconds();
 			CHECK(vkQueueSubmit(queue, 1, &submit, fence));
 			CHECK(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
-			samples[iteration] = nowMicroseconds() - start;
+			uint64_t stamps[2];
+			CHECK(vkGetQueryPoolResults(
+			    device, queries, 0, 2, sizeof stamps, stamps, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT));
+			samples[iteration] = (double)(stamps[1] - stamps[0]) * timestampPeriod / 1000.0;
 		}
 		qsort(samples, (size_t)iterations, sizeof(double), compareDouble);
 		fprintf(stderr,
-		        "%s on %s (%s): round trip us min %.1f median %.1f p99 %.1f over %d\n",
+		        "%s on %s (%s): dispatch us min %.1f median %.1f p99 %.1f over %d\n",
 		        kernel,
 		        deviceName,
 		        uuidText,
