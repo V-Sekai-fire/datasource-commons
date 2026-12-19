@@ -29,7 +29,11 @@
 // One UDP socket per browser, to the authority's first port. The client's HELLO is the first datagram,
 // and whatever the authority answers comes back as a binary frame.
 //
-//   ws_bridge --ws-port 8080 --udp-port 7000
+// On the same port it also serves the client's static files, so the page and the /ws socket share one
+// origin (a page served elsewhere cannot open the socket). A request with a WebSocket key is upgraded; any
+// other GET is a file from the web root, with the client's data/ fetches coming from the data root.
+//
+//   ws_bridge --ws-port 8080 --udp-port 7000 --web-root game/web --data-root game/data
 //
 // The handshake is RFC 6455: Sec-WebSocket-Accept is base64(SHA1(key + the fixed GUID)). The client's
 // frames are masked and the server's are not. A bridge that drops a connection without saying so looks
@@ -46,9 +50,12 @@
 
 #include <openssl/sha.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -198,7 +205,88 @@ Future<Void> writeFrame(Reference<IConnection> connection, std::string frame) {
 	}
 }
 
-Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort, UID id) {
+// The content type for the handful of extensions the tidepool client asks for. A nullptr is the closed-world
+// refusal: an extension not listed here is not served.
+const char* contentType(const std::string& name) {
+	auto ends = [&](const char* suffix) {
+		size_t length = std::strlen(suffix);
+		return name.size() >= length && name.compare(name.size() - length, length, suffix) == 0;
+	};
+	if (ends(".html")) {
+		return "text/html; charset=utf-8";
+	}
+	if (ends(".js")) {
+		return "text/javascript; charset=utf-8";
+	}
+	if (ends(".css")) {
+		return "text/css; charset=utf-8";
+	}
+	if (ends(".json")) {
+		return "application/json";
+	}
+	if (ends(".txt")) {
+		return "text/plain; charset=utf-8";
+	}
+	return nullptr;
+}
+
+// Serve the tidepool client's static files on the same listener as /ws, so the page and the socket it opens
+// share one origin — without that, a page served from anywhere cannot open the socket. The client's assets
+// live in two source dirs: the client itself under webRoot, and the data/ files it fetch()es under dataRoot.
+// This is a dev front door, not a web server: GET only, a closed set of extensions, no "..", and nothing
+// outside the two roots is reachable. The whole file goes back in one HTTP/1.1 reply and the connection then
+// closes.
+Future<Void> serveStatic(Reference<IConnection> connection,
+                         std::string head,
+                         std::string webRoot,
+                         std::string dataRoot,
+                         UID id) {
+	std::string notFound = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+	// The request line is METHOD SP target SP HTTP/x.y, on the first line of the head.
+	size_t methodEnd = head.find(' ');
+	size_t targetEnd = methodEnd == std::string::npos ? std::string::npos : head.find(' ', methodEnd + 1);
+	std::string method = methodEnd == std::string::npos ? std::string() : head.substr(0, methodEnd);
+	std::string target = methodEnd == std::string::npos || targetEnd == std::string::npos
+	                         ? std::string()
+	                         : head.substr(methodEnd + 1, targetEnd - methodEnd - 1);
+	size_t query = target.find('?');
+	if (query != std::string::npos) {
+		target.erase(query);
+	}
+	std::string name = target == "/" || target.empty() ? std::string("index.html")
+	                                                    : target.substr(target[0] == '/' ? 1 : 0);
+
+	const char* type = contentType(name);
+	if (method != "GET" || type == nullptr || name.find("..") != std::string::npos) {
+		TraceEvent("WsBridgeStatic", id).detail("Target", target).detail("Status", 404);
+		co_await writeFrame(connection, notFound);
+		co_return;
+	}
+
+	// data/* is the client's fetch() tree (dataRoot); everything else is the client itself (webRoot).
+	std::string path =
+	    name.rfind("data/", 0) == 0 ? dataRoot + "/" + name.substr(std::strlen("data/")) : webRoot + "/" + name;
+	std::ifstream file(path, std::ios::binary);
+	if (!file) {
+		TraceEvent("WsBridgeStatic", id).detail("Name", name).detail("Status", 404);
+		co_await writeFrame(connection, notFound);
+		co_return;
+	}
+	std::string body((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+	std::string response = "HTTP/1.1 200 OK\r\nContent-Type: " + std::string(type) +
+	                       "\r\nContent-Length: " + std::to_string(body.size()) +
+	                       "\r\nConnection: close\r\n\r\n" + body;
+	TraceEvent("WsBridgeStatic", id).detail("Name", name).detail("Bytes", body.size()).detail("Status", 200);
+	co_await writeFrame(connection, response);
+	co_return;
+}
+
+Future<Void> serveConnection(Reference<IConnection> connection,
+                             uint16_t udpPort,
+                             UID id,
+                             std::string webRoot,
+                             std::string dataRoot) {
 	std::string buffer;
 	bool upgraded = false;
 	uint64_t sent = 0, received = 0;
@@ -216,7 +304,7 @@ Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort
 			    .detail("Received", received);
 			co_return;
 		}
-		buffer.append(scratch, n);
+		buffer.append(reinterpret_cast<const char*>(scratch), n);
 		auto end = findHeadEnd(buffer);
 		if (end == std::string::npos) {
 			if (buffer.size() > (64 << 10)) {
@@ -229,7 +317,9 @@ Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort
 		buffer.erase(0, end + 4);
 		auto keyAt = head.find("Sec-WebSocket-Key:");
 		if (keyAt == std::string::npos) {
-			TraceEvent(SevWarnAlways, "WsBridgeNoKey", id);
+			// Not a WebSocket upgrade: a plain browser GET for the page or one of its assets. Serve it on
+			// this same port so the page and /ws share one origin, then close.
+			co_await serveStatic(connection, head, webRoot, dataRoot, id);
 			co_return;
 		}
 		size_t keyStart = head.find(':', keyAt) + 2;
@@ -300,16 +390,27 @@ Future<Void> serveConnection(Reference<IConnection> connection, uint16_t udpPort
 	co_return;
 }
 
-Future<Void> serve(uint16_t wsPort, uint16_t udpPort) {
+Future<Void> serve(uint16_t wsPort, uint16_t udpPort, std::string webRoot, std::string dataRoot) {
 	Reference<IListener> listener =
 	    INetworkConnections::net()->listen(NetworkAddress(IPAddress(0), wsPort, false, false));
-	TraceEvent("WsBridgeListen").detail("WebSocketPort", wsPort).detail("UdpPort", udpPort);
+	TraceEvent("WsBridgeListen")
+	    .detail("WebSocketPort", wsPort)
+	    .detail("UdpPort", udpPort)
+	    .detail("WebRoot", webRoot)
+	    .detail("DataRoot", dataRoot);
 	UID id = deterministicRandom()->randomUniqueID();
+	// Connections run concurrently: a browser opens many short HTTP connections to load the page (and keeps
+	// one long WebSocket open), so serving them one at a time stalls after the first. Each connection's future
+	// is held here so Flow does not cancel it the moment it is created; finished ones are pruned so the list
+	// does not grow without bound.
+	std::vector<Future<Void>> inFlight;
 	while (true) {
 		Reference<IConnection> connection = co_await listener->accept();
-		// One connection at a time on this bridge: the world's first port serves the first browser, and a
-		// second connection waits. The client reconnects, which is what a browser does anyway.
-		co_await serveConnection(connection, udpPort, id);
+		inFlight.erase(std::remove_if(inFlight.begin(),
+		                              inFlight.end(),
+		                              [](const Future<Void>& f) { return f.isReady(); }),
+		               inFlight.end());
+		inFlight.push_back(serveConnection(connection, udpPort, id, webRoot, dataRoot));
 	}
 }
 
@@ -319,10 +420,12 @@ int main(int argc, char** argv) {
 	platformInit();
 	uint16_t wsPort = static_cast<uint16_t>(std::atoi(argumentValue(argc, argv, "--ws-port", "8080").c_str()));
 	uint16_t udpPort = static_cast<uint16_t>(std::atoi(argumentValue(argc, argv, "--udp-port", "7000").c_str()));
+	std::string webRoot = argumentValue(argc, argv, "--web-root", "game/web");
+	std::string dataRoot = argumentValue(argc, argv, "--data-root", "game/data");
 	setupNetwork();
 	// runNetwork() turns the network thread and returns; the actor it runs is the future handed to it, so
 	// the bridge is started as a Future and the process leaves when the network does.
-	Future<Void> bridge = serve(wsPort, udpPort);
+	Future<Void> bridge = serve(wsPort, udpPort, webRoot, dataRoot);
 	runNetwork();
 	flushAndExit(0);
 	return 0;
