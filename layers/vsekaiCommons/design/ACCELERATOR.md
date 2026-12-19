@@ -1,7 +1,10 @@
-# StableHLO on the GPU as a recruited FoundationDB role
+# StableHLO on the GPU: a recruited accelerator role (v1)
 
-Status: proposal. Nothing here is built yet. The parts it reuses are named with the repository and file
-they live in, so each claim can be checked against the code.
+**Status:** Draft · **Contributors:** K. S. Ernest (iFire) Lee; V-Sekai
+
+This note proposes how the cluster runs StableHLO on a GPU, as a role the cluster controller recruits. Nothing
+here is built yet; the parts it reuses are named with the repository and file they live in, so each claim can
+be checked against the code. The role's code is planned for `fdbserver/accelerator/`.
 
 ## Objective
 
