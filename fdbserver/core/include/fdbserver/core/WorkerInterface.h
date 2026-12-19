@@ -27,6 +27,7 @@
 #include "fdbserver/core/TLogInterface.h"
 #include "fdbserver/core/RatekeeperInterface.h"
 #include "fdbclient/ConsistencyScanInterface.h"
+#include "fdbserver/core/IslandAuthorityInterface.h"
 #include "fdbserver/core/ResolverInterface.h"
 #include "fdbclient/ClientBooleanParams.h"
 #include "fdbclient/ProcessClass.h"
@@ -52,6 +53,7 @@ struct WorkerInterface {
 	RequestStream<struct InitializeDataDistributorRequest> dataDistributor;
 	RequestStream<struct InitializeRatekeeperRequest> ratekeeper;
 	RequestStream<struct InitializeConsistencyScanRequest> consistencyScan;
+	RequestStream<struct InitializeIslandAuthorityRequest> islandAuthority;
 	RequestStream<struct InitializeResolverRequest> resolver;
 	RequestStream<struct InitializeStorageRequest> storage;
 	RequestStream<struct InitializeLogRouterRequest> logRouter;
@@ -126,7 +128,8 @@ struct WorkerInterface {
 			           backup,
 			           updateServerDBInfo,
 			           rangePartitionedBackup,
-			           cdcProxy);
+			           cdcProxy,
+			           islandAuthority);
 		} else {
 			ASSERT(ar.protocolVersion().isValid());
 			serializer(ar,
@@ -158,6 +161,8 @@ struct WorkerInterface {
 			if (ar.protocolVersion().hasNativeCdc()) {
 				serializer(ar, cdcProxy);
 			}
+			// Appended last and unconditionally: a new fork field, not protocol-version gated.
+			serializer(ar, islandAuthority);
 		}
 	}
 };
@@ -448,6 +453,7 @@ struct RegisterWorkerRequest {
 	Optional<DataDistributorInterface> distributorInterf;
 	Optional<RatekeeperInterface> ratekeeperInterf;
 	Optional<ConsistencyScanInterface> consistencyScanInterf;
+	Optional<IslandAuthorityInterface> islandAuthorityInterf;
 	Standalone<VectorRef<StringRef>> issues;
 	std::vector<NetworkAddress> incompatiblePeers;
 	ReplyPromise<RegisterWorkerReply> reply;
@@ -467,11 +473,12 @@ struct RegisterWorkerRequest {
 	                      Optional<ConsistencyScanInterface> csInterf,
 	                      bool degraded,
 	                      bool recoveredDiskFiles,
-	                      Optional<UID> clusterId)
+	                      Optional<UID> clusterId,
+	                      Optional<IslandAuthorityInterface> iaInterf = Optional<IslandAuthorityInterface>())
 	  : wi(wi), initialClass(initialClass), processClass(processClass), priorityInfo(priorityInfo),
 	    generation(generation), distributorInterf(ddInterf), ratekeeperInterf(rkInterf),
-	    consistencyScanInterf(csInterf), degraded(degraded), recoveredDiskFiles(recoveredDiskFiles),
-	    clusterId(clusterId) {}
+	    consistencyScanInterf(csInterf), islandAuthorityInterf(iaInterf), degraded(degraded),
+	    recoveredDiskFiles(recoveredDiskFiles), clusterId(clusterId) {}
 
 	template <class Ar>
 	void serialize(Ar& ar) {
@@ -489,7 +496,8 @@ struct RegisterWorkerRequest {
 		           reply,
 		           degraded,
 		           recoveredDiskFiles,
-		           clusterId);
+		           clusterId,
+		           islandAuthorityInterf);
 	}
 };
 
@@ -869,6 +877,19 @@ struct InitializeConsistencyScanRequest {
 
 	InitializeConsistencyScanRequest() = default;
 	explicit InitializeConsistencyScanRequest(UID uid) : reqId(uid) {}
+	template <class Ar>
+	void serialize(Ar& ar) {
+		serializer(ar, reqId, reply);
+	}
+};
+
+struct InitializeIslandAuthorityRequest {
+	constexpr static FileIdentifier file_identifier = 4710333;
+	UID reqId;
+	ReplyPromise<IslandAuthorityInterface> reply;
+
+	InitializeIslandAuthorityRequest() = default;
+	explicit InitializeIslandAuthorityRequest(UID uid) : reqId(uid) {}
 	template <class Ar>
 	void serialize(Ar& ar) {
 		serializer(ar, reqId, reply);

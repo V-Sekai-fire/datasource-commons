@@ -326,6 +326,24 @@
         ./fdbserver/core/WorkerSupport.cpp
         ./fdbserver/core/include/fdbserver/core/WorkerInterface.h
         ./fdbserver/core/include/fdbserver/core/ProcessClassRecruitment.h
+        # The IslandAuthority singleton role: its own files plus the carried Apple files that wire its
+        # recruitment. All-or-nothing — every file the role touches is listed so the library builds keep
+        # taking Apple's untouched copies (and so their hashes), and only the full .#fdbserver carries it.
+        ./fdbserver/core/include/fdbserver/core/IslandAuthorityInterface.h
+        ./fdbserver/islandauthority
+        ./fdbserver/workloads/IslandAuthorityGate.cpp
+        ./fdbserver/workloads/IslandAuthorityGate.toml
+        ./fdbserver/workloads/IslandAuthorityGate-control.toml
+        ./fdbserver/core/include/fdbserver/core/ServerDBInfo.h
+        ./fdbserver/core/include/fdbserver/core/Knobs.h
+        ./fdbserver/core/ServerKnobs.cpp
+        ./fdbserver/core/ProcessClassRecruitment.cpp
+        ./fdbserver/clustercontroller/SingletonRoles.h
+        ./fdbserver/clustercontroller/ClusterController.h
+        ./fdbserver/clustercontroller/ClusterController.cpp
+        ./fdbserver/worker/worker.cpp
+        ./fdbserver/worker/CMakeLists.txt
+        ./fdbserver/CMakeLists.txt
       ];
 
       # .#fdbserver-lib — fdbserver as a static library, for simulation programs built outside this tree:

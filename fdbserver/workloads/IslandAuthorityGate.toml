@@ -1,0 +1,17 @@
+# IslandAuthorityGate — Level-1 sim gate for the recruited IslandAuthority role (the netphys island
+# authority). With island_authority_enabled = true the cluster controller recruits one IslandAuthority
+# worker; it claims zone 0's island lease and commits a tick under the lease epoch each cadence (Level 1 is
+# guest-free, so the tick advances on empty fenced commits). The gate asserts the interface is present in
+# ServerDBInfo, that zone 0's lease owner is the recruited role, and that zone 0's durable tick advances.
+# Planted control: with the knob off no role is recruited, so check() fails — see
+# IslandAuthorityGate-control.toml. This is a gate that can fail.
+[[knobs]]
+island_authority_enabled = true
+
+[[test]]
+testTitle = 'IslandAuthorityGate'
+    [[test.workload]]
+    testName = 'IslandAuthorityGate'
+    zone = 0
+    presenceTimeoutSeconds = 60.0
+    tickTimeoutSeconds = 30.0
