@@ -77,6 +77,7 @@
           ./design
           ./AGENTS.md
           ./nix-dev.md
+          ./CHANGELOG.md
           # The Nix-in-Docker build driver reads no source at build time (it clones the
           # tree inside the container and calls `nix build`), so keep it out of src to
           # hold every derivation hash — and so its Cachix entry — steady.
