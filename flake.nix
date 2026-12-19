@@ -320,6 +320,12 @@
         ./fdbserver/workloads/NetphysServer.toml
         ./fdbserver/workloads/RelEngine.cpp
         ./fdbserver/workloads/RelEngine.h
+        # The V-Sekai commons role registration. These three are carried copies of Apple's core files with the
+        # nine commons roles added; only the full .#fdbserver needs them. Listed here so the library builds
+        # (.#libfdb_c, .#fdb-runtime, .#fdbserver-lib) take Apple's untouched copies and keep their hashes.
+        ./fdbserver/core/WorkerSupport.cpp
+        ./fdbserver/core/include/fdbserver/core/WorkerInterface.h
+        ./fdbserver/core/include/fdbserver/core/ProcessClassRecruitment.h
       ];
 
       # .#fdbserver-lib — fdbserver as a static library, for simulation programs built outside this tree:
