@@ -47,23 +47,31 @@ unchanged; `clang-format-19` clean.
   with one writer per cube (the island authority serialises rebacApply for a zone). Under genuine concurrency
   the resolve is NOT fully discriminating: for STATE and TAKE, `rebacLanded` (`controller == player`) equals
   the action's own precondition, so a *different* writer's clock bump that leaves `controller == player` would
-  be credited to this request on the clock alone. GRAB and RELEASE are discriminated by the hold rows. The
+  be credited to this request on the clock alone. Only RELEASE is discriminated by its hold row (precondition
+  `holds == player` is disjoint from its post-state holds-absent); a GRAB re-grab by the holder is not. The
   `rebac_differential` rows are all single-writer; concurrency is unmeasured.
 - **`NetphysHold.h::releaseLapsedHold` has the same single-shot `OUT_ERR` shape** rebacApply had, and would
   need the same idempotent resolve if converted. Left as-is (out of scope); today it cannot throw a transient.
 - **The bug was live in simulation, and `NetphysServer` could not see it (grader flaw).** Seed 303 injects
-  `commit_unknown_result` (~38 BUGGIFY hits), and the `NetphysServer` `Unseed` shifted 13323 → 59452 when the
+  `commit_unknown_result` (~13 such events in the trace), and the `NetphysServer` `Unseed` shifted 13323 → 59452 when the
   fix took the resolve path instead of re-applying — i.e. a landed-1021 double-bump ran at 303 on the pre-fix
   code. `NetphysServer` still reported `OutcomesOk == 1` because its outcome check reads the Outcome, not the
   clock, so it never saw the double-bump. The `rebac_differential` clock assertions are what catch it. Both
   101/303 now run twice with bit-identical `Unseed` (51597, 59452).
-- **MicroC proof of `rebacLanded`.** Proved in `layers/vsekaiCommons/morton/lean/RebacLanded.lean`
-  (Trust-Lean MicroC): `rebac_landed_spec` is a full ∀ over all inputs, with round-trip and per-action
-  lemmas and only the standard Lean axioms; the emitted C mirrors `detail::rebacLanded`. Faithfulness caveat
-  (proved, not hand-waved): the predicate reads "landed OR already in that state" — strictly a *landed* test
-  only for RELEASE; for GRAB/TAKE/STATE a never-landed commit can read as landed. The clock guard
-  (`clock == committedClock`) covers that case (a commit that did not land did not advance the clock), so the
-  resolve is correct; the residual concurrent-writer window is the one noted above.
+- **MicroC proof of `rebacLanded`.** In `layers/vsekaiCommons/morton/lean/RebacLanded.lean` (Trust-Lean
+  MicroC), `rebac_landed_spec` proves — over all inputs, with round-trip and per-action lemmas and only the
+  standard Lean axioms — that the emitted C computes the hand-written `landedSpec` table. Two gaps, named:
+  (a) the table's faithfulness to the authority model (`Authority.lean`) is NOT proved — it was verified by
+  reading (the Lean item linking the two lake projects was skipped); (b) the emitted C is never compiled or
+  diffed against `detail::rebacLanded` in NetphysCore.h, which is a hand transcription of the same table.
+  Faithfulness caveat (found by reading `Authority.lean`): the predicate reads "landed OR already in that
+  state" — strictly a *landed* test only for RELEASE; for GRAB/TAKE/STATE a never-landed commit can read as
+  landed, which `rebac_differential` rows 8-9 and the clock guard (`clock == committedClock`) cover (a commit
+  that did not land did not advance the clock).
+- **A landed 1031 still reopens the hole one level up.** 1031 is not retried here, so a *landed* timed-out
+  commit propagates to `OUT_ERR` at netphysd; if the client retries the request, a fresh `rebacApply` re-opens
+  the same false-DENY/double-bump at the request level. The lease avoids this with a `p_resend` resolve on the
+  next tick, so "matching the lease" is only partly true. Pre-existing shape, not a regression; unmeasured.
 
 ## 2026-12-18 — rebacApply retries transients (fewer modes, no OUT_ERR)
 

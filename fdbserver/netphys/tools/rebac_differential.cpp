@@ -31,8 +31,11 @@
 // Rows 1-4 exercise the no-fault, blocked, terminal-conflict (1020) and replay-a-not-landed-transient (1007)
 // paths, which hold today. Rows 5-7 are the landed-1021 idempotency rows: they FAIL on the current code
 // (the clock double-bumps on GRAB/STATE, and the replayed RELEASE returns OUT_DENIED) -- the bug this gate
-// exists to catch. Row 8 is the planted control: a known-correct GRAB asserted against the off-by-one clock
-// the bug produces, which the harness must CATCH, proving the clock comparison can see a wrong value.
+// exists to catch. Rows 8-9 are the clock-guard rows: a NOT-landed 1021 (UNKNOWN_LOST) on STATE/TAKE, whose
+// rebacLanded predicate (controller == player) is already true, so only the clock guard keeps the resolve
+// from firing on the unchanged clock and dropping the write. Row 10 is the planted control: a known-correct
+// GRAB asserted against the off-by-one clock the bug produces, which the harness must CATCH, proving the
+// clock comparison can see a wrong value.
 #include "fdbserver/netphys/NetphysCore.h"
 #include "fdbserver/netphys/NetphysKeys.h"
 #include "fdbserver/netphys/tools/MemTxn.h"
@@ -262,7 +265,44 @@ int main() {
 		expectTrue("7. the armed 1021 was consumed", faults.armed.empty(), "the fault reached the Txn");
 	}
 
-	// 8. PLANTED CONTROL. A known-correct GRAB (free cube, no fault) commits clock c -> c+1 = 6. We assert the
+	// 8. STATE whose commit did NOT land, then reported 1021 (UNKNOWN_LOST). The replay re-reads the clock
+	//    UNCHANGED (c, not c+1), so the landed-commit resolve must NOT fire -- the attempt re-applies and the
+	//    clock reaches c+1. STATE's rebacLanded (controller == player) is its own precondition, so WITHOUT the
+	//    clock guard the resolve would fire on the unchanged clock and silently drop the write at clock c.
+	{
+		std::map<std::string, std::string> store;
+		seedU32(store, 9, PLAYER); // P holds
+		seedU32(store, 4, PLAYER); // and owns, so STATE is allowed
+		seedClock(store, 5); // c = 5
+		MemFaults faults;
+		faults.armed = { CommitFault::UNKNOWN_LOST };
+		int outcome = runRebac(store, faults, PLAYER, netphys::ACTION_STATE);
+		expectAuthority("8. STATE, not-landed 1021: re-applies to c+1 (clock guard)",
+		                outcome,
+		                readAuthority(store),
+		                Expectation{ netphys::OUT_COMMITTED, true, PLAYER, PLAYER, 6 });
+		expectTrue("8. the armed 1021 was consumed", faults.armed.empty(), "the fault reached the Txn");
+	}
+
+	// 9. TAKE that P already controls, whose commit did NOT land (1021 UNKNOWN_LOST). As with STATE, TAKE's
+	//    rebacLanded (controller == player) already holds, so only the clock guard keeps the resolve from
+	//    firing on the unchanged clock: the attempt re-applies and reaches c+1.
+	{
+		std::map<std::string, std::string> store;
+		seedU32(store, 9, PLAYER); // P holds
+		seedU32(store, 4, PLAYER); // and already controls
+		seedClock(store, 5); // c = 5
+		MemFaults faults;
+		faults.armed = { CommitFault::UNKNOWN_LOST };
+		int outcome = runRebac(store, faults, PLAYER, netphys::ACTION_TAKE);
+		expectAuthority("9. TAKE, not-landed 1021: re-applies to c+1 (clock guard)",
+		                outcome,
+		                readAuthority(store),
+		                Expectation{ netphys::OUT_COMMITTED, true, PLAYER, PLAYER, 6 });
+		expectTrue("9. the armed 1021 was consumed", faults.armed.empty(), "the fault reached the Txn");
+	}
+
+	// 10. PLANTED CONTROL. A known-correct GRAB (free cube, no fault) commits clock c -> c+1 = 6. We assert the
 	//    off-by-one c+2 = 7 the bug produces. The harness MUST catch this mismatch (CAUGHT); a harness that
 	//    reported MISSED could not tell the correct clock from the double-bumped one, so rows 5 and 7 would
 	//    prove nothing.
@@ -272,12 +312,12 @@ int main() {
 		MemFaults faults;
 		int outcome = runRebac(store, faults, PLAYER, netphys::ACTION_GRAB);
 		g_planted = true;
-		expectAuthority("8. PLANTED: wrong clock c+2 must be caught",
+		expectAuthority("10. PLANTED: wrong clock c+2 must be caught",
 		                outcome,
 		                readAuthority(store),
 		                Expectation{ netphys::OUT_COMMITTED, true, PLAYER, PLAYER, 7 });
 		g_planted = false;
-		expectTrue("8. the planted wrong value was caught", g_caught == 1, "the clock comparison can see it");
+		expectTrue("10. the planted wrong value was caught", g_caught == 1, "the clock comparison can see it");
 	}
 
 	std::printf("RESULT: %s\n",
