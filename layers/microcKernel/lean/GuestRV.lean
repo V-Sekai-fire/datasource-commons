@@ -264,6 +264,8 @@ inductive Defect where
   | remainderSignFromDivisor
   | signedWideningZeroExtends
   | roundingModeIgnored
+  | carryInIgnored
+  | iotaInclusive
   deriving BEq, Repr, Inhabited
 
 def Defect.name : Defect → String
@@ -278,11 +280,13 @@ def Defect.name : Defect → String
   | .remainderSignFromDivisor => "remainder_sign_from_divisor"
   | .signedWideningZeroExtends => "signed_widening_zero_extends"
   | .roundingModeIgnored => "rounding_mode_ignored"
+  | .carryInIgnored => "carry_in_ignored"
+  | .iotaInclusive => "iota_inclusive"
 
 def allDefects : List Defect :=
   [.vlOffByOne, .maskIgnored, .swappedSubtract, .shiftRightKindsSwapped, .unsignedLessThan, .reductionWithoutScalar,
     .strideIgnored, .remainderSignFromDivisor, .signedWideningZeroExtends,
-    .roundingModeIgnored]
+    .roundingModeIgnored, .carryInIgnored, .iotaInclusive]
 
 def vectorRegisterBytes : Nat := 16
 
@@ -517,7 +521,82 @@ def integerVector (defect : Defect) : MicroCStmt :=
   .ite (either (either (negate groupsAligned) maskOverlap) multiplyAtSew64) illegal
     (switchOn (var "funct6") ((0x17, merge) :: arms) illegal)
 
-/-- OPMVV: the reductions, vmv.x.s, vcpop.m and vfirst.m. -/
+/-- vadc, vmadc, vsbc and vmsbc (OPIVV, OPIVX, OPIVI funct6 0x10 to 0x13). vm = 0 takes the carry or borrow in from
+v0; vadc and vsbc have no vm = 1 form. vmadc and vmsbc write a mask, so their destination is any register. -/
+def carryVector (defect : Defect) : MicroCStmt :=
+  let left := var "left"
+  let right := var "right"
+  let carryIn := if defect == .carryInIgnored then literal 0 else bitAnd (bitXor (var "vm") (literal 1)) (maskBit i)
+  let writesMask := isOne (bitAnd (var "funct6") (literal 1))
+  let isSubtract := isOne (bitAnd (shiftRight (var "funct6") (literal 1)) (literal 1))
+  let formOk := either (isZero (var "f3")) (either (equal (var "f3") (literal 4))
+    (both (equal (var "f3") (literal 3)) (negate isSubtract)))
+  -- Carry out of left + right + carry, or borrow out of left - right - carry, at SEW, with nothing wider than 64 bits.
+  let outOf := .ite isSubtract
+    (seqs [assign "sum" (bitAnd (minus left right) (widthMask sew)),
+      .ite (either (less left right) (less (var "sum") (var "carry"))) (assign "carryOut" (literal 1))
+        (assign "carryOut" (literal 0))])
+    (seqs [assign "sum" (bitAnd (plus left right) (widthMask sew)),
+      .ite (either (less (var "sum") left) (less (bitAnd (plus (var "sum") (var "carry")) (widthMask sew)) (var "sum")))
+        (assign "carryOut" (literal 1)) (assign "carryOut" (literal 0))])
+  let body := seqs [
+    .ite (isOne carryIn) (assign "carry" (literal 1)) (assign "carry" (literal 0)),
+    .ite writesMask (seqs [outOf, writeMaskBit (var "rd") i (var "carryOut")])
+      (.ite isSubtract (writeDestination (minus (minus left right) (var "carry")))
+        (writeDestination (plus (plus left right) (var "carry"))))]
+  let groupsAligned := both (aligned (var "rs2") "groupRegisters")
+    (both (either (negate (isZero (var "f3"))) (aligned (var "rs1") "groupRegisters"))
+      (either writesMask (aligned (var "rd") "groupRegisters")))
+  let sumNeedsCarry := both (negate writesMask) (either (isOne (var "vm")) (isZero (var "rd")))
+  .ite (both (both formOk groupsAligned) (negate sumNeedsCarry)) (elementLoop body (allActive := true)) illegal
+
+/-- The mask logical instructions (OPMVV funct6 0x18 to 0x1f, vm = 1 only), bit by bit over [0, vl). -/
+def maskLogical : MicroCStmt :=
+  let left := maskBitOf (var "rs2") i
+  let right := maskBitOf (var "rs1") i
+  let flip (e : MicroCExpr) := bitXor e (literal 1)
+  let arms : List (Nat × MicroCExpr) := [(0x18, bitAnd left (flip right)), (0x19, bitAnd left right),
+    (0x1a, bitOr left right), (0x1b, bitXor left right), (0x1c, bitOr left (flip right)),
+    (0x1d, flip (bitAnd left right)), (0x1e, flip (bitOr left right)), (0x1f, flip (bitXor left right))]
+  .ite (isOne (var "vm"))
+    (seqs [assign "i" (literal 0),
+      .while_ (less i (var "vl")) (seqs [
+        switchOn (var "funct6") (arms.map fun (funct6, bit) => (funct6, writeMaskBit (var "rd") i bit)) .skip,
+        assign "i" (plus i (literal 1))])])
+    illegal
+
+/-- VMUNARY0 (OPMVV funct6 0x14): vmsbf, vmsof, vmsif, viota and vid. The source mask is read from a copy taken
+first, as sail reads it whole, so a destination that overlaps it cannot change what later elements see. -/
+def maskUnary (defect : Defect) : MicroCStmt :=
+  let sourceBit := bitAnd (shiftRight (.arrayAccess (var "scratch") (plus (literal 16) (bitAnd (shiftRight i (literal 6))
+      (literal 1)))) (bitAnd i (literal 63))) (literal 1)
+  let active := isOne (bitOr (var "vm") (maskBit i))
+  let loop (body : MicroCStmt) := seqs [
+    .store (var "scratch") (literal 16) (.arrayAccess (var "v") (times (var "rs2") (literal 2))),
+    .store (var "scratch") (literal 17) (.arrayAccess (var "v") (plus (times (var "rs2") (literal 2)) (literal 1))),
+    assign "found" (literal 0), assign "i" (literal 0),
+    .while_ (less i (var "vl")) (seqs [whenTrue active body, assign "i" (plus i (literal 1))])]
+  let setBefore (inclusive : Bool) :=
+    let mark := .ite (isZero (var "found")) (writeMaskBit (var "rd") i (literal 1)) (writeMaskBit (var "rd") i (literal 0))
+    let see := whenTrue (isOne sourceBit) (assign "found" (literal 1))
+    loop (if inclusive then seqs [mark, see] else seqs [see, mark])
+  let setOnly := loop (.ite (both (isOne sourceBit) (isZero (var "found")))
+    (seqs [writeMaskBit (var "rd") i (literal 1), assign "found" (literal 1)]) (writeMaskBit (var "rd") i (literal 0)))
+  let iota := loop (if defect == .iotaInclusive
+    then seqs [whenTrue (isOne sourceBit) (assign "found" (plus (var "found") (literal 1))), writeDestination (var "found")]
+    else seqs [writeDestination (var "found"), whenTrue (isOne sourceBit) (assign "found" (plus (var "found") (literal 1)))])
+  let maskedIntoV0 := both (isZero (var "vm")) (isZero (var "rd"))
+  let sourceIsDestination := equal (var "rd") (var "rs2")
+  let destinationGroup := aligned (var "rd") "groupRegisters"
+  .ite maskedIntoV0 illegal
+    (switchOn (var "rs1") [
+      (0x01, .ite sourceIsDestination illegal (setBefore false)),
+      (0x02, .ite sourceIsDestination illegal setOnly),
+      (0x03, .ite sourceIsDestination illegal (setBefore true)),
+      (0x10, .ite (either sourceIsDestination (negate destinationGroup)) illegal iota),
+      (0x11, .ite (both (isZero (var "rs2")) destinationGroup) (loop (writeDestination i)) illegal)] illegal)
+
+/-- OPMVV: the reductions, vmv.x.s, vcpop.m, vfirst.m and the mask instructions. -/
 def maskedVector (defect : Defect) : MicroCStmt :=
   let reduce (combine : MicroCStmt) := seqs [
     assign "accumulator" (if defect == .reductionWithoutScalar then literal 0 else readElement (var "rs1") (literal 0) sew),
@@ -552,7 +631,8 @@ def maskedVector (defect : Defect) : MicroCStmt :=
       maskLoop (whenTrue (equal (var "accumulator") (literal allOnes)) (assign "accumulator" i)),
       write (var "accumulator")])] illegal
   .ite (both (less (var "funct6") (literal 8)) (negate (aligned (var "rs2") "groupRegisters"))) illegal
-    (switchOn (var "funct6") ((0x10, moveToScalar) :: reductions) illegal)
+    (switchOn (var "funct6") ((0x10, moveToScalar) :: (0x14, maskUnary defect) :: reductions ++
+      (List.range 8).map fun k => (0x18 + k, maskLogical)) illegal)
 
 /-- OPMVX: vmv.s.x. -/
 def scalarToVector : MicroCStmt :=
@@ -826,7 +906,8 @@ def wholeRegisterMove : MicroCStmt :=
 which the spec reserves; sail traps it. -/
 def maskReadAsSource : MicroCExpr :=
   both (isZero (var "vm")) (both
-    (negate (both (equal (var "f3") (literal 2)) (equal (var "funct6") (literal 0x10))))
+    (negate (both (equal (var "f3") (literal 2))
+      (either (equal (var "funct6") (literal 0x10)) (equal (var "funct6") (literal 0x14)))))
     (either (isZero (var "rs2"))
       (both (either (equal (var "f3") (literal 0)) (equal (var "f3") (literal 2))) (isZero (var "rs1")))))
 
@@ -835,7 +916,8 @@ def operateVector (defect : Defect) : MicroCStmt :=
     (.ite (both (isZero (var "f3")) (either (equal (var "funct6") (literal 0x30)) (equal (var "funct6") (literal 0x31))))
       widenReduction
       (.ite (both (equal (var "f3") (literal 3)) (equal (var "funct6") (literal 0x27))) wholeRegisterMove
-        (integerVector defect)))
+        (.ite (both (less (literal 0x0f) (var "funct6")) (less (var "funct6") (literal 0x14))) (carryVector defect)
+          (integerVector defect))))
   let isAverage := both (less (literal 7) (var "funct6")) (less (var "funct6") (literal 0x0c))
   let multiplyOrWiden := .ite (less (var "funct6") (literal 0x30)) (multiplyVector defect) (widenArithmetic defect)
   .ite (equal (var "f3") (literal 7)) (vectorConfigure defect)

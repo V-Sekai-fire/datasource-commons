@@ -7,7 +7,7 @@
 # subtract, shift, compare, reduction, stride, remainder, widening sign or rounding mode cannot vouch for a correct one.
 #
 #   guestrv_frontier.sh <out-dir> [level...]     levels: config load-store arith shift compare reduce memory-modes
-#                                                       multiply-divide widen-narrow fixed-point
+#                                                       multiply-divide widen-narrow fixed-point carry mask
 #
 # FIRST_SEED (default 1) starts the 8 seeds elsewhere: seeds 9 to 16 are the same situations with new programs.
 #
@@ -16,7 +16,7 @@
 set -euo pipefail
 out=$(mkdir -p "${1:?out dir}" && cd "$1" && pwd); shift
 levels=("$@")
-[ ${#levels[@]} -gt 0 ] || levels=(config load-store arith shift compare reduce memory-modes multiply-divide widen-narrow fixed-point)
+[ ${#levels[@]} -gt 0 ] || levels=(config load-store arith shift compare reduce memory-modes multiply-divide widen-narrow fixed-point carry mask)
 here=$(cd "$(dirname "$0")" && pwd)
 : "${SAIL:?}" "${SPIKE:?}" "${DTC:?}"
 export PATH="$DTC:$PATH" SAIL SPIKE
@@ -46,6 +46,8 @@ defectOf() {
 	multiply-divide) echo remainder_sign_from_divisor ;;
 	widen-narrow) echo signed_widening_zero_extends ;;
 	fixed-point) echo rounding_mode_ignored ;;
+	carry) echo carry_in_ignored ;;
+	mask) echo iota_inclusive ;;
 	esac
 }
 

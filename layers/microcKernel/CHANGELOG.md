@@ -345,3 +345,35 @@ second opinion.
   random word found a further instruction on the frontier this time. The judge took sail alone on 27 harts for the
   vssubu vxsat rule.
 - Kept: fixed-point arithmetic, whole-register moves, the level, the vmerge fix and the judge's vssubu rule.
+
+## Iteration 9 — carry and mask instructions (pre-registered 2026-12-19, before the run on seeds 65 to 72)
+
+- The frontier: Zve64x's add-with-carry and mask instructions, which GuestRV refused and sail runs. GuestRV gains them
+  as sail 0.12 computes and checks them (`vext_vm_insts.sail` VVMTYPE, VVMCTYPE, VVMSTYPE and the VX and VI
+  forms; `vext_mask_insts.sail`): vadc and vsbc (masked only, carry or borrow from v0, destination not v0), vmadc and
+  vmsbc (with or without a carry in, the carry out written as a mask), the mask logical instructions (vmand, vmnand,
+  vmandn, vmxor, vmor, vmnor, vmorn, vmxnor; vm 1 only), vmsbf, vmsif and vmsof (destination not the source), viota
+  (destination group aligned, not the source) and vid (vs2 field 0). viota and vmsbf read their source mask from a
+  copy taken first, as sail reads it whole.
+- Two new levels: `carry` (the four carry instructions, all operand forms, over edge elements) and `mask` (the mask
+  instructions with vcpop and vfirst, one in 256 breaking a rule: a masked logical, a destination equal to the
+  source, or a VMUNARY0 selector Zve64x lacks).
+- Planted defects: `carry_in_ignored` (vadc and vmadc add no carry from v0) for `carry`, `iota_inclusive` (viota
+  counts the element's own bit) for `mask`.
+- Seeds 65 to 72 for the two new levels and the ten earlier ones. Success, per seed, and the rule: as in iteration 1.
+
+### Amendments before the run (2026-12-19)
+
+- This section is written after the bring-up on seeds 1 to 8, which shaped the generator and the judge as follows.
+- Rule-breaking draws at one in 32 stopped most mask harts within 30 instructions; they are one in 256 now, and vadc
+  or vsbc unmasked one in 128.
+- Spike refuses a viota whose source lies inside its destination group past the first register; sail refuses only a
+  source equal to the destination. The spec reserves it, so the judge's reserved-overlap rule now takes sail alone
+  there, and for vmadc and vmsbc whose mask destination overlaps a source group past its first register, as for
+  compares; it counts those harts.
+- Spike runs vadc and vmadc with v0 as a source of a masked form; sail refuses it (the spec reserves reading v0 at two
+  widths). The judge's existing rule already takes sail alone at a vector instruction GuestRV refuses. At LMUL 8 the
+  generator drew v0 as a source one time in 13 and most carry harts stopped there; the masked carry instructions now
+  keep v0 out of their sources except one time in 64.
+- Bring-up result with those changes: `carry` and `mask` 8/8 with no differences from sail, the planted defects found
+  8/8 each.

@@ -170,10 +170,13 @@ enum {
 	LEVEL_MEMORY_MODES,
 	LEVEL_MULTIPLY_DIVIDE,
 	LEVEL_WIDEN_NARROW,
-	LEVEL_FIXED_POINT
+	LEVEL_FIXED_POINT,
+	LEVEL_CARRY,
+	LEVEL_MASK
 };
-static const char* const levelNames[] = { "config", "load-store",   "arith",           "shift",        "compare",
-	                                      "reduce", "memory-modes", "multiply-divide", "widen-narrow", "fixed-point" };
+static const char* const levelNames[] = { "config",       "load-store",  "arith",        "shift",
+	                                      "compare",      "reduce",      "memory-modes", "multiply-divide",
+	                                      "widen-narrow", "fixed-point", "carry",        "mask" };
 static int vectorLevel = LEVEL_NONE;
 static uint32_t situationSew, situationLmul;
 
@@ -392,6 +395,8 @@ static int formAllowed(uint32_t funct6, uint32_t funct3) {
 	case 0x07:
 	case 0x1a:
 	case 0x1b:
+	case 0x12:
+	case 0x13:
 		return funct3 != 3;
 	case 0x03:
 	case 0x1e:
@@ -661,6 +666,76 @@ static uint32_t fixedPointInstruction(void) {
 	}
 }
 
+/* vadc, vsbc, vmadc or vmsbc. vadc and vsbc take the carry from v0 and have no unmasked form; one in 128 is drawn
+ * unmasked anyway. */
+static uint32_t carryInstruction(void) {
+	uint32_t funct6 = 0x10 + below(4);
+	int writesMask = (int)(funct6 & 1);
+	uint32_t instruction = integerInstruction(funct6, writesMask);
+	if (!writesMask) {
+		instruction &= ~(1u << 25);
+		if (below(128) == 0) {
+			instruction |= 1u << 25;
+		}
+		uint32_t vd = instruction >> 7 & 31;
+		if (vd == 0 && below(16)) {
+			instruction = (instruction & ~(31u << 7)) | situationGroup() << 7;
+		}
+	} else if (below(2)) {
+		instruction ^= 1u << 25;
+	}
+	/* With v0 as the carry, a source in v0 is reserved; at LMUL 8 groupRegister would draw it one time in 13. */
+	if (!(instruction >> 25 & 1)) {
+		if ((instruction >> 20 & 31) == 0 && below(64)) {
+			instruction |= situationGroup() << 20;
+		}
+		if ((instruction >> 12 & 7) == 0 && (instruction >> 15 & 31) == 0 && below(64)) {
+			instruction |= situationGroup() << 15;
+		}
+	}
+	return instruction;
+}
+
+/* A mask instruction: a mask logical, vmsbf, vmsof or vmsif, viota, vid, vcpop or vfirst. One in 256 breaks a rule:
+ * a masked logical, a destination equal to the source, or a VMUNARY0 selector Zve64x lacks. */
+static uint32_t maskInstruction(uint32_t rd) {
+	uint32_t group = situationGroup();
+	uint32_t vm = below(3) ? 1u : 0u;
+	int breaks = below(256) == 0;
+	switch (below(8)) {
+	case 0:
+	case 1:
+	case 2:
+		return encodeVector(0x18 + below(8), breaks ? 0u : 1u, below(32), below(32), 2, below(32));
+	case 3:
+	case 4: {
+		uint32_t vs2 = below(32);
+		uint32_t vd = breaks ? vs2 : (vs2 + 1 + below(31)) % 32;
+		if (!vm && vd == 0 && below(16)) {
+			vd = vs2 == 1 ? 2 : 1;
+		}
+		return encodeVector(0x14, vm, vs2, 1 + below(3), 2, vd);
+	}
+	case 5: {
+		uint32_t vd = groupRegister(group);
+		if (!vm && vd == 0 && below(16)) {
+			vd = group;
+		}
+		uint32_t vs2 = breaks ? vd : clearOf(1, vd, group);
+		return encodeVector(0x14, vm, vs2, 0x10, 2, vd);
+	}
+	case 6: {
+		uint32_t vd = groupRegister(group);
+		if (!vm && vd == 0 && below(16)) {
+			vd = group;
+		}
+		return encodeVector(0x14, vm, breaks ? below(32) : 0, breaks ? below(32) : 0x11, 2, vd);
+	}
+	default:
+		return encodeVector(0x10, vm, below(32), 0x10 + below(2), 2, rd);
+	}
+}
+
 static uint32_t vectorInstruction(uint32_t rd) {
 	if (below(10) == 0) {
 		return situationConfigure(below(4) ? rd : 0);
@@ -686,6 +761,10 @@ static uint32_t vectorInstruction(uint32_t rd) {
 		return widenNarrowInstruction();
 	case LEVEL_FIXED_POINT:
 		return fixedPointInstruction();
+	case LEVEL_CARRY:
+		return carryInstruction();
+	case LEVEL_MASK:
+		return maskInstruction(rd);
 	default:
 		return reduceInstruction(rd);
 	}
@@ -829,7 +908,7 @@ int main(int argc, char** argv) {
 			record[GUESTRV_VECTOR_OFFSET + word] = below(2) ? nextRandom() : interestingValue();
 		}
 		if (vectorLevel == LEVEL_MULTIPLY_DIVIDE || vectorLevel == LEVEL_WIDEN_NARROW ||
-		    vectorLevel == LEVEL_FIXED_POINT) {
+		    vectorLevel == LEVEL_FIXED_POINT || vectorLevel == LEVEL_CARRY) {
 			for (uint32_t word = 0; word < 64; word++) {
 				record[GUESTRV_VECTOR_OFFSET + word] = edgeWord();
 			}

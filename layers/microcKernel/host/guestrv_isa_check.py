@@ -30,22 +30,26 @@ cases, goldDirectory, work, sail, spike, sailConfig = sys.argv[1:7]
 
 
 def reservedMaskOverlap(got, memWords, guestBase):
-    """Spike's illegal-instruction trap is at a compare whose mask destination overlaps a source group past its first
-    register, under Spike's vtype: the spec reserves that and sail runs it."""
+    """Spike's illegal-instruction trap is at a compare or a vmadc or vmsbc whose mask destination overlaps a source
+    group past its first register, or at a viota whose mask source lies in its destination group past its first
+    register, under Spike's vtype: the spec reserves both and sail runs them."""
     mepc = got[memWords + 64] | got[memWords + 65] << 32
     if got[memWords + 66] != 2 or not 0 <= mepc - guestBase < memWords * 4:
         return False
     instruction = got[(mepc - guestBase) // 4]
     funct3, funct6 = (instruction >> 12) & 7, instruction >> 26
-    if (
-        instruction & 0x7F != 0x57
-        or funct3 not in (0, 3, 4)
-        or not 0x18 <= funct6 <= 0x1F
-    ):
-        return False
     vlmul = got[memWords + 70] & 7
     registers = 1 << vlmul if vlmul < 4 else 1
     destination = (instruction >> 7) & 31
+    if instruction & 0x7F != 0x57:
+        return False
+    if funct3 == 2 and funct6 == 0x14 and (instruction >> 15) & 31 == 0x10:
+        source = (instruction >> 20) & 31
+        return destination < source < destination + registers
+    if funct3 not in (0, 3, 4) or not (
+        0x18 <= funct6 <= 0x1F or funct6 in (0x11, 0x13)
+    ):
+        return False
     sources = [(instruction >> 20) & 31] + (
         [(instruction >> 15) & 31] if funct3 == 0 else []
     )
