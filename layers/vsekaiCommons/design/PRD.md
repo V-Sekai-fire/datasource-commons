@@ -153,8 +153,12 @@ and the client renders it.
 
 - See everyone nearby. Each player is an `avatar` with `tracked_part` entities for head, hands, and hips (the
   packet's classes, [PROTOCOL.md](PROTOCOL.md#classes)), so others see where you look, point, and stand, along
-  with your build and interaction state. A `persona` is a simulated presence that is not a player, such as a
-  guide or a performer.
+  with your build and interaction state. Presence comes first, and the Valve Steam Frame is its first headset.
+  Presence adds no role. The netphys authority relays each player's tracked parts to the players in halo 0 on
+  its existing tick, without a commit per tick. Only an avatar's resting place commits, through
+  FoundationDB's own roles, at the silent-island rate. A bot is a player: it sends tracked parts and reads its
+  peers under the same vis-check, so bots carry the presence gate (§6) before any headset does. A `persona` is a
+  simulated presence that is not a player, such as a guide or a performer.
 - Nameplates send a name once, when a player comes into view.
 - Spatial voice, local chat, and emotes fall off with world-space distance, so a conversation stays local to
   the people near you. That is the same radius the vis-check draws (halo 0, §5).
@@ -173,7 +177,8 @@ and the client renders it.
 - The density map. The authority sends the party's position plus a coarse player-density map, so the client
   can show where the crowds are, the dot-map shot (§7).
 - The client is flat-first with a VR mode (§7). A zero-install desktop or web build is the front door, and the
-  same codebase runs a high-fidelity VR mode on desktop and standalone headsets. Avatars are user-uploaded
+  same codebase runs a high-fidelity VR mode on desktop and standalone headsets. The first headset is the Steam
+  Frame, running the client natively (aarch64, OpenXR, the Mobile renderer). Avatars are user-uploaded
   VRM. Their MToon materials are the baseline, rendered through a PBR-capable cel shader (the SCSS approach,
   cel plus PBR lighting) lit by a volumetric-GI solution, with per-platform shader and performance tiers.
   Colours are validated in OKLab through a runnable checker, not by eye. The client draws the world and the
@@ -285,7 +290,21 @@ In one view, each check and what passes it:
 | Vis-check   | host AOI (halo 0) matches the oracle; a planted miss is caught                 |
 | Control     | the planted no-op / `NO_RESUME` control **fails** in the same run              |
 | Migration   | node A reports **64**, node B resumes to **128 = 2·BUDGET**                    |
+| Presence    | bots see exactly the peers the vis-check oracle gives, every tick, on 8 of 8   |
+|             | seeds per level; each planted defect is found on 8 of 8                        |
 | Build/CI    | nix devShell builds; format, tidy and netphys green over the non-vendored tree |
+
+### The presence gate
+
+Presence is judged by frontier learning. A level is a situation family with fixed attributes, and its eight
+seeds are eight different situations, not repeats. For the relay: both peers inside 50 m, walking in across
+50 m, walking out past 52 m, oscillating inside the hysteresis band, crossing a Morton tile edge, a peer on
+another layer, a party crowd in one halo, and a teleport jump. Success is written before the run. Each level
+also runs its planted defects: no hysteresis, per-layer distance, parts that never expire, a spoofed player id
+accepted, and no speed limit. A level counts only once every defect is found on 8 of 8. The levels run in
+order: the relay in simulation, the relay on a real network with loss and reordering, then the Frame client.
+A person in the headset is the last check. That finding is its own lane and is never averaged into a rate.
+Each iteration lands in the presence `CHANGELOG.md`, and a change stays only when frontier success rises.
 
 ### Running the gate
 
@@ -337,12 +356,13 @@ capacity claim is the per-core model (§5) plus one desk measurement: the migrat
 where node A commits through its budget and reports 64, a fresh node B resumes and reaches 128 = 2·BUDGET, and
 the `NO_RESUME` control fails. No player counts, throughput, or cloud results are claimed beyond that.
 
-The Phase 1 slice plan lands the draw first: the migratable tick kernel (done), then build-with-the-meshing-pen,
-seen-by-everyone, save-and-share, social co-presence, the per-entity-cost lever, the full ECALL ABI
-(`StoreTuple`, with `getRange` / `clear` on tuple keys), then the rest of the garrison loop and VR as a mode,
-then an optional native launcher. Alongside them run the CUA play-through bot (with its planted control), the
-web client, and the telemetry and dot-map recorder. Each item lands only when the CUA play-through still
-passes and, where it touches the simulator, is BUGGIFY-green.
+The Phase 1 slice plan lands the draw first: the migratable tick kernel (done), then VR presence —
+seen-by-everyone and social co-presence on the existing roles, proven with bots, then on the Steam Frame — then
+build-with-the-meshing-pen, save-and-share, the per-entity-cost lever, the full ECALL ABI
+(`StoreTuple`, with `getRange` / `clear` on tuple keys), then the rest of the garrison loop, then an optional
+native launcher. Alongside them run the CUA play-through bot (with its planted control), the web client, and the
+telemetry and dot-map recorder. Each item lands only when the CUA play-through still passes and, where it touches
+the simulator, is BUGGIFY-green.
 
 ### The client path
 
@@ -350,9 +370,9 @@ passes and, where it touches the simulator, is BUGGIFY-green.
 zero-install front door: it connects, joins the world, and draws what the authority sends. Every item in the
 slice plan is judged by what that client can do, because it is what a player reaches without an install.
 
-**The native client is paused.** No work on a Godot or desktop-native client while the web client is the
-path: no native renderer, no native input, no native launcher. The optional native launcher stays last in the
-plan, and VR is a mode of the same codebase, not a second client to build now.
+**The native client runs for the headset.** The Steam Frame client is the same Godot codebase built natively,
+because presence on the Frame comes first. It adds no native-only feature: what it draws comes from the
+authority and the wire, as for every client. The optional native launcher stays last in the plan.
 
 The two clients share the authority and the wire, never the renderer. A feature that needs a native
 capability waits for the web client to prove the feature first.
@@ -392,8 +412,9 @@ capability waits for the web client to prove the feature first.
 ## 10. Design notes and honest scope
 
 - Honest scope. The near-term goal is one running slice the operator can watch played, and the backlog is
-  multi-PR. Any capacity number is a desk measurement plus a modelled projection, not a live cloud run. VR is
-  last, and needs a human, not CUA.
+  multi-PR. Any capacity number is a desk measurement plus a modelled projection, not a live cloud run. VR
+  presence is first. Bots carry its gate, and a person in a Steam Frame is the final check, since CUA wears no
+  headset.
 - Purpose-built guests now, whole engine later. Near-term guests are purpose-built `rv64imac` ELFs on the
   ECALL ABI, with no Linux userland, as the running slice is. Running the whole engine binary as a guest — its
   program arguments and filesystem in the Tuple layer too — is a future generalization, not current scope. It
@@ -411,6 +432,11 @@ capability waits for the web client to prove the feature first.
   FlowRV-to-GuestRV rename is housekeeping, landed opportunistically with each toml's `Unseed` recorded first.
 
 ## Changelog
+
+- 2026-12-19: VR presence moves first, with the Valve Steam Frame as the first headset and native client.
+  Presence adds no role: the netphys authority relays tracked parts in halo 0, and only an avatar's resting
+  place commits through FoundationDB's roles. Bots, which are players under the vis-check, carry a new
+  presence gate judged by frontier learning (§6).
 
 - 2026-12-16: editorial pass to Apple public-documentation voice — shorter declarative sentences, active and
   confident, fewer nested asides. No content, contract, link, or number changed.
