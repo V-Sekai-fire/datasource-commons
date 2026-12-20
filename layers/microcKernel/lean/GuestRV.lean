@@ -262,6 +262,7 @@ inductive Defect where
   | reductionWithoutScalar
   | strideIgnored
   | remainderSignFromDivisor
+  | signedWideningZeroExtends
   deriving BEq, Repr, Inhabited
 
 def Defect.name : Defect → String
@@ -274,10 +275,11 @@ def Defect.name : Defect → String
   | .reductionWithoutScalar => "reduction_without_scalar"
   | .strideIgnored => "stride_ignored"
   | .remainderSignFromDivisor => "remainder_sign_from_divisor"
+  | .signedWideningZeroExtends => "signed_widening_zero_extends"
 
 def allDefects : List Defect :=
   [.vlOffByOne, .maskIgnored, .swappedSubtract, .shiftRightKindsSwapped, .unsignedLessThan, .reductionWithoutScalar,
-    .strideIgnored, .remainderSignFromDivisor]
+    .strideIgnored, .remainderSignFromDivisor, .signedWideningZeroExtends]
 
 def vectorRegisterBytes : Nat := 16
 
@@ -575,6 +577,139 @@ def multiplyVector (defect : Defect) : MicroCStmt :=
   .ite (either (either (negate known) highAtSew64)
       (either (negate groupsAligned) (both (isZero (var "vm")) (isZero (var "rd"))))) illegal loop
 
+/-- `into` gets the register count of a group whose EMUL is biased like `lmulBiased`; a fraction takes one. -/
+def groupSizeInto (biased : MicroCExpr) (into : String) : MicroCStmt :=
+  .ite (less biased (literal 3)) (assign into (literal 1))
+    (assign into (shiftLeft (literal 1) (bitAnd (minus biased (literal 3)) (literal 7))))
+
+/-- sail's `valid_reg_overlap` from a narrower source group to the wider destination group at `rd`: both aligned,
+and an overlap only in the destination's highest registers, and only from a source of at least one register. -/
+def widenOverlapAllowed (source : MicroCExpr) (sourceRegisters destinationRegisters : String)
+    (sourceWhole : MicroCExpr) : MicroCExpr :=
+  both (both (aligned source sourceRegisters) (aligned (var "rd") destinationRegisters))
+    (either (either (negate (less (var "rd") (plus source (var sourceRegisters))))
+        (negate (less source (plus (var "rd") (var destinationRegisters)))))
+      (both (equal (plus source (var sourceRegisters)) (plus (var "rd") (var destinationRegisters))) sourceWhole))
+
+/-- sail's `valid_src_overlap` for two source groups of different EEWs: aligned, and disjoint. -/
+def disjointSources (first : MicroCExpr) (firstRegisters : String) (second : MicroCExpr) (secondRegisters : String) :
+    MicroCExpr :=
+  both (both (aligned first firstRegisters) (aligned second secondRegisters))
+    (either (negate (less second (plus first (var firstRegisters))))
+      (negate (less first (plus second (var secondRegisters)))))
+
+def wideSew : MicroCExpr := times sew (literal 2)
+def wideningReserved : MicroCExpr := either (equal (var "vsew") (literal 3)) (equal (var "lmulBiased") (literal 6))
+def maskedIntoV0 : MicroCExpr := both (isZero (var "vm")) (isZero (var "rd"))
+def wholeGroup : MicroCExpr := negate (less (var "lmulBiased") (literal 3))
+
+/-- OPMVV and OPMVX funct6 0x30 and up: widening add and subtract (the .w forms take a wide vs2), multiply and
+multiply-add, each element written at 2 * SEW. -/
+def widenArithmetic (defect : Defect) : MicroCStmt :=
+  let isVector := equal (var "f3") (literal 2)
+  let wideSource := both (less (literal 0x33) (var "funct6")) (less (var "funct6") (literal 0x38))
+  let left := var "left"
+  let right := var "right"
+  let old := var "old"
+  let unsignedWhenPlanted (signed unsigned_ : MicroCExpr) :=
+    if defect == .signedWideningZeroExtends then unsigned_ else signed
+  let leftSigned := unsignedWhenPlanted (var "leftSigned") left
+  let rightSigned := unsignedWhenPlanted (var "rightSigned") right
+  let writeWide (value : MicroCExpr) := writeElement (var "rd") i wideSew value
+  let addSubtract : List (Nat × MicroCStmt) := [
+    (0, writeWide (plus left right)), (1, writeWide (plus leftSigned rightSigned)),
+    (2, writeWide (minus left right)), (3, writeWide (minus leftSigned rightSigned))]
+  let arms : List (Nat × MicroCStmt) :=
+    addSubtract.map (fun (offset, body) => (0x30 + offset, body)) ++
+    addSubtract.map (fun (offset, body) => (0x34 + offset, body)) ++ [
+    (0x38, writeWide (times left right)),
+    (0x3a, writeWide (times (var "leftSigned") right)),
+    (0x3b, writeWide (times (var "leftSigned") (var "rightSigned"))),
+    (0x3c, writeWide (plus (times right left) old)),
+    (0x3d, writeWide (plus (times (var "rightSigned") (var "leftSigned")) old)),
+    (0x3e, writeWide (plus (times right (var "leftSigned")) old)),
+    (0x3f, writeWide (plus (times (var "rightSigned") left) old))]
+  let body := seqs [
+    .ite wideSource (seqs [assign "left" (readElement (var "rs2") i wideSew), assign "leftSigned" left])
+      (seqs [assign "left" (readElement (var "rs2") i sew), assign "leftSigned" (signExtendElement left sew)]),
+    .ite isVector (assign "right" (readElement (var "rs1") i sew)) (assign "right" (bitAnd a (widthMask sew))),
+    assign "rightSigned" (signExtendElement right sew),
+    assign "old" (readElement (var "rd") i wideSew),
+    switchOn (var "funct6") arms .skip]
+  let loop := seqs [assign "i" (literal 0),
+    .while_ (less i (var "vl")) (seqs [
+      whenTrue (isOne (bitOr (var "vm") (maskBit i))) body,
+      assign "i" (plus i (literal 1))])]
+  -- 0x39 is reserved, and vwmaccus has only the .vx form.
+  let known := both (negate (equal (var "funct6") (literal 0x39)))
+    (either (negate (equal (var "funct6") (literal 0x3e))) (negate isVector))
+  let allowedWhen (condition : MicroCExpr) := .ite condition (assign "allowed" (literal 1)) (assign "allowed" (literal 0))
+  let overlapsAllowed := .ite wideSource
+    (.ite isVector
+      (allowedWhen (both (widenOverlapAllowed (var "rs1") "groupRegisters" "wideRegisters" wholeGroup)
+        (disjointSources (var "rs2") "wideRegisters" (var "rs1") "groupRegisters")))
+      (allowedWhen (both (aligned (var "rs2") "wideRegisters") (aligned (var "rd") "wideRegisters"))))
+    (allowedWhen (both (widenOverlapAllowed (var "rs2") "groupRegisters" "wideRegisters" wholeGroup)
+      (either (negate isVector) (widenOverlapAllowed (var "rs1") "groupRegisters" "wideRegisters" wholeGroup))))
+  seqs [groupSizeInto (plus (var "lmulBiased") (literal 1)) "wideRegisters", overlapsAllowed,
+    .ite (either (either (negate known) wideningReserved) (either maskedIntoV0 (negate (isOne (var "allowed")))))
+      illegal loop]
+
+/-- vwredsumu and vwredsum (OPIVV 0x30 and 0x31): vs1[0] plus the active elements of vs2, extended, at 2 * SEW. The
+destination is one register and may be v0. -/
+def widenReduction : MicroCStmt :=
+  let extended := .ite (equal (var "funct6") (literal 0x31)) (assign "left" (signExtendElement (var "left") sew)) .skip
+  .ite (either (equal (var "vsew") (literal 3)) (negate (aligned (var "rs2") "groupRegisters"))) illegal
+    (whenTrue (less (literal 0) (var "vl")) (seqs [
+      assign "accumulator" (readElement (var "rs1") (literal 0) wideSew),
+      assign "i" (literal 0),
+      .while_ (less i (var "vl")) (seqs [
+        whenTrue (isOne (bitOr (var "vm") (maskBit i))) (seqs [
+          assign "left" (readElement (var "rs2") i sew), extended,
+          assign "accumulator" (plus (var "accumulator") (var "left"))]),
+        assign "i" (plus i (literal 1))]),
+      writeElement (var "rd") (literal 0) wideSew (var "accumulator")]))
+
+/-- vnsrl and vnsra (.wv, .wx, .wi): a 2 * SEW vs2 element shifted right by the low log2(2 * SEW) bits of the
+operand, cut to SEW. The destination may overlap only the lowest register of vs2. -/
+def narrowShift : MicroCStmt :=
+  let narrowAllowed := both (both (aligned (var "rs2") "wideRegisters") (aligned (var "rd") "groupRegisters"))
+    (either (negate (less (var "rs2") (var "rd"))) (negate (less (var "rd") (plus (var "rs2") (var "wideRegisters")))))
+  let vectorAllowed := either (negate (isZero (var "f3")))
+    (disjointSources (var "rs2") "wideRegisters" (var "rs1") "groupRegisters")
+  let amount := bitAnd (var "right") (minus wideSew (literal 1))
+  let shifted := .ite (equal (var "funct6") (literal 0x2c)) (writeDestination (shiftRight (var "left") amount))
+    (writeDestination (shiftRightArithmetic (signExtendElement (var "left") wideSew) amount))
+  let loop := seqs [assign "i" (literal 0),
+    .while_ (less i (var "vl")) (seqs [
+      whenTrue (isOne (bitOr (var "vm") (maskBit i)))
+        (seqs [assign "left" (readElement (var "rs2") i wideSew), rightOperand true, shifted]),
+      assign "i" (plus i (literal 1))])]
+  seqs [groupSizeInto (plus (var "lmulBiased") (literal 1)) "wideRegisters",
+    .ite (either (either wideningReserved maskedIntoV0) (negate (both narrowAllowed vectorAllowed))) illegal loop]
+
+/-- vzext and vsext (OPMVV 0x12, vs1 2 to 7): each SEW element from an element of SEW / 2, 4 or 8 in vs2. -/
+def extendVector (defect : Defect) : MicroCStmt :=
+  let narrowSew := shiftRight sew (var "extendShift")
+  let loop := seqs [assign "i" (literal 0),
+    .while_ (less i (var "vl")) (seqs [
+      whenTrue (isOne (bitOr (var "vm") (maskBit i))) (seqs [
+        assign "left" (readElement (var "rs2") i narrowSew),
+        if defect == .signedWideningZeroExtends then writeDestination (var "left")
+        else .ite (isOne (bitAnd (var "rs1") (literal 1)))
+          (writeDestination (signExtendElement (var "left") narrowSew)) (writeDestination (var "left"))]),
+      assign "i" (plus i (literal 1))])]
+  seqs [
+    switchOn (var "rs1") [(2, assign "extendShift" (literal 3)), (3, assign "extendShift" (literal 3)),
+      (4, assign "extendShift" (literal 2)), (5, assign "extendShift" (literal 2)),
+      (6, assign "extendShift" (literal 1)), (7, assign "extendShift" (literal 1))] (assign "extendShift" (literal 9)),
+    groupSizeInto (minus (var "lmulBiased") (var "extendShift")) "narrowRegisters",
+    .ite (either (either (less (literal 3) (var "extendShift")) (less (var "vsew") (var "extendShift")))
+        (either (either (less (var "lmulBiased") (var "extendShift")) maskedIntoV0)
+          (negate (widenOverlapAllowed (var "rs2") "narrowRegisters" "groupRegisters"
+            (negate (less (minus (var "lmulBiased") (var "extendShift")) (literal 3)))))))
+      illegal loop]
+
 /-- A masked instruction that also reads v0 as a vector source reads one register at two EEWs (the mask's is 1),
 which the spec reserves; sail traps it. -/
 def maskReadAsSource : MicroCExpr :=
@@ -584,12 +719,17 @@ def maskReadAsSource : MicroCExpr :=
       (both (either (equal (var "f3") (literal 0)) (equal (var "f3") (literal 2))) (isZero (var "rs1")))))
 
 def operateVector (defect : Defect) : MicroCStmt :=
+  let integer := .ite (either (equal (var "funct6") (literal 0x2c)) (equal (var "funct6") (literal 0x2d))) narrowShift
+    (.ite (both (isZero (var "f3")) (either (equal (var "funct6") (literal 0x30)) (equal (var "funct6") (literal 0x31))))
+      widenReduction (integerVector defect))
+  let multiplyOrWiden := .ite (less (var "funct6") (literal 0x30)) (multiplyVector defect) (widenArithmetic defect)
   .ite (equal (var "f3") (literal 7)) (vectorConfigure defect)
     (seqs [vectorSetup,
       .ite (either (either (isOne (var "vill")) (negate (isZero (var "vstart")))) maskReadAsSource) illegal
-        (switchOn (var "f3") [(0, integerVector defect), (3, integerVector defect), (4, integerVector defect),
-          (2, .ite (less (var "funct6") (literal 0x20)) (maskedVector defect) (multiplyVector defect)),
-          (6, .ite (less (var "funct6") (literal 0x20)) scalarToVector (multiplyVector defect))] illegal)])
+        (switchOn (var "f3") [(0, integer), (3, integer), (4, integer),
+          (2, .ite (equal (var "funct6") (literal 0x12)) (extendVector defect)
+            (.ite (less (var "funct6") (literal 0x20)) (maskedVector defect) multiplyOrWiden)),
+          (6, .ite (less (var "funct6") (literal 0x20)) scalarToVector multiplyOrWiden)] illegal)])
 
 /-- Zve64x loads and stores as sail-riscv 0.12 decodes, checks and orders them. `kind` is 0 unit-stride, 1 whole
 register, 2 mask, 3 fault-only-first, 4 strided, 5 indexed, 9 reserved. Every kind runs one loop over elements and,

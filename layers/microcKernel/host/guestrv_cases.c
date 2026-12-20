@@ -168,10 +168,11 @@ enum {
 	LEVEL_COMPARE,
 	LEVEL_REDUCE,
 	LEVEL_MEMORY_MODES,
-	LEVEL_MULTIPLY_DIVIDE
+	LEVEL_MULTIPLY_DIVIDE,
+	LEVEL_WIDEN_NARROW
 };
-static const char* const levelNames[] = { "config",  "load-store", "arith",        "shift",
-	                                      "compare", "reduce",     "memory-modes", "multiply-divide" };
+static const char* const levelNames[] = { "config", "load-store",   "arith",           "shift",       "compare",
+	                                      "reduce", "memory-modes", "multiply-divide", "widen-narrow" };
 static int vectorLevel = LEVEL_NONE;
 static uint32_t situationSew, situationLmul;
 
@@ -525,6 +526,95 @@ static uint32_t multiplyInstruction(void) {
 	return instruction;
 }
 
+static int groupsOverlap(uint32_t first, uint32_t firstRegisters, uint32_t second, uint32_t secondRegisters) {
+	return first < second + secondRegisters && second < first + firstRegisters;
+}
+/* A source group of `registers` that stays clear of the group at `avoid`, except one time in 32, when it may
+ * overlap it in a way the spec reserves. */
+static uint32_t clearOf(uint32_t registers, uint32_t avoid, uint32_t avoidRegisters) {
+	uint32_t source = groupRegister(registers);
+	for (int tries = 0; tries < 16 && groupsOverlap(source, registers, avoid, avoidRegisters) && below(32); tries++) {
+		source = groupRegister(registers);
+	}
+	return source;
+}
+
+/* A widening or narrowing instruction: widening add, subtract, multiply and multiply-add, a widening reduction, a
+ * narrowing shift, or vzext/vsext. Sources overlap destinations in the ways the spec allows, and rarely in a way it
+ * reserves. At SEW 64 every widening and narrowing form is reserved, so there vzext and vsext are drawn instead 15
+ * times in 16; at SEW 8 they are reserved, and drawn as rarely. */
+static uint32_t widenNarrowInstruction(void) {
+	static const uint32_t widenFunctions[] = { 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
+		                                       0x38, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f };
+	uint32_t biased = lmulBiased(situationLmul);
+	uint32_t group = situationGroup();
+	uint32_t wide = groupOfBiased(biased + 1);
+	uint32_t vm = below(3) ? 1u : 0u;
+	uint32_t kind = below(8);
+	if (situationSew == 3 && kind < 6 && below(16)) {
+		kind = 6 + below(2);
+	}
+	if (situationSew == 0 && kind >= 6 && below(16)) {
+		kind = below(6);
+	}
+	switch (kind) {
+	case 0:
+	case 1:
+	case 2: {
+		uint32_t funct6 = below(64) ? widenFunctions[below(15)] : 0x39;
+		uint32_t funct3 = funct6 == 0x3e || below(2) ? 6u : 2u;
+		uint32_t vd = groupRegister(wide);
+		if (!vm && vd == 0 && below(8)) {
+			vd = wide;
+		}
+		int wideSource = funct6 >= 0x34 && funct6 <= 0x37;
+		/* A narrow source may sit in the destination's highest registers when it is a whole register or more. */
+		uint32_t highest = vd + wide - group;
+		uint32_t vs2 = wideSource ? (below(3) ? clearOf(wide, vd, wide) : vd)
+		                          : (biased >= 3 && below(4) == 0 ? highest : clearOf(group, vd, wide));
+		uint32_t vs1 = randomRegister();
+		if (funct3 == 2) {
+			vs1 = biased >= 3 && below(4) == 0 && !(wideSource && groupsOverlap(highest, group, vs2, wide))
+			          ? highest
+			          : clearOf(group, vd, wide);
+			for (int tries = 0; tries < 16 && wideSource && groupsOverlap(vs1, group, vs2, wide) && below(32);
+			     tries++) {
+				vs1 = clearOf(group, vd, wide);
+			}
+		}
+		return encodeVector(funct6, vm, vs2, vs1, funct3, vd);
+	}
+	case 3: /* vwredsumu, vwredsum: sail asserts on a misaligned vs2, so it is always aligned here */
+		return encodeVector(0x30 + below(2), vm, below(32) & ~(group - 1), below(32), 0, below(32));
+	case 4:
+	case 5: {
+		uint32_t funct3 = (uint32_t[]){ 0, 4, 3 }[below(3)];
+		uint32_t vs2 = groupRegister(wide);
+		uint32_t vd = below(3) == 0 ? vs2 : clearOf(group, vs2, wide);
+		if (!vm && vd == 0 && below(8)) {
+			vd = vs2 == 0 ? wide : group;
+		}
+		uint32_t vs1 = funct3 == 0 ? clearOf(group, vs2, wide) : funct3 == 4 ? randomRegister() : below(32);
+		return encodeVector(0x2c + below(2), vm, vs2, vs1, funct3, vd);
+	}
+	default: {
+		/* vs1 selects vf8 (2, 3), vf4 (4, 5) or vf2 (6, 7); a factor above SEW / 8 is reserved. */
+		uint32_t shift = 1 + below(3);
+		while (shift > situationSew && below(16)) {
+			shift = 1 + below(3);
+		}
+		uint32_t selector = 8 - 2 * shift + below(2);
+		uint32_t narrow = biased >= shift ? groupOfBiased(biased - shift) : 1;
+		uint32_t vd = groupRegister(group);
+		if (!vm && vd == 0 && below(8)) {
+			vd = group;
+		}
+		uint32_t vs2 = biased >= shift + 3 && below(3) == 0 ? vd + group - narrow : clearOf(narrow, vd, group);
+		return encodeVector(0x12, vm, vs2, selector, 2, vd);
+	}
+	}
+}
+
 static uint32_t vectorInstruction(uint32_t rd) {
 	if (below(10) == 0) {
 		return situationConfigure(below(4) ? rd : 0);
@@ -546,6 +636,8 @@ static uint32_t vectorInstruction(uint32_t rd) {
 		return memoryModesInstruction();
 	case LEVEL_MULTIPLY_DIVIDE:
 		return multiplyInstruction();
+	case LEVEL_WIDEN_NARROW:
+		return widenNarrowInstruction();
 	default:
 		return reduceInstruction(rd);
 	}
@@ -688,7 +780,7 @@ int main(int argc, char** argv) {
 		for (uint32_t word = 0; word < 64; word++) {
 			record[GUESTRV_VECTOR_OFFSET + word] = below(2) ? nextRandom() : interestingValue();
 		}
-		if (vectorLevel == LEVEL_MULTIPLY_DIVIDE) {
+		if (vectorLevel == LEVEL_MULTIPLY_DIVIDE || vectorLevel == LEVEL_WIDEN_NARROW) {
 			for (uint32_t word = 0; word < 64; word++) {
 				record[GUESTRV_VECTOR_OFFSET + word] = edgeWord();
 			}

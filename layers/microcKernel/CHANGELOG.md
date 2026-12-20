@@ -241,3 +241,52 @@ second opinion.
   a reserved instruction was vwmaccsu.vx (OPMVX funct6 0x3f), a widening multiply-add Zve64x has. GuestRV refuses
   it, sail runs it.
 - Kept: the judge's mask-overlap rule and the generator fix. The next frontier is widening and narrowing.
+
+## Iteration 7 — widening and narrowing (pre-registered 2026-12-19, before the changes)
+
+- The frontier from iteration 6: Zve64x's widening and narrowing integer instructions, which GuestRV refuses and
+  sail runs. GuestRV gains them as sail 0.12 checks and computes them (`vext_arith_insts.sail` WVVTYPE, WVTYPE,
+  WMVVTYPE, WVXTYPE, WXTYPE, WMVXTYPE, NVSTYPE, NXSTYPE, NISTYPE, VEXTTYPE; `vext_red_insts.sail` RIVVTYPE):
+  vwaddu, vwadd, vwsubu, vwsub (.vv, .vx, .wv, .wx), vwmulu, vwmulsu, vwmul, vwmaccu, vwmacc, vwmaccsu
+  (.vv, .vx) and vwmaccus.vx; vnsrl and vnsra (.wv, .wx, .wi); vzext and vsext (.vf2, .vf4, .vf8); vwredsumu and
+  vwredsum. Every widening or narrowing form is reserved at SEW 64 and at LMUL 8, and the register-overlap rules
+  follow sail's `valid_reg_overlap` and `valid_src_overlap`.
+- New level `widen-narrow`: those instructions over random and edge operands (0, 1, -1, the most negative
+  element), with destinations that overlap their sources in the allowed and the reserved ways.
+- Seeds 49 to 56 for `widen-narrow` and for the eight earlier levels (the earlier ones as a regression check).
+- Success, per seed, and the rule: as in iteration 1.
+- Planted defect for `widen-narrow`: `signed_widening_zero_extends`, vwadd and vwsub (all four forms)
+  zero-extending their narrow operands instead of sign-extending them.
+
+### Amendments before the run (2026-12-19)
+
+- Bring-up ran `widen-narrow` seeds 1 to 8 (128 harts each): no differences, but the planted defect was found on
+  6 of 8. It missed seeds 4 and 8, whose situations are SEW 64, where every widening add and subtract is reserved
+  and never runs. The defect now also makes vsext zero-extend (vsext is a signed widening too, and runs at SEW 64),
+  so it can be seen in every situation; rerun on seeds 1 to 8, it was found 8 of 8, still with no differences.
+
+### Result (2026-12-19, `FIRST_SEED=49 guestrv_frontier.sh`, 128 harts a seed)
+
+| level | success | regret | planted defect found | counts |
+|---|---|---|---|---|
+| config | 7/8 | 0.125 | `vl_off_by_one` 8/8 | yes |
+| load-store | 8/8 | 0 | `mask_ignored` 8/8 | yes |
+| arith | 7/8 | 0.125 | `swapped_subtract` 8/8 | yes |
+| shift | 8/8 | 0 | `shift_right_kinds_swapped` 8/8 | yes |
+| compare | 7/8 | 0.125 | `unsigned_less_than` 7/8 | no |
+| reduce | 8/8 | 0 | `reduction_without_scalar` 8/8 | yes |
+| memory-modes | 8/8 | 0 | `stride_ignored` 8/8 | yes |
+| multiply-divide | 8/8 | 0 | `remainder_sign_from_divisor` 8/8 | yes |
+| widen-narrow | 8/8 | 0 | `signed_widening_zero_extends` 8/8 | yes |
+
+- `widen-narrow` passed on all eight seeds with no differences from sail or Spike, and the planted defect was
+  refused on all eight.
+- `config` seed 53 and `arith` seed 55 failed on the next frontier, as in iterations 2 and 6: a random 32-bit word
+  drawn as a reserved instruction was a fixed-point instruction Zve64x has, vasubu.vv (OPMVV funct6 0x0a) on
+  config, vnclip.wx (OPIVX funct6 0x2f) on arith. GuestRV refuses them, sail runs them. One hart of 128 each.
+- `compare` seed 52 (SEW 64, LMUL 8) is a generator failure: 1012 instructions over 128 harts, below the gold's
+  floor of 1024. The generator draws vmerge's and vmv.v's vs1 independently of the operand form, so the .vv forms
+  mostly take a scalar register number as vs1, which at LMUL 8 is a misaligned group: 96 of the 128 harts stopped on
+  one. The same fault was fixed for the other integer instructions in iteration 6. With the gold refusing the
+  cases, the planted defect had nothing to be compared against.
+- Kept: widening and narrowing, and the level. Next (iteration 8): the generator fix, and fixed-point arithmetic.

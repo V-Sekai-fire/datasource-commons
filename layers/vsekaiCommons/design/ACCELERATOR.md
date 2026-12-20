@@ -401,3 +401,7 @@ The design is not a measured result.
   subtract, since MicroC has none). A store that runs past the window's end now writes its bytes below the end
   before it faults, as sail does; the frontier found that in code earlier seeds had passed. The eighth level,
   `multiply-divide`, is 8 of 8 with its planted defect found 8 of 8 (iterations 5 and 6).
+- v1 (Draft) — 2026-12-19: GuestRV gains Zve64x widening and narrowing integer instructions: widening add,
+  subtract, multiply and multiply-add, widening reductions, narrowing shifts, and vzext/vsext, with sail-riscv's
+  register-overlap rules. The ninth level, `widen-narrow`, is 8 of 8 with its planted defect found 8 of 8
+  (iteration 7). Random words found the next frontier, fixed-point arithmetic.
