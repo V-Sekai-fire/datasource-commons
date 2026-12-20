@@ -4,10 +4,10 @@
 # harts a seed. A seed succeeds when GuestRV's C print equals its Lean gold and sail-riscv and Spike agree with that
 # gold at every hart's trap. The level's planted defect (GuestRV.Defect, printed to C) runs the same seeds and must be
 # refused by the judge on every one, or the level's result does not count: a check that cannot see a broken vl, mask,
-# subtract, shift, compare, reduction, stride, remainder or widening sign cannot vouch for a correct one.
+# subtract, shift, compare, reduction, stride, remainder, widening sign or rounding mode cannot vouch for a correct one.
 #
 #   guestrv_frontier.sh <out-dir> [level...]     levels: config load-store arith shift compare reduce memory-modes
-#                                                       multiply-divide widen-narrow
+#                                                       multiply-divide widen-narrow fixed-point
 #
 # FIRST_SEED (default 1) starts the 8 seeds elsewhere: seeds 9 to 16 are the same situations with new programs.
 #
@@ -16,7 +16,7 @@
 set -euo pipefail
 out=$(mkdir -p "${1:?out dir}" && cd "$1" && pwd); shift
 levels=("$@")
-[ ${#levels[@]} -gt 0 ] || levels=(config load-store arith shift compare reduce memory-modes multiply-divide widen-narrow)
+[ ${#levels[@]} -gt 0 ] || levels=(config load-store arith shift compare reduce memory-modes multiply-divide widen-narrow fixed-point)
 here=$(cd "$(dirname "$0")" && pwd)
 : "${SAIL:?}" "${SPIKE:?}" "${DTC:?}"
 export PATH="$DTC:$PATH" SAIL SPIKE
@@ -45,6 +45,7 @@ defectOf() {
 	memory-modes) echo stride_ignored ;;
 	multiply-divide) echo remainder_sign_from_divisor ;;
 	widen-narrow) echo signed_widening_zero_extends ;;
+	fixed-point) echo rounding_mode_ignored ;;
 	esac
 }
 

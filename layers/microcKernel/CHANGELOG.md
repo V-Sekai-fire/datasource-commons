@@ -290,3 +290,58 @@ second opinion.
   one. The same fault was fixed for the other integer instructions in iteration 6. With the gold refusing the
   cases, the planted defect had nothing to be compared against.
 - Kept: widening and narrowing, and the level. Next (iteration 8): the generator fix, and fixed-point arithmetic.
+
+## Iteration 8 — fixed-point arithmetic, and vmerge's operand (pre-registered 2026-12-19, before the changes)
+
+- The frontier from iteration 7: Zve64x's fixed-point instructions, which GuestRV refuses and sail runs. GuestRV
+  gains them as sail 0.12 computes them (`vext_arith_insts.sail` VVTYPE, VXTYPE, VITYPE, MVVTYPE, MVXTYPE,
+  NVTYPE, NXTYPE, NITYPE; `get_fixed_rounding_incr`, `unsigned_saturation`, `signed_saturation`): vsaddu,
+  vsadd (.vv, .vx, .vi), vssubu, vssub (.vv, .vx), vsmul (.vv, .vx; reserved at SEW 64 in Zve64x), vssrl, vssra
+  (.vv, .vx, .vi), vnclipu, vnclip (.wv, .wx, .wi), and vaaddu, vaadd, vasubu, vasub (.vv, .vx), rounding by vxrm
+  and setting vxsat when they saturate.
+- One place where sail 0.12 and Spike disagree: sail's vssubu returns 0 on underflow without setting vxsat; Spike
+  sets it (and upstream sail has since changed to set it). GuestRV follows the reference machine it is judged by,
+  sail 0.12, bug for bug, not the spec's prose. The judge takes sail alone on a hart whose program holds a vssubu,
+  when vxsat is the only word Spike and sail disagree on; it counts those harts.
+- The generator: vmerge's and vmv.v's vs1 follows the operand form, a vector group for .vv, as iteration 6 did for
+  the other integer instructions (the cause of iteration 7's compare seed 52).
+- New level `fixed-point`: those instructions over random and edge operands, with vxrm and vxsat written by csrwi
+  between them.
+- Seeds 57 to 64 for `fixed-point` and the nine earlier levels (the earlier ones as a regression check).
+- Success, per seed, and the rule: as in iteration 1.
+- Planted defect for `fixed-point`: `rounding_mode_ignored`, every fixed-point rounding done to nearest-up (vxrm 0)
+  whatever vxrm holds.
+
+### Amendments before the run (2026-12-19)
+
+- Ruling (operator): prefer the reference machines, bug for bug, over the spec's prose. GuestRV follows sail 0.12's
+  vssubu; the judge's rule is as written above.
+- Bring-up ran `fixed-point` seeds 1 to 8 (128 harts each). Spike's vxsat from a vssubu underflow reached x
+  registers and memory through csrrwi reading vcsr or vxsat. The level's csrwi now reads nothing back (rd x0), so
+  the difference stays in vxsat, the only word the judge's rule allows it in.
+- Seed 4 (SEW 64, LMUL 8) ran short: the narrowing clips are reserved there and the generator drew them as often as
+  anywhere. They are now drawn one time in 16 as often there, as vsmul is at SEW 64.
+- Seed 6 found an instruction on the frontier: vmv1r.v to vmv8r.v (OPIVI funct6 0x27, which vsmul's .vv and .vx
+  share), drawn as the form vsmul lacks. GuestRV gains it as sail runs it: vm 1, a size of 1, 2, 4 or 8 registers,
+  both groups aligned, the whole registers copied.
+- Rerun on seeds 1 to 8 with those changes: no differences on 8 of 8, the planted defect found 8 of 8.
+
+### Result (2026-12-19, `FIRST_SEED=57 guestrv_frontier.sh`, 128 harts a seed)
+
+| level | success | regret | planted defect found | counts |
+|---|---|---|---|---|
+| config | 8/8 | 0 | `vl_off_by_one` 8/8 | yes |
+| load-store | 8/8 | 0 | `mask_ignored` 8/8 | yes |
+| arith | 8/8 | 0 | `swapped_subtract` 8/8 | yes |
+| shift | 8/8 | 0 | `shift_right_kinds_swapped` 8/8 | yes |
+| compare | 8/8 | 0 | `unsigned_less_than` 8/8 | yes |
+| reduce | 8/8 | 0 | `reduction_without_scalar` 8/8 | yes |
+| memory-modes | 8/8 | 0 | `stride_ignored` 8/8 | yes |
+| multiply-divide | 8/8 | 0 | `remainder_sign_from_divisor` 8/8 | yes |
+| widen-narrow | 8/8 | 0 | `signed_widening_zero_extends` 8/8 | yes |
+| fixed-point | 8/8 | 0 | `rounding_mode_ignored` 8/8 | yes |
+
+- Every level, all 80 seeds, with no differences, and every planted defect refused on all eight of its seeds. No
+  random word found a further instruction on the frontier this time. The judge took sail alone on 27 harts for the
+  vssubu vxsat rule.
+- Kept: fixed-point arithmetic, whole-register moves, the level, the vmerge fix and the judge's vssubu rule.

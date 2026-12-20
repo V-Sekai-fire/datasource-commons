@@ -405,3 +405,7 @@ The design is not a measured result.
   subtract, multiply and multiply-add, widening reductions, narrowing shifts, and vzext/vsext, with sail-riscv's
   register-overlap rules. The ninth level, `widen-narrow`, is 8 of 8 with its planted defect found 8 of 8
   (iteration 7). Random words found the next frontier, fixed-point arithmetic.
+- v1 (Draft) — 2026-12-19: GuestRV gains Zve64x fixed-point arithmetic (saturating add and subtract, vsmul,
+  scaling shifts, averaging add and subtract, narrowing clips, rounding by vxrm and vxsat) and vmv<n>r.v. It
+  follows sail 0.12 bug for bug where Spike differs (vssubu leaves vxsat clear). All ten levels are 8 of 8 with
+  their planted defects found 8 of 8 (iteration 8).

@@ -18,6 +18,8 @@
 # at two EEWs), and one Spike refuses where sail runs it: a segment whose registers pass v31, which sail wraps to v0,
 # or an indexed segment load whose later fields overlap the index group, which sail checks only for the first field;
 # or a compare whose mask destination overlaps a source group past its first register, which sail does not check.
+# GuestRV follows sail 0.12 bug for bug where Spike differs: sail's vssubu clamps an underflow to 0 without setting
+# vxsat, so a hart whose only difference from Spike is vxsat, after a vssubu, is judged by sail alone.
 # Prints ISA_PASS or ISA_FAIL.
 import os
 import struct
@@ -50,6 +52,21 @@ def reservedMaskOverlap(got, memWords, guestBase):
     return any(
         source < destination < source + registers and source % registers == 0
         for source in sources
+    )
+
+
+def vssubuSaturation(got, expected, memWords, guestBase):
+    """Spike differs from GuestRV, which follows sail 0.12, only in vxsat, which Spike set and sail left clear, and the
+    program up to the trap holds a vssubu: sail 0.12's vssubu clamps an underflow to 0 without setting vxsat."""
+    vxsat = memWords + 76
+    differing = [i for i in range(len(got)) if got[i] != expected[i]]
+    if differing != [vxsat] or got[vxsat] != 1:
+        return False
+    mepc = expected[memWords + 64] | expected[memWords + 65] << 32
+    last = min((mepc - guestBase) // 4, memWords - 1)
+    return any(
+        word & 0x7F == 0x57 and word >> 26 == 0x22 and (word >> 12) & 7 in (0, 4)
+        for word in expected[: last + 1]
     )
 
 
@@ -215,6 +232,7 @@ def signature(path):
 failures = 0
 spikeMisaligned = 0
 spikeReserved = 0
+spikeVssubu = 0
 causes = {}
 for hart in range(harts):
     source, guestBase = assembly(hart)
@@ -305,6 +323,13 @@ for hart in range(harts):
         ):
             spikeReserved += 1
             continue
+        if (
+            name == "spike"
+            and len(got) == len(expected)
+            and vssubuSaturation(got, expected, memWords, record[36])
+        ):
+            spikeVssubu += 1
+            continue
         if name == "spike" and got != expected and record[39] == 2:
             offset = record[38] + (record[32] - record[36]) // 4
             instruction = struct.unpack_from(
@@ -337,7 +362,8 @@ for hart in range(harts):
 print(
     f"{harts} harts against sail-riscv and Spike: {failures} differences; GuestRV traps by mcause "
     f"{dict(sorted(causes.items()))}; judged by sail alone: {spikeMisaligned} (Spike traps misaligned data), "
-    f"{spikeReserved} (Spike and sail differ on a reserved vector encoding)"
+    f"{spikeReserved} (Spike and sail differ on a reserved vector encoding), "
+    f"{spikeVssubu} (Spike sets vxsat on a vssubu underflow, sail 0.12 does not)"
 )
 print("ISA_PASS" if failures == 0 else "ISA_FAIL")
 sys.exit(0 if failures == 0 else 1)

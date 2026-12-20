@@ -169,10 +169,11 @@ enum {
 	LEVEL_REDUCE,
 	LEVEL_MEMORY_MODES,
 	LEVEL_MULTIPLY_DIVIDE,
-	LEVEL_WIDEN_NARROW
+	LEVEL_WIDEN_NARROW,
+	LEVEL_FIXED_POINT
 };
-static const char* const levelNames[] = { "config", "load-store",   "arith",           "shift",       "compare",
-	                                      "reduce", "memory-modes", "multiply-divide", "widen-narrow" };
+static const char* const levelNames[] = { "config", "load-store",   "arith",           "shift",        "compare",
+	                                      "reduce", "memory-modes", "multiply-divide", "widen-narrow", "fixed-point" };
 static int vectorLevel = LEVEL_NONE;
 static uint32_t situationSew, situationLmul;
 
@@ -382,6 +383,9 @@ static const uint32_t compareFunctions[] = { 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d,
 static int formAllowed(uint32_t funct6, uint32_t funct3) {
 	switch (funct6) {
 	case 0x02:
+	case 0x22:
+	case 0x23:
+	case 0x27:
 	case 0x04:
 	case 0x05:
 	case 0x06:
@@ -428,20 +432,15 @@ static uint32_t compareInstruction(void) {
 	switch (below(4)) {
 	case 0: { /* vmerge.v[vxi]m */
 		uint32_t vd = groupRegister(group);
-		return encodeVector(0x17,
-		                    0,
-		                    groupRegister(group),
-		                    below(3) == 0 ? groupRegister(group) : randomRegister(),
-		                    (uint32_t[]){ 0, 4, 3 }[below(3)],
-		                    vd == 0 && below(8) ? group : vd);
+		uint32_t funct3 = (uint32_t[]){ 0, 4, 3 }[below(3)];
+		uint32_t vs1 = funct3 == 0 ? groupRegister(group) : funct3 == 4 ? randomRegister() : below(32);
+		return encodeVector(0x17, 0, groupRegister(group), vs1, funct3, vd == 0 && below(8) ? group : vd);
 	}
-	case 1: /* vmv.v.[vxi] */
-		return encodeVector(0x17,
-		                    1,
-		                    below(16) ? 0 : below(32),
-		                    below(2) ? groupRegister(group) : randomRegister(),
-		                    (uint32_t[]){ 0, 4, 3 }[below(3)],
-		                    groupRegister(group));
+	case 1: { /* vmv.v.[vxi] */
+		uint32_t funct3 = (uint32_t[]){ 0, 4, 3 }[below(3)];
+		uint32_t vs1 = funct3 == 0 ? groupRegister(group) : funct3 == 4 ? randomRegister() : below(32);
+		return encodeVector(0x17, 1, below(16) ? 0 : below(32), vs1, funct3, groupRegister(group));
+	}
 	default:
 		return integerInstruction(compareFunctions[below(8)], 1);
 	}
@@ -539,6 +538,22 @@ static uint32_t clearOf(uint32_t registers, uint32_t avoid, uint32_t avoidRegist
 	return source;
 }
 
+/* A narrowing shift or clip (.wv, .wx, .wi); the destination overlaps the wide source only at its lowest register,
+ * except rarely. */
+static uint32_t narrowInstruction(uint32_t funct6) {
+	uint32_t group = situationGroup();
+	uint32_t wide = groupOfBiased(lmulBiased(situationLmul) + 1);
+	uint32_t vm = below(3) ? 1u : 0u;
+	uint32_t funct3 = (uint32_t[]){ 0, 4, 3 }[below(3)];
+	uint32_t vs2 = groupRegister(wide);
+	uint32_t vd = below(3) == 0 ? vs2 : clearOf(group, vs2, wide);
+	if (!vm && vd == 0 && below(8)) {
+		vd = vs2 == 0 ? wide : group;
+	}
+	uint32_t vs1 = funct3 == 0 ? clearOf(group, vs2, wide) : funct3 == 4 ? randomRegister() : below(32);
+	return encodeVector(funct6, vm, vs2, vs1, funct3, vd);
+}
+
 /* A widening or narrowing instruction: widening add, subtract, multiply and multiply-add, a widening reduction, a
  * narrowing shift, or vzext/vsext. Sources overlap destinations in the ways the spec allows, and rarely in a way it
  * reserves. At SEW 64 every widening and narrowing form is reserved, so there vzext and vsext are drawn instead 15
@@ -587,16 +602,8 @@ static uint32_t widenNarrowInstruction(void) {
 	case 3: /* vwredsumu, vwredsum: sail asserts on a misaligned vs2, so it is always aligned here */
 		return encodeVector(0x30 + below(2), vm, below(32) & ~(group - 1), below(32), 0, below(32));
 	case 4:
-	case 5: {
-		uint32_t funct3 = (uint32_t[]){ 0, 4, 3 }[below(3)];
-		uint32_t vs2 = groupRegister(wide);
-		uint32_t vd = below(3) == 0 ? vs2 : clearOf(group, vs2, wide);
-		if (!vm && vd == 0 && below(8)) {
-			vd = vs2 == 0 ? wide : group;
-		}
-		uint32_t vs1 = funct3 == 0 ? clearOf(group, vs2, wide) : funct3 == 4 ? randomRegister() : below(32);
-		return encodeVector(0x2c + below(2), vm, vs2, vs1, funct3, vd);
-	}
+	case 5:
+		return narrowInstruction(0x2c + below(2));
 	default: {
 		/* vs1 selects vf8 (2, 3), vf4 (4, 5) or vf2 (6, 7); a factor above SEW / 8 is reserved. */
 		uint32_t shift = 1 + below(3);
@@ -611,6 +618,45 @@ static uint32_t widenNarrowInstruction(void) {
 		}
 		uint32_t vs2 = biased >= shift + 3 && below(3) == 0 ? vd + group - narrow : clearOf(narrow, vd, group);
 		return encodeVector(0x12, vm, vs2, selector, 2, vd);
+	}
+	}
+}
+
+/* A fixed-point instruction: saturating add and subtract, vsmul, a scaling shift, an averaging add or subtract, or
+ * a narrowing clip; one in 8 is a csrwi of vxrm, vxsat or vcsr, so rounding modes change within a program. The csrwi
+ * reads nothing back (rd is x0): Spike's and sail's vxsat differ after a vssubu underflow, and the judge allows that
+ * only in vxsat itself. vsmul is
+ * reserved at SEW 64, so there it is drawn one time in 16 as often, as narrowing is. */
+static uint32_t fixedPointInstruction(void) {
+	static const uint32_t functions[] = { 0x20, 0x21, 0x22, 0x23, 0x27, 0x2a, 0x2b };
+	static const uint32_t csrs[] = { 0x00a, 0x009, 0x00f };
+	uint32_t group = situationGroup();
+	switch (below(8)) {
+	case 0:
+		return encodeCsr(csrs[below(3)], below(8), 5, 0);
+	case 1:
+	case 2: {
+		uint32_t funct3 = below(2) ? 2u : 6u;
+		uint32_t vm = below(3) ? 1u : 0u;
+		uint32_t vd = groupRegister(group);
+		if (!vm && vd == 0 && below(8)) {
+			vd = group;
+		}
+		uint32_t vs1 = funct3 == 2 ? groupRegister(group) : randomRegister();
+		return encodeVector(0x08 + below(4), vm, groupRegister(group), vs1, funct3, vd);
+	}
+	case 3:
+		/* Narrowing is reserved at SEW 64 and LMUL 8; there it is drawn one time in 16 as often. */
+		if ((situationSew != 3 && situationLmul != 3) || below(16) == 0) {
+			return narrowInstruction(0x2e + below(2));
+		}
+		return integerInstruction(functions[below(4)], 0);
+	default: {
+		uint32_t funct6 = functions[below(7)];
+		while (situationSew == 3 && funct6 == 0x27 && below(16) != 0) {
+			funct6 = functions[below(7)];
+		}
+		return integerInstruction(funct6, 0);
 	}
 	}
 }
@@ -638,6 +684,8 @@ static uint32_t vectorInstruction(uint32_t rd) {
 		return multiplyInstruction();
 	case LEVEL_WIDEN_NARROW:
 		return widenNarrowInstruction();
+	case LEVEL_FIXED_POINT:
+		return fixedPointInstruction();
 	default:
 		return reduceInstruction(rd);
 	}
@@ -780,7 +828,8 @@ int main(int argc, char** argv) {
 		for (uint32_t word = 0; word < 64; word++) {
 			record[GUESTRV_VECTOR_OFFSET + word] = below(2) ? nextRandom() : interestingValue();
 		}
-		if (vectorLevel == LEVEL_MULTIPLY_DIVIDE || vectorLevel == LEVEL_WIDEN_NARROW) {
+		if (vectorLevel == LEVEL_MULTIPLY_DIVIDE || vectorLevel == LEVEL_WIDEN_NARROW ||
+		    vectorLevel == LEVEL_FIXED_POINT) {
 			for (uint32_t word = 0; word < 64; word++) {
 				record[GUESTRV_VECTOR_OFFSET + word] = edgeWord();
 			}

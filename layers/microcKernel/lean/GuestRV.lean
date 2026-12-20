@@ -263,6 +263,7 @@ inductive Defect where
   | strideIgnored
   | remainderSignFromDivisor
   | signedWideningZeroExtends
+  | roundingModeIgnored
   deriving BEq, Repr, Inhabited
 
 def Defect.name : Defect → String
@@ -276,10 +277,12 @@ def Defect.name : Defect → String
   | .strideIgnored => "stride_ignored"
   | .remainderSignFromDivisor => "remainder_sign_from_divisor"
   | .signedWideningZeroExtends => "signed_widening_zero_extends"
+  | .roundingModeIgnored => "rounding_mode_ignored"
 
 def allDefects : List Defect :=
   [.vlOffByOne, .maskIgnored, .swappedSubtract, .shiftRightKindsSwapped, .unsignedLessThan, .reductionWithoutScalar,
-    .strideIgnored, .remainderSignFromDivisor, .signedWideningZeroExtends]
+    .strideIgnored, .remainderSignFromDivisor, .signedWideningZeroExtends,
+    .roundingModeIgnored]
 
 def vectorRegisterBytes : Nat := 16
 
@@ -425,10 +428,66 @@ def shiftOperation (defect : Defect) : List (Nat × MicroCStmt) :=
    (0x28, if swapped then arithmetic else logical),
    (0x29, if swapped then logical else arithmetic)]
 
+/-- `increment` gets sail's `get_fixed_rounding_incr` for shifting `value` right by `amount` (below 64) under vxrm:
+round to nearest up, to nearest even, down, or to odd. -/
+def roundingIncrement (defect : Defect) (value amount : MicroCExpr) : MicroCStmt :=
+  let bitAt (n : MicroCExpr) := bitAnd (shiftRight value n) (literal 1)
+  let lowBitsOf (n : MicroCExpr) := bitAnd value (minus (shiftLeft (literal 1) n) (literal 1))
+  let half := bitAt (minus amount (literal 1))
+  let setWhen (condition : MicroCExpr) := .ite condition (assign "increment" (literal 1)) (assign "increment" (literal 0))
+  let mode := if defect == .roundingModeIgnored then literal 0 else var "vxrm"
+  .ite (isZero amount) (assign "increment" (literal 0))
+    (switchOn mode [
+      (0, assign "increment" half),
+      (1, setWhen (both (isOne half)
+        (either (negate (isZero (lowBitsOf (minus amount (literal 1))))) (isOne (bitAt amount))))),
+      (2, assign "increment" (literal 0))]
+      (setWhen (both (isZero (bitAt amount)) (negate (isZero (lowBitsOf amount))))))
+
+def saturated : MicroCStmt := assign "vxsat" (literal 1)
+def largestSigned : MicroCExpr := minus (signOf sew) (literal 1)
+def smallestSigned : MicroCExpr := minus (literal 0) (signOf sew)
+
+/-- Writes the signed 64-bit `value` clamped to SEW bits, setting vxsat when it clamps. -/
+def writeSaturatedSigned (value : MicroCExpr) : MicroCStmt :=
+  .ite (lessSigned largestSigned value) (seqs [writeDestination largestSigned, saturated])
+    (.ite (lessSigned value smallestSigned) (seqs [writeDestination smallestSigned, saturated]) (writeDestination value))
+
+/-- The OPIV* fixed-point instructions at SEW: saturating add and subtract, vsmul, and the scaling shifts. An
+overflow is found from the carry or the sign bits, so SEW 64 needs nothing wider. -/
+def fixedPointOperation (defect : Defect) : List (Nat × MicroCStmt) :=
+  let left := var "left"
+  let right := var "right"
+  let topBit (e : MicroCExpr) := isOne (bitAnd (shiftRight e (minus sew (literal 1))) (literal 1))
+  let clampToward := .ite (topBit left) (writeDestination smallestSigned) (writeDestination largestSigned)
+  let amount := bitAnd right (minus sew (literal 1))
+  [(0x20, seqs [assign "sum" (plus left right),
+      .ite (less (bitAnd (var "sum") (widthMask sew)) left) (seqs [writeDestination (widthMask sew), saturated])
+        (writeDestination (var "sum"))]),
+   (0x21, seqs [assign "sum" (bitAnd (plus left right) (widthMask sew)),
+      .ite (topBit (bitAnd (bitXor left (var "sum")) (bitXor right (var "sum")))) (seqs [clampToward, saturated])
+        (writeDestination (var "sum"))]),
+   -- sail 0.12's vssubu clamps an underflow to 0 without setting vxsat (Spike sets it); GuestRV follows sail.
+   (0x22, .ite (less left right) (writeDestination (literal 0)) (writeDestination (minus left right))),
+   (0x23, seqs [assign "sum" (bitAnd (minus left right) (widthMask sew)),
+      .ite (topBit (bitAnd (bitXor left right) (bitXor left (var "sum")))) (seqs [clampToward, saturated])
+        (writeDestination (var "sum"))]),
+   -- vsmul exists only below SEW 64 in Zve64x, so the 2 * SEW product fits in 64 bits.
+   (0x27, seqs [assign "product" (times signedLeft signedRight),
+      roundingIncrement defect (var "product") (minus sew (literal 1)),
+      writeSaturatedSigned (signExtendElement
+        (bitAnd (plus (shiftRightArithmetic (var "product") (minus sew (literal 1))) (var "increment"))
+          (widthMask (plus sew (literal 1)))) (plus sew (literal 1)))]),
+   (0x2a, seqs [roundingIncrement defect left amount,
+      writeDestination (plus (shiftRight left amount) (var "increment"))]),
+   (0x2b, seqs [roundingIncrement defect left amount,
+      writeDestination (plus (shiftRightArithmetic signedLeft amount) (var "increment"))])]
+
 /-- Which funct6 values take which operand forms (OPIVV, OPIVX, OPIVI), as the spec's tables list them. -/
 def formsOf (funct6 : Nat) : List Nat :=
-  if [0x00, 0x09, 0x0a, 0x0b, 0x18, 0x19, 0x1c, 0x1d, 0x25, 0x28, 0x29].contains funct6 then [0, 3, 4]
-  else if [0x02, 0x04, 0x05, 0x06, 0x07, 0x1a, 0x1b].contains funct6 then [0, 4]
+  if [0x00, 0x09, 0x0a, 0x0b, 0x18, 0x19, 0x1c, 0x1d, 0x20, 0x21, 0x25, 0x28, 0x29, 0x2a, 0x2b].contains funct6 then
+    [0, 3, 4]
+  else if [0x02, 0x04, 0x05, 0x06, 0x07, 0x1a, 0x1b, 0x22, 0x23, 0x27].contains funct6 then [0, 4]
   else if [0x03].contains funct6 then [3, 4]
   else if [0x1e, 0x1f].contains funct6 then [3, 4]
   else []
@@ -439,8 +498,8 @@ def formAllowed (funct6 : Nat) : MicroCExpr :=
 /-- OPIVV, OPIVI and OPIVX: element-wise integer work, compares into a mask, and vmerge/vmv.v. -/
 def integerVector (defect : Defect) : MicroCStmt :=
   let isCompare := both (less (literal 0x17) (var "funct6")) (less (var "funct6") (literal 0x20))
-  let arms := (integerOperation defect ++ shiftOperation defect).map fun (funct6, body) =>
-    let isShift := [0x25, 0x28, 0x29].contains funct6
+  let arms := (integerOperation defect ++ shiftOperation defect ++ fixedPointOperation defect).map fun (funct6, body) =>
+    let isShift := [0x25, 0x28, 0x29, 0x2a, 0x2b].contains funct6
     (funct6, .ite (formAllowed funct6) (elementLoop body (unsignedImmediate := isShift)) illegal)
   let merge := .ite (isZero (var "vm"))
     (seqs [whenTrue (isZero (var "rd")) illegal,
@@ -454,7 +513,8 @@ def integerVector (defect : Defect) : MicroCStmt :=
       (either (both isCompare (negate (equal (var "funct6") (literal 0x17)))) (aligned (var "rd") "groupRegisters")))
   let maskOverlap := both (isZero (var "vm")) (both (isZero (var "rd"))
     (negate (both isCompare (negate (equal (var "funct6") (literal 0x17))))))
-  .ite (either (negate groupsAligned) maskOverlap) illegal
+  let multiplyAtSew64 := both (equal (var "funct6") (literal 0x27)) (equal (var "vsew") (literal 3))
+  .ite (either (either (negate groupsAligned) maskOverlap) multiplyAtSew64) illegal
     (switchOn (var "funct6") ((0x17, merge) :: arms) illegal)
 
 /-- OPMVV: the reductions, vmv.x.s, vcpop.m and vfirst.m. -/
@@ -670,16 +730,23 @@ def widenReduction : MicroCStmt :=
         assign "i" (plus i (literal 1))]),
       writeElement (var "rd") (literal 0) wideSew (var "accumulator")]))
 
-/-- vnsrl and vnsra (.wv, .wx, .wi): a 2 * SEW vs2 element shifted right by the low log2(2 * SEW) bits of the
-operand, cut to SEW. The destination may overlap only the lowest register of vs2. -/
-def narrowShift : MicroCStmt :=
+/-- vnsrl, vnsra, vnclipu and vnclip (.wv, .wx, .wi): a 2 * SEW vs2 element shifted right by the low log2(2 * SEW)
+bits of the operand, cut (or, for the clips, rounded and clamped) to SEW. The destination may overlap only the lowest register of vs2. -/
+def narrowShift (defect : Defect) : MicroCStmt :=
   let narrowAllowed := both (both (aligned (var "rs2") "wideRegisters") (aligned (var "rd") "groupRegisters"))
     (either (negate (less (var "rs2") (var "rd"))) (negate (less (var "rd") (plus (var "rs2") (var "wideRegisters")))))
   let vectorAllowed := either (negate (isZero (var "f3")))
     (disjointSources (var "rs2") "wideRegisters" (var "rs1") "groupRegisters")
   let amount := bitAnd (var "right") (minus wideSew (literal 1))
-  let shifted := .ite (equal (var "funct6") (literal 0x2c)) (writeDestination (shiftRight (var "left") amount))
-    (writeDestination (shiftRightArithmetic (signExtendElement (var "left") wideSew) amount))
+  let arithmetic := shiftRightArithmetic (signExtendElement (var "left") wideSew) amount
+  let clipUnsigned := seqs [roundingIncrement defect (var "left") amount,
+    assign "sum" (plus (shiftRight (var "left") amount) (var "increment")),
+    .ite (less (widthMask sew) (var "sum")) (seqs [writeDestination (widthMask sew), saturated])
+      (writeDestination (var "sum"))]
+  let clipSigned := seqs [roundingIncrement defect (var "left") amount,
+    writeSaturatedSigned (signExtendElement (bitAnd (plus arithmetic (var "increment")) (widthMask wideSew)) wideSew)]
+  let shifted := switchOn (var "funct6") [(0x2c, writeDestination (shiftRight (var "left") amount)),
+    (0x2d, writeDestination arithmetic), (0x2e, clipUnsigned)] clipSigned
   let loop := seqs [assign "i" (literal 0),
     .while_ (less i (var "vl")) (seqs [
       whenTrue (isOne (bitOr (var "vm") (maskBit i)))
@@ -710,6 +777,51 @@ def extendVector (defect : Defect) : MicroCStmt :=
             (negate (less (minus (var "lmulBiased") (var "extendShift")) (literal 3)))))))
       illegal loop]
 
+/-- vaaddu, vaadd, vasubu and vasub (OPMVV and OPMVX 0x08 to 0x0b): (vs2[i] plus or minus the operand) / 2 rounded by vxrm. The
+SEW + 1 bit sum is never formed: half of each operand plus or minus a carry gives its upper SEW bits, and the low
+bit is the operands' xor. -/
+def averageVector (defect : Defect) : MicroCStmt :=
+  let left := var "left"
+  let right := var "right"
+  let isSigned := isOne (bitAnd (var "funct6") (literal 1))
+  let isSubtract := isOne (bitAnd (shiftRight (var "funct6") (literal 1)) (literal 1))
+  let body := seqs [
+    .ite (equal (var "f3") (literal 2)) (assign "right" (readElement (var "rs1") i sew))
+      (assign "right" (bitAnd a (widthMask sew))),
+    .ite isSigned
+      (seqs [assign "leftHalf" (shiftRightArithmetic signedLeft (literal 1)),
+        assign "rightHalf" (shiftRightArithmetic signedRight (literal 1))])
+      (seqs [assign "leftHalf" (shiftRight left (literal 1)), assign "rightHalf" (shiftRight right (literal 1))]),
+    .ite isSubtract
+      (assign "sum" (minus (minus (var "leftHalf") (var "rightHalf"))
+        (bitAnd (bitAnd (bitXor left (literal allOnes)) right) (literal 1))))
+      (assign "sum" (plus (plus (var "leftHalf") (var "rightHalf")) (bitAnd (bitAnd left right) (literal 1)))),
+    roundingIncrement defect (bitOr (shiftLeft (var "sum") (literal 1)) (bitAnd (bitXor left right) (literal 1)))
+      (literal 1),
+    writeDestination (plus (var "sum") (var "increment"))]
+  let loop := seqs [assign "i" (literal 0),
+    .while_ (less i (var "vl")) (seqs [
+      whenTrue (isOne (bitOr (var "vm") (maskBit i))) (seqs [assign "left" (readElement (var "rs2") i sew), body]),
+      assign "i" (plus i (literal 1))])]
+  let groupsAligned := both (aligned (var "rs2") "groupRegisters") (both (aligned (var "rd") "groupRegisters")
+    (either (negate (equal (var "f3") (literal 2))) (aligned (var "rs1") "groupRegisters")))
+  .ite (either (negate groupsAligned) maskedIntoV0) illegal loop
+
+/-- vmv1r.v, vmv2r.v, vmv4r.v and vmv8r.v (OPIVI 0x27, simm5 = registers - 1): whole registers copied, whatever vl
+and SEW are. Aligned groups of one size are equal or disjoint, so copying upward is safe. -/
+def wholeRegisterMove : MicroCStmt :=
+  let registers := plus (var "rs1") (literal 1)
+  let sizeAllowed := either (either (isZero (var "rs1")) (isOne (var "rs1")))
+    (either (equal (var "rs1") (literal 3)) (equal (var "rs1") (literal 7)))
+  let alignedTo (register : MicroCExpr) := isZero (bitAnd register (var "rs1"))
+  .ite (both (both (isOne (var "vm")) sizeAllowed) (both (alignedTo (var "rs2")) (alignedTo (var "rd"))))
+    (seqs [assign "i" (literal 0),
+      .while_ (less i (times registers (literal 2))) (seqs [
+        .store (var "v") (bitAnd (plus (times (var "rd") (literal 2)) i) (literal 63))
+          (.arrayAccess (var "v") (bitAnd (plus (times (var "rs2") (literal 2)) i) (literal 63))),
+        assign "i" (plus i (literal 1))])])
+    illegal
+
 /-- A masked instruction that also reads v0 as a vector source reads one register at two EEWs (the mask's is 1),
 which the spec reserves; sail traps it. -/
 def maskReadAsSource : MicroCExpr :=
@@ -719,17 +831,22 @@ def maskReadAsSource : MicroCExpr :=
       (both (either (equal (var "f3") (literal 0)) (equal (var "f3") (literal 2))) (isZero (var "rs1")))))
 
 def operateVector (defect : Defect) : MicroCStmt :=
-  let integer := .ite (either (equal (var "funct6") (literal 0x2c)) (equal (var "funct6") (literal 0x2d))) narrowShift
+  let integer := .ite (both (less (literal 0x2b) (var "funct6")) (less (var "funct6") (literal 0x30))) (narrowShift defect)
     (.ite (both (isZero (var "f3")) (either (equal (var "funct6") (literal 0x30)) (equal (var "funct6") (literal 0x31))))
-      widenReduction (integerVector defect))
+      widenReduction
+      (.ite (both (equal (var "f3") (literal 3)) (equal (var "funct6") (literal 0x27))) wholeRegisterMove
+        (integerVector defect)))
+  let isAverage := both (less (literal 7) (var "funct6")) (less (var "funct6") (literal 0x0c))
   let multiplyOrWiden := .ite (less (var "funct6") (literal 0x30)) (multiplyVector defect) (widenArithmetic defect)
   .ite (equal (var "f3") (literal 7)) (vectorConfigure defect)
     (seqs [vectorSetup,
       .ite (either (either (isOne (var "vill")) (negate (isZero (var "vstart")))) maskReadAsSource) illegal
         (switchOn (var "f3") [(0, integer), (3, integer), (4, integer),
           (2, .ite (equal (var "funct6") (literal 0x12)) (extendVector defect)
-            (.ite (less (var "funct6") (literal 0x20)) (maskedVector defect) multiplyOrWiden)),
-          (6, .ite (less (var "funct6") (literal 0x20)) scalarToVector multiplyOrWiden)] illegal)])
+            (.ite isAverage (averageVector defect)
+              (.ite (less (var "funct6") (literal 0x20)) (maskedVector defect) multiplyOrWiden))),
+          (6, .ite isAverage (averageVector defect)
+            (.ite (less (var "funct6") (literal 0x20)) scalarToVector multiplyOrWiden))] illegal)])
 
 /-- Zve64x loads and stores as sail-riscv 0.12 decodes, checks and orders them. `kind` is 0 unit-stride, 1 whole
 register, 2 mask, 3 fault-only-first, 4 strided, 5 indexed, 9 reserved. Every kind runs one loop over elements and,
