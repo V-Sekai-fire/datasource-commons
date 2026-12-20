@@ -1,15 +1,14 @@
 # Build the fork on Docker with Nix
 
-Build the fork's FoundationDB 8.0 outputs on Docker by running the flake inside a Nix
-builder stage, then ship the result in a slim Debian runtime that carries only the Nix
+This directory builds the fork's FoundationDB 8.0 outputs on Docker. The build runs the flake
+inside a Nix builder stage, then ships the result in a Debian runtime that carries only the Nix
 runtime closure.
 
 ## Overview
 
-The `Dockerfile` in this directory runs `nix build .#<output>` unchanged. It doesn't
-reimplement the build, so the gcc-16 standard environment, the boost, fmt, msgpack, and
-toml11 pins, and the `postPatch` rewrites in `flake.nix` all apply exactly as they do on
-a NixOS host.
+The `Dockerfile` in this directory runs `nix build .#<output>` unchanged. It does not reimplement
+the build. The gcc-16 standard environment, the boost, fmt, msgpack, and toml11 pins, and the
+`postPatch` rewrites in `flake.nix` all apply exactly as they do on a NixOS host.
 
 The build runs in two stages:
 
@@ -48,41 +47,38 @@ DOCKER_BUILDKIT=1 docker build --platform=linux/amd64 \
 
 The valid values are the attribute names under `packages.x86_64-linux` in `flake.nix`,
 such as `fdbserver`, `libfdb_c`, `fdbcli`, `netphysd`, `seed`, and `fdbserver-lib`. The
-`*-windows` cross outputs don't yet produce binaries. For details, see the Plan C/D note
+`*-windows` cross outputs do not yet produce binaries. For details, see the Plan C/D note
 in `flake.nix`.
 
 ## How the build stays correct on a Windows checkout
 
-The build context contains only the `.git` directory, as set by
-`Dockerfile.dockerignore`. The builder stage clones that directory into a fresh checkout,
-which restores the committed tree with line-feed (LF) line endings. As a result, the
-Windows working tree's carriage-return line-feed (CRLF) endings never reach the Nix
-store. CRLF endings break the multi-line `--replace-fail` patches, the shell gates, and
-the byte-for-byte corpora, and they cause the build to miss the binary cache.
+`Dockerfile.dockerignore` sets the build context to contain only the `.git` directory. The builder
+stage clones that directory into a fresh checkout, which restores the committed tree with line-feed
+(LF) line endings. The Windows working tree's carriage-return line-feed (CRLF) endings therefore
+never reach the Nix store. CRLF endings break the multi-line `--replace-fail` patches, the shell
+gates, and the byte-for-byte corpora, and they cause the build to miss the binary cache.
 
 The image builds your current `HEAD`. To include local edits, commit them first, or point
 the clone at the branch you want.
 
 To turn the roughly 40-minute gcc-16 compile into a download, the builder runs
-`cachix use v-sekai-fire` to add the project's public binary cache. A clean clone of a
-cached commit produces the same hash as continuous integration, so the build reuses the
-cached store paths. This directory is excluded from the flake's `src` fileset, so adding
-it doesn't change any derivation hash.
+`cachix use v-sekai-fire`. That command adds the project's public binary cache. A clean clone of a
+cached commit produces the same hash as continuous integration, so the build reuses the cached store
+paths. The flake's `src` fileset excludes this directory, so adding this directory does not change
+any derivation hash.
 
-## What this image isn't
+## What this image is not
 
-Nix's sandbox is off inside an unprivileged container. Use this image to produce and run
-binaries. It isn't the basis for the reproducibility or BUGGIFY determinism claim, which
-still comes from a sandboxed `nix build .#fdbserver` on a Nix host. For details, see
-`nix-dev.md`.
+Nix's sandbox is off inside an unprivileged container. Use this image to produce and run binaries.
+It is not the basis for the reproducibility or BUGGIFY determinism claim. That claim still comes from
+a sandboxed `nix build .#fdbserver` on a Nix host. For details, see `nix-dev.md`.
 
 ## Build an image directly from the flake
 
-On a host that already has Nix, you don't need Docker to build an image. Nix produces one
-with `dockerTools` — for example, a `packages.x86_64-linux.dockerImage` attribute that
-uses `pkgs.dockerTools.buildLayeredImage` over `fdbserverDrv`. You then load it with
+On a host that already has Nix, you do not need Docker to build an image. Nix produces one with
+`dockerTools`. For example, a `packages.x86_64-linux.dockerImage` attribute uses
+`pkgs.dockerTools.buildLayeredImage` over `fdbserverDrv`. You then load it with
 `docker load < result`.
 
-This directory leaves that attribute out so that the only entry point is a plain
-`docker build` that needs no Nix on the host. Add the attribute to `flake.nix` when you
-want an image built by the flake itself.
+This directory leaves that attribute out so that the only entry point is a plain `docker build` that
+needs no Nix on the host. To have the flake build the image itself, add the attribute to `flake.nix`.
